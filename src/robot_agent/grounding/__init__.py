@@ -108,7 +108,11 @@ class GeometricGrounder:
         if table_z is None or top_z - table_z < 0.005:
             table_z = float(np.percentile(pts[:, 2], 2))
         height = top_z - table_z
-        upper = pts[pts[:, 2] > table_z + 0.5 * height] if height > 0.01 else pts
+        # Use only a thin band at the top surface: side faces visible to an oblique camera bias the
+        # centre toward the camera (P0 measurement: +8.9 mm along the viewing direction).
+        band = max(p.get("top_band_min_m", 0.008), p.get("top_band_frac", 0.25) * height)
+        upper = pts[pts[:, 2] > top_z - band]
+        res.quality_features["top_band_points"] = float(len(upper))
         if len(upper) < 10:
             upper = pts
         xy = upper[:, :2]

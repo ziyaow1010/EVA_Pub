@@ -87,8 +87,13 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         ev = evaluate_libero(evaluator)  # evaluator runs after the method is done
         rec["evaluation"] = ev
         rec["success"] = ev["success"]
-        if not ev["success"] and rec["failure_category"] is None:
+        if ev["success"]:
+            rec["failure_category"] = None  # categories describe evaluator failures only
+        elif rec["failure_category"] is None:
             rec["failure_category"] = failure or "verification_error_or_unknown"
+        claimed = rec.get("verification", {}).get("success_claimed")
+        rec["verifier_vs_evaluator"] = None if claimed is None else (
+            "agree" if claimed == ev["success"] else ("false_positive" if claimed else "false_negative"))
         timing["episode_total"] = time.monotonic() - t_episode
         rec["sim_time_s"] = robot.now()
         rec["sim_steps"] = shared.steps
@@ -163,7 +168,7 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         cam2.rgb, {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()}, {}, "final")
     failure = None if result.status.value == "succeeded" else FAILURE_FROM_EXEC.get(
         result.terminal_error_code.value, "manipulation_pose_error")
-    if failure is None and not v.success_claimed:
+    if failure is None and v.success_claimed is False:
         failure = "manipulation_pose_error"
     rec["failure_category"] = failure
     return finish(failure)

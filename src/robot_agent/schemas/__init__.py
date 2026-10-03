@@ -234,7 +234,7 @@ class ExecutionResult:
 
 @dataclass
 class VerificationResult:
-    success_claimed: bool
+    success_claimed: Optional[bool]  # None = could not verify from sensors
     checks: Dict[str, Any]
     message: str = ""
 

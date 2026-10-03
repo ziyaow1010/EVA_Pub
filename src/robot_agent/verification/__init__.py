@@ -10,8 +10,10 @@ def verify_pick_place(grounder, pick_req, place_region, obs_after, result: Execu
         return VerificationResult(False, checks, "execution did not succeed")
     g = grounder.ground(pick_req, obs_after)
     checks["regrounding_status"] = g.status.value
-    if g.status not in (GroundingStatus.OK, GroundingStatus.UNSUPPORTED) or g.region is None:
-        return VerificationResult(False, checks, "object not re-detected after placement")
+    if g.status in (GroundingStatus.NOT_FOUND, GroundingStatus.OCCLUDED, GroundingStatus.INSUFFICIENT_DEPTH) \
+            or g.region is None:
+        # not visible after placement (e.g. hidden by the container wall): inconclusive, not a failure
+        return VerificationResult(None, checks, "object not visible after placement; unverified")
     s = g.region["points_base_summary"]
     cx = (s["min"][0] + s["max"][0]) / 2
     cy = (s["min"][1] + s["max"][1]) / 2

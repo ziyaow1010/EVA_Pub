@@ -48,3 +48,19 @@ def test_rule_agent_emits_no_coordinates():
     assert [o.description for o in p.object_queries] == ["alphabet soup", "basket"]
     assert all(o.point_hint_px is None for o in p.object_queries)
     assert RuleBasedAgent().plan("t", "open the drawer").status == "unsupported"
+
+
+def test_vlm_plan_validation_rejects_metric_fields_and_bad_refs():
+    from robot_agent.agent.vlm import plan_from_json
+    good = {"status": "ok", "rationale": "", "objects": [
+        {"object_id": "a", "description": "red soup can", "role": "pick_target", "point_px": [120, 110]},
+        {"object_id": "b", "description": "wicker basket", "role": "place_target", "point_px": [400, 999]}],
+        "skill_calls": [{"skill_name": "pick_place", "pick": "a", "place": "b", "relation_constraints": [],
+                         "termination": "a in b"}]}
+    p = plan_from_json("t", "i", good, 256, 256, "x", "m", {})
+    assert p.status == "ok" and p.object_queries[0].point_hint_px == [120, 110]
+    assert p.object_queries[1].point_hint_px is None  # out-of-image hint dropped
+    bad = dict(good, objects=[dict(good["objects"][0], position_m=[0.1, 0.2, 0.3])])
+    assert plan_from_json("t", "i", bad, 256, 256, "x", "m", {}).status == "error"
+    dangling = dict(good, skill_calls=[dict(good["skill_calls"][0], place="zzz")])
+    assert plan_from_json("t", "i", dangling, 256, 256, "x", "m", {}).status == "error"
