@@ -45,3 +45,18 @@ If (1) holds but (2) or (3) does not, the honest claim is "complementary". That 
 - VLM API key (Claude; plus one other provider for the A11 ablation later)
 - GPU via srun (1× L40S is enough for segmentation and π0.5 inference)
 - Network access to clone LIBERO-PRO and openpi, and to download the π0.5 LIBERO checkpoint
+
+## Thesis upgrade (2026-10-03): skill flywheel vs data flywheel
+The VLA scaling argument is "more demos → more coverage". Our counterpart is a **self-evolving agent**: it grows the
+skill/grounding library from structured failures, using no demos.
+- The manual loop on 2026-10-03 is the template to automate: P0 bias → diagnostic → principal-point calibration;
+  hand collision (contact dump) → collision filter; finger clearance < error → uncertainty-aware candidate check.
+- Loop: run on the evolve split → structured failures (sim-privileged diagnostics allowed offline only, and reported)
+  → evolver agent proposes code/param changes inside the skill-contract framework → regression on the evolve split
+  plus unit tests → accept only if it improves with no regression → freeze → evaluate on held-out task families,
+  LIBERO-PRO, and the real robot.
+- Headline figure: success/coverage on held-out task families vs cost (VLA: #demos + GPU-h; ours: evolution rounds,
+  tokens, sim-h, 0 demos).
+- Must-haves: evolve/val/test split at the task-family level and frozen before any evolution; evolved skills
+  sim-verified before hardware; contact and articulated families covered, not just pick-place;
+  related-work delta vs Voyager / Eureka / RoboGen / GenSim stated explicitly.
