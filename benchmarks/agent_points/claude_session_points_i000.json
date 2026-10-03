@@ -1,0 +1,13 @@
+{
+  "_provenance": "Points given by Claude (claude-opus-5-5, this Claude Code session) viewing the clean side image of each scene (256x256 px, grid every 32 px). Not blind: the author had earlier seen oracle overlays of t00/t01/t06 scenes. Pilot only.",
+  "libero_object:0:0": {"pick": [64, 122], "place": [208, 145]},
+  "libero_object:1:0": {"pick": [98, 155], "place": [208, 140]},
+  "libero_object:2:0": {"pick": [97, 142], "place": [208, 140]},
+  "libero_object:3:0": {"pick": [101, 143], "place": [207, 143]},
+  "libero_object:4:0": {"pick": [65, 117], "place": [209, 143]},
+  "libero_object:5:0": {"pick": [98, 148], "place": [208, 147]},
+  "libero_object:6:0": {"pick": [65, 130], "place": [209, 148]},
+  "libero_object:7:0": {"pick": [63, 117], "place": [210, 147]},
+  "libero_object:8:0": {"pick": [143, 124], "place": [205, 145]},
+  "libero_object:9:0": {"pick": [97, 143], "place": [204, 143]}
+}

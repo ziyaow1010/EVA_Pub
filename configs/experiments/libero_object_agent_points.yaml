@@ -27,7 +27,7 @@ grounding:
   center_sigma_view_m: 0.01
   center_sigma_lateral_m: 0.003
   min_finger_clearance_m: 0.003
-  points_file: outputs/agent_pointing/points_i000.json
+  points_file: benchmarks/agent_points/claude_session_points_i000.json
   pointing_source: claude-opus-5-5 in this Claude Code session (manual pilot, not
     blind for t00/t01/t06)
 skills_config: configs/skills/pick_place.yaml
