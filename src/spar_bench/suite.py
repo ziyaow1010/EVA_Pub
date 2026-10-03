@@ -31,7 +31,11 @@ def run_suite(manifest: str, out: str, config: Optional[str] = None, limit: Opti
     man = json.loads(_abs(manifest).read_text())
     cfg = SparConfig.from_yaml(config or man["config"])
     eps = list(man["episodes"])
-    random.Random(man.get("order_seed", 0)).shuffle(eps)
+    # Seeded random order, grouped by task so one simulator serves consecutive episodes (bounded memory).
+    rng = random.Random(man.get("order_seed", 0))
+    rng.shuffle(eps)
+    task_order = list(dict.fromkeys(e["task_id"] for e in eps))
+    eps = [e for t in task_order for e in eps if e["task_id"] == t]
     eps = eps[:limit] if limit else eps
     out_dir = _abs(out)
     planner = make_planner(cfg.agent.planner)

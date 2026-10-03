@@ -46,6 +46,13 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
         sim, robot, evaluator, oracle = env_cache[cache_key]
         sim.spec = spec
     else:
+        if env_cache is not None:  # keep at most one simulator alive: each LIBERO env holds ~1-2 GB
+            for k in list(env_cache):
+                try:
+                    env_cache[k][0].env.close()
+                except Exception as e:
+                    log.warning("closing env %s failed: %r", k, e)
+                del env_cache[k]
         sim, robot, evaluator, oracle = make_libero_environment(spec, with_oracle_segmentation=oracle_needed)
         if env_cache is not None:
             env_cache[cache_key] = (sim, robot, evaluator, oracle)
