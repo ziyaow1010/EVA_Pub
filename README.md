@@ -1,6 +1,7 @@
-# robot_agent
+# SPAR — Sparse Planning for Agentic Robotics
 
-Semantic agent + metric 3D grounding + sparse skill contracts (no VLA action head, no world-model video).
+A semantic agent, metric 3D grounding and sparse skill contracts, with no VLA action head and no world-model video.
+The Python package is `robot_agent`.
 This repository implements **P0/P1** of the project plan. The first runnable target is **LIBERO-Object**,
 built on the official LIBERO code ([Lifelong-Robot-Learning/LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)) with robosuite 1.4.0 and mujoco 2.3.7.
 
