@@ -165,6 +165,25 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     }
     if seg_source == "agent_point_depth_component":
         slot_of.update({call.semantic_targets["pick"]: "pick", call.semantic_targets["place"]: "place"})
+    # ---- agent self-check of the selected targets (API agents): look at the masks, fix wrong selections
+    if cfg.get("agent_self_check") and hasattr(agent, "client") and seg_source == "agent_point_depth_component":
+        from robot_agent.agent.vlm import verify_targets
+        objs = [q[call.semantic_targets["pick"]], q[call.semantic_targets["place"]]]
+        t = time.monotonic()
+        try:
+            chk = verify_targets(agent, obs, objs, [seg_fn(reqs["pick"], "side", obs)[0],
+                                                    seg_fn(reqs["place"], "side", obs)[0]])
+        except Exception as e:  # self-check is advisory; never silently converts to success
+            chk = {"targets": [], "error": repr(e)}
+        timing["agent_self_check"] = time.monotonic() - t
+        rec["agent_self_check"] = {k: v for k, v in chk.items() if k != "usage"}
+        rec["usage"]["agent_calls"] = rec["usage"].get("agent_calls", 0) + 1
+        for tgt in chk.get("targets", []):
+            slot = slot_of.get(tgt["object_id"])
+            if slot and not tgt["is_correct"] and tgt["corrected_point_px"]:
+                agent_pts[slot] = tgt["corrected_point_px"]
+                agent_pts.pop(f"{slot}_bbox", None)  # a corrected point supersedes the old box
+
     # ---- closed loop: attempt -> sensor self-check -> (re-observe, re-seed, retry) up to max_attempts
     clcfg = cfg.get("closed_loop", {})
     max_attempts = int(clcfg.get("max_attempts", 1))

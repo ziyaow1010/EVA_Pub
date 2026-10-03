@@ -179,3 +179,89 @@ class ClaudeVLMAgent:
                                 model_version=self.model, usage=usage)
         text = next(b.text for b in resp.content if b.type == "text")
         return plan_from_json(task_id, instruction, json.loads(text), w, h, self.agent_id, self.model, usage)
+
+
+VERIFY_SCHEMA = {
+    "type": "object",
+    "properties": {"targets": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "object_id": {"type": "string"},
+            "is_correct": {"type": "boolean"},
+            "corrected_point_px": {"type": "array", "items": {"type": "number"}},
+            "reason": {"type": "string"},
+        },
+        "required": ["object_id", "is_correct", "corrected_point_px", "reason"],
+        "additionalProperties": False}}},
+    "required": ["targets"],
+    "additionalProperties": False,
+}
+
+VERIFY_SYSTEM = (
+    "You check the target selection of a robot before it acts. The first image is the full side view with each "
+    "selected object's segmentation highlighted in a colour. The following images are zoomed crops, one per "
+    "object, in the order listed in the text. For each object decide whether the highlighted region is exactly "
+    "the described object: not a neighbouring object, and not two objects merged. If it is wrong, give "
+    "corrected_point_px = [u, v] in full-image pixels (width {w}, height {h}) on the correct object; "
+    "otherwise give []."
+)
+
+_COLOURS = [(255, 60, 60), (60, 160, 255), (60, 220, 60), (240, 200, 0)]
+
+
+def _overlay_png_b64(rgb: np.ndarray, masks: List[np.ndarray]) -> str:
+    img = rgb.astype(np.float32).copy()
+    for i, m in enumerate(masks):
+        if m is not None:
+            img[m] = 0.45 * img[m] + 0.55 * np.array(_COLOURS[i % len(_COLOURS)])
+    return encode_png_b64(img.clip(0, 255).astype(np.uint8))
+
+
+def _crop_png_b64(rgb: np.ndarray, mask: np.ndarray, scale: int = 4, pad: int = 12) -> str:
+    from PIL import Image
+    vs, us = np.nonzero(mask)
+    v0, v1 = max(vs.min() - pad, 0), min(vs.max() + pad, rgb.shape[0] - 1)
+    u0, u1 = max(us.min() - pad, 0), min(us.max() + pad, rgb.shape[1] - 1)
+    crop = rgb[v0:v1 + 1, u0:u1 + 1].astype(np.float32)
+    edge = mask[v0:v1 + 1, u0:u1 + 1] & ~__import__("scipy").ndimage.binary_erosion(mask[v0:v1 + 1, u0:u1 + 1])
+    crop[edge] = [255, 255, 0]
+    im = Image.fromarray(crop.clip(0, 255).astype(np.uint8))
+    im = im.resize((im.width * scale, im.height * scale), Image.NEAREST)
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return base64.standard_b64encode(buf.getvalue()).decode("utf-8")
+
+
+def verify_targets(agent: "ClaudeVLMAgent", observation, objects: List[ObjectQuery], masks: List[np.ndarray]) -> Dict:
+    """Agent self-check of segmented targets on the full view plus zoomed crops. Returns
+    {"targets": [...], "usage": {...}}; on API failure, raises (the caller decides how to proceed)."""
+    cam = observation.cameras["side"]
+    h, w = cam.rgb.shape[:2]
+    content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                            "data": _overlay_png_b64(cam.rgb, masks)}}]
+    lines = []
+    for i, (o, m) in enumerate(zip(objects, masks)):
+        if m is None or not m.any():
+            lines.append(f"{i + 1}. object_id={o.object_id}: '{o.description}' (no segmentation)")
+            continue
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                    "data": _crop_png_b64(cam.rgb, m)}})
+        lines.append(f"{i + 1}. object_id={o.object_id}: '{o.description}', colour {_COLOURS[i % len(_COLOURS)]}")
+    content.append({"type": "text", "text": "Selected objects:\n" + "\n".join(lines)})
+    t0 = time.monotonic()
+    resp = agent.client.beta.messages.create(**_compat_kwargs(agent.client.beta.messages.create, dict(
+        model=agent.model, max_tokens=16000, system=VERIFY_SYSTEM.format(w=w, h=h),
+        thinking={"type": "adaptive"},
+        output_config={"effort": agent.effort, "format": {"type": "json_schema", "schema": VERIFY_SCHEMA}},
+        betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+        messages=[{"role": "user", "content": content}])))
+    usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "tokens_in": resp.usage.input_tokens,
+             "tokens_out": resp.usage.output_tokens, "stop_reason": resp.stop_reason}
+    if resp.stop_reason != "end_turn":
+        return {"targets": [], "usage": usage, "error": f"stop_reason={resp.stop_reason}"}
+    data = json.loads(next(b.text for b in resp.content if b.type == "text"))
+    for t in data["targets"]:
+        cp = t.get("corrected_point_px") or []
+        t["corrected_point_px"] = cp if len(cp) == 2 and 0 <= cp[0] < w and 0 <= cp[1] < h else []
+    data["usage"] = usage
+    return data

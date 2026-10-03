@@ -97,3 +97,33 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     assert seen["output_config"]["format"]["type"] == "json_schema"
     assert seen["messages"][0]["content"][0]["type"] == "image"
     assert p.usage["tokens_in"] == 1000
+
+
+def test_agent_self_check_request_and_correction_parsing():
+    import json
+    import types
+    import numpy as np
+    from robot_agent.agent.vlm import ClaudeVLMAgent, verify_targets
+    from robot_agent.schemas import CameraFrame, CameraStatus, ObjectQuery, Observation, Pose, RobotState
+    reply = {"targets": [{"object_id": "a", "is_correct": False, "corrected_point_px": [67, 123],
+                          "reason": "highlighted a bottle, not the pudding box"},
+                         {"object_id": "b", "is_correct": True, "corrected_point_px": [], "reason": "basket"}]}
+    seen = {}
+
+    class FakeMessages:
+        def create(self, **kw):
+            seen.update(kw)
+            return types.SimpleNamespace(stop_reason="end_turn", model=kw["model"],
+                                         usage=types.SimpleNamespace(input_tokens=3000, output_tokens=150),
+                                         content=[types.SimpleNamespace(type="text", text=json.dumps(reply))])
+    agent = ClaudeVLMAgent(client=types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages())))
+    rgb = np.zeros((256, 256, 3), np.uint8)
+    m1 = np.zeros((256, 256), bool); m1[110:130, 140:150] = True
+    m2 = np.zeros((256, 256), bool); m2[105:160, 180:235] = True
+    cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=rgb)
+    obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
+    out = verify_targets(agent, obs, [ObjectQuery("a", "chocolate pudding", "pick_target"),
+                                      ObjectQuery("b", "basket", "place_target")], [m1, m2])
+    imgs = [c for c in seen["messages"][0]["content"] if c["type"] == "image"]
+    assert len(imgs) == 3  # full overlay + two crops
+    assert out["targets"][0]["corrected_point_px"] == [67, 123] and out["targets"][1]["is_correct"]
