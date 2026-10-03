@@ -126,9 +126,16 @@ class GeometricGrounder:
         cov = np.cov((xy - xy.mean(0)).T)
         evals, evecs = np.linalg.eigh(cov)
         minor = evecs[:, 0]
-        proj = (xy - center_xy) @ minor
-        minor_extent = float(np.percentile(proj, 97) - np.percentile(proj, 3))
-        major_extent = float(np.ptp((xy - center_xy) @ evecs[:, 1]))
+        # Widths must be measured where the fingers close (grasp band), not only at the top surface:
+        # gable-top cartons and bottles are narrower at the top than at the grasp height.
+        band_lo = tcp_z_nominal(top_z, table_z, height, p) - p.get("grasp_band_below_tcp_m", 0.01)
+        gxy = pts[pts[:, 2] >= band_lo][:, :2]
+        gxy = gxy if len(gxy) >= 10 else xy
+
+        def extent(axis):
+            pr = (gxy - center_xy) @ axis
+            return float(np.percentile(pr, 98) - np.percentile(pr, 2))
+        minor_extent, major_extent = extent(minor), extent(evecs[:, 1])
         res.quality_features.update({"top_z_m": top_z, "table_z_m": table_z, "height_m": height,
                                      "minor_extent_m": minor_extent, "major_extent_m": major_extent,
                                      "elongation": float(np.sqrt(evals[1] / max(evals[0], 1e-12)))})

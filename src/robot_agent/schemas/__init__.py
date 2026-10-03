@@ -127,6 +127,7 @@ class ObjectQuery:
     description: str  # natural-language description used for grounding
     role: str  # "pick_target" | "place_target" | "distractor" | "reference"
     point_hint_px: Optional[List[float]] = None  # [u, v] in RGB pixels from the VLM, if any
+    bbox_hint_px: Optional[List[float]] = None  # [u0, v0, u1, v1]; used for containers / support regions
 
 
 @dataclass

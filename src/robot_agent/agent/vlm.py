@@ -35,8 +35,9 @@ PLAN_SCHEMA = {
                 "description": {"type": "string"},
                 "role": {"type": "string", "enum": ["pick_target", "place_target", "reference", "distractor"]},
                 "point_px": {"type": "array", "items": {"type": "number"}},
+                "bbox_px": {"type": "array", "items": {"type": "number"}},
             },
-            "required": ["object_id", "description", "role", "point_px"],
+            "required": ["object_id", "description", "role", "point_px", "bbox_px"],
             "additionalProperties": False}},
         "skill_calls": {"type": "array", "items": {
             "type": "object",
@@ -59,7 +60,9 @@ SYSTEM = (
     "and a task instruction. Identify the objects the task needs and choose skills from the library. "
     "Geometry is measured by a separate 3D module, so give no metric coordinates. For each object give a short "
     "visual description that distinguishes it from other objects in the scene, and point_px = [u, v], the pixel at "
-    "the centre of the object's visible surface in this image (image width {w}, height {h}; origin top-left). "
+    "the centre of the object's visible surface in this image (image width {w}, height {h}; origin top-left), and "
+    "bbox_px = [u0, v0, u1, v1], a tight box around the whole object. Boxes matter most for containers and support "
+    "surfaces, whose walls and interior look like separate pieces in depth. "
     "If the instruction is ambiguous given the scene, set status=ambiguous. If no skill in the library can do it, "
     "set status=unsupported. Skill library: {skills}"
 )
@@ -86,7 +89,11 @@ def plan_from_json(task_id: str, instruction: str, data: Dict[str, Any], width: 
         pt = o.get("point_px") or None
         if pt is not None and (len(pt) != 2 or not (0 <= pt[0] < width and 0 <= pt[1] < height)):
             pt = None  # out-of-image hints are dropped, not clamped
-        objs.append(ObjectQuery(o["object_id"], o["description"], o["role"], pt))
+        q = ObjectQuery(o["object_id"], o["description"], o["role"], pt)
+        bb = o.get("bbox_px") or None
+        if bb is not None and len(bb) == 4 and 0 <= bb[0] < bb[2] <= width and 0 <= bb[1] < bb[3] <= height:
+            q.bbox_hint_px = list(bb)
+        objs.append(q)
     ids = {o.object_id for o in objs}
     calls = []
     for c in data.get("skill_calls", []):

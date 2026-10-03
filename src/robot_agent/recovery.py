@@ -121,3 +121,32 @@ def point_depth_component(obs: Observation, uv, table_z: Optional[float] = None,
     comp = vals[np.argmax(counts)]
     mask = ndimage.binary_dilation(lab == comp, iterations=1) & (height > table_z + min_height_m)
     return mask, {"component_px": int(mask.sum()), "table_z_m": table_z}
+
+
+def box_depth_components(obs: Observation, box, table_z: Optional[float] = None, min_height_m: float = 0.01,
+                         depth_edge_m: float = 0.015, min_inside_frac: float = 0.7) -> Tuple[Optional[np.ndarray], Dict]:
+    """Class-agnostic segmentation of a container/support from a box: the union of above-support depth components
+    that lie mostly inside the box (front wall, liner and back wall of a basket are separate components)."""
+    cam = obs.cameras["side"]
+    if table_z is None:
+        table_z = estimate_table_z(obs)
+    pb = _base_points_image(cam)
+    height = np.nan_to_num(pb[..., 2], nan=-1)
+    above = height > table_z + min_height_m
+    z = np.nan_to_num(cam.depth_m, nan=0.0)
+    local_range = ndimage.maximum_filter(z, size=3) - ndimage.minimum_filter(z, size=3)
+    lab, n = ndimage.label(above & (local_range < depth_edge_m))
+    u0, v0, u1, v1 = [int(round(x)) for x in box]
+    inbox = np.zeros_like(above)
+    inbox[max(v0, 0):v1 + 1, max(u0, 0):u1 + 1] = True
+    keep = np.zeros_like(above)
+    kept = 0
+    for c in np.unique(lab[inbox & (lab > 0)]):
+        comp = lab == c
+        if (comp & inbox).sum() / comp.sum() >= min_inside_frac:
+            keep |= comp
+            kept += 1
+    if kept == 0:
+        return None, {"error": f"no above-support component inside box {box}", "table_z_m": table_z}
+    mask = ndimage.binary_dilation(keep, iterations=1) & above & inbox
+    return mask, {"component_px": int(mask.sum()), "components": kept, "table_z_m": table_z}

@@ -121,10 +121,14 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
             pts_file = pts_file if pts_file.is_absolute() else REPO_ROOT / pts_file
             agent_pts = _json.loads(pts_file.read_text()).get(f"{key}:{init_state}")
         else:  # online: point hints returned by the agent's plan (e.g. ClaudeVLMAgent)
-            byid = {o.object_id: o.point_hint_px for o in plan.object_queries}
+            byid = {o.object_id: o for o in plan.object_queries}
             c0 = plan.ordered_skill_calls[0].semantic_targets
-            agent_pts = {"pick": byid.get(c0["pick"]), "place": byid.get(c0["place"])}
-            agent_pts = agent_pts if all(agent_pts.values()) else None
+            pk, pl = byid.get(c0["pick"]), byid.get(c0["place"])
+            agent_pts = None
+            if pk and pl and pk.point_hint_px and pl.point_hint_px:
+                agent_pts = {"pick": pk.point_hint_px, "place": pl.point_hint_px}
+                if pl.bbox_hint_px:
+                    agent_pts["place_bbox"] = pl.bbox_hint_px
         if agent_pts is None:
             rec["failure_category"] = "infrastructure_failure"
             rec["failure_detail"] = f"no agent points for {key}:{init_state}"
@@ -132,8 +136,13 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         rec["agent_points_px"] = agent_pts
         slot_of = {}
 
+        from robot_agent.recovery import box_depth_components
+
         def seg_fn(req, cam_id, o):
-            return point_depth_component(o, agent_pts[slot_of[req.object_id]])
+            slot = slot_of[req.object_id]
+            if agent_pts.get(f"{slot}_bbox"):  # containers / support regions: box prompt
+                return box_depth_components(o, agent_pts[f"{slot}_bbox"])
+            return point_depth_component(o, agent_pts[slot])
         seg_source = "agent_point_depth_component"
     else:
         seg_fn = lambda req, cam_id, o: oracle.segment(req.target_query, cam_id)

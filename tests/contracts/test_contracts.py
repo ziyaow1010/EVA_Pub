@@ -75,7 +75,8 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     from robot_agent.schemas import CameraFrame, CameraStatus, Observation, Pose, RobotState
     plan = {"status": "ok", "rationale": "", "objects": [
         {"object_id": "a", "description": "red soup can", "role": "pick_target", "point_px": [98, 148]},
-        {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [208, 147]}],
+        {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [208, 147],
+         "bbox_px": [178, 105, 238, 161]}],
         "skill_calls": [{"skill_name": "pick_place", "pick": "a", "place": "b", "relation_constraints": [],
                          "termination": "a in b"}]}
     seen = {}
@@ -91,6 +92,7 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     obs = Observation("o1", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
     p = ClaudeVLMAgent(client=client).plan("t", "pick up the tomato sauce and place it in the basket", obs)
     assert p.status == "ok" and p.object_queries[0].point_hint_px == [98, 148]
+    assert p.object_queries[1].bbox_hint_px == [178, 105, 238, 161]
     assert seen["model"] == "claude-opus-5" and seen["thinking"] == {"type": "adaptive"}
     assert seen["output_config"]["format"]["type"] == "json_schema"
     assert seen["messages"][0]["content"][0]["type"] == "image"
