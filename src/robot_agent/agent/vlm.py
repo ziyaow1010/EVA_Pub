@@ -103,6 +103,31 @@ def plan_from_json(task_id: str, instruction: str, data: Dict[str, Any], width: 
                         agent_id=agent_id, model_version=model, usage=usage)
 
 
+def _compat_kwargs(create_fn, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Older SDKs (the newest that supports Python 3.8 is 0.72) lack some request fields; pass those through the
+    SDK's own extra_body / extra_headers so the wire request is identical on old and new SDKs."""
+    import inspect
+    try:
+        params = inspect.signature(create_fn).parameters
+    except (TypeError, ValueError):
+        return kwargs
+    if any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        return kwargs
+    out, extra_body, extra_headers = {}, {}, {}
+    for k, v in kwargs.items():
+        if k in params:
+            out[k] = v
+        elif k == "betas":
+            extra_headers["anthropic-beta"] = ",".join(v)
+        else:
+            extra_body[k] = v
+    if extra_body:
+        out["extra_body"] = extra_body
+    if extra_headers:
+        out["extra_headers"] = extra_headers
+    return out
+
+
 class ClaudeVLMAgent:
     agent_id = "claude_vlm_planner_v1"
 
@@ -123,7 +148,7 @@ class ClaudeVLMAgent:
         h, w = cam.rgb.shape[:2]
         system = SYSTEM.format(w=w, h=h, skills=json.dumps(SKILLS_DOC))
         t0 = time.monotonic()
-        resp = self.client.beta.messages.create(
+        resp = self.client.beta.messages.create(**_compat_kwargs(self.client.beta.messages.create, dict(
             model=self.model,
             max_tokens=16000,
             system=system,
@@ -136,7 +161,7 @@ class ClaudeVLMAgent:
                                              "data": encode_png_b64(cam.rgb)}},
                 {"type": "text", "text": f"Instruction: {instruction}"},
             ]}],
-        )
+        )))
         latency = time.monotonic() - t0
         usage = {"agent_calls": 1, "latency_s": latency, "tokens_in": resp.usage.input_tokens,
                  "tokens_out": resp.usage.output_tokens, "served_model": resp.model,

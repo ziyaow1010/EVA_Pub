@@ -64,3 +64,34 @@ def test_vlm_plan_validation_rejects_metric_fields_and_bad_refs():
     assert plan_from_json("t", "i", bad, 256, 256, "x", "m", {}).status == "error"
     dangling = dict(good, skill_calls=[dict(good["skill_calls"][0], place="zzz")])
     assert plan_from_json("t", "i", dangling, 256, 256, "x", "m", {}).status == "error"
+
+
+def test_claude_agent_request_shape_and_parsing_with_fake_client():
+    """API path is exercised end to end without network: request fields and plan parsing."""
+    import json
+    import types
+    import numpy as np
+    from robot_agent.agent.vlm import ClaudeVLMAgent
+    from robot_agent.schemas import CameraFrame, CameraStatus, Observation, Pose, RobotState
+    plan = {"status": "ok", "rationale": "", "objects": [
+        {"object_id": "a", "description": "red soup can", "role": "pick_target", "point_px": [98, 148]},
+        {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [208, 147]}],
+        "skill_calls": [{"skill_name": "pick_place", "pick": "a", "place": "b", "relation_constraints": [],
+                         "termination": "a in b"}]}
+    seen = {}
+
+    class FakeMessages:
+        def create(self, **kw):
+            seen.update(kw)
+            return types.SimpleNamespace(stop_reason="end_turn", model=kw["model"],
+                                         usage=types.SimpleNamespace(input_tokens=1000, output_tokens=200),
+                                         content=[types.SimpleNamespace(type="text", text=json.dumps(plan))])
+    client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages()))
+    cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((256, 256, 3), np.uint8))
+    obs = Observation("o1", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
+    p = ClaudeVLMAgent(client=client).plan("t", "pick up the tomato sauce and place it in the basket", obs)
+    assert p.status == "ok" and p.object_queries[0].point_hint_px == [98, 148]
+    assert seen["model"] == "claude-opus-5" and seen["thinking"] == {"type": "adaptive"}
+    assert seen["output_config"]["format"]["type"] == "json_schema"
+    assert seen["messages"][0]["content"][0]["type"] == "image"
+    assert p.usage["tokens_in"] == 1000

@@ -89,3 +89,35 @@ def table_place_grounding(spot_xy: np.ndarray, table_z: float, obs: Observation)
                 "aabb_xy_m": [(spot_xy - 0.04).tolist(), (spot_xy + 0.04).tolist()]}
     g.pose = Pose(position_m=[float(spot_xy[0]), float(spot_xy[1]), table_z], quaternion_xyzw=[0, 0, 0, 1.0])
     return g
+
+
+def estimate_table_z(obs: Observation) -> float:
+    """Support-plane height as the mode of observed point heights (the table dominates the side view)."""
+    pb = _base_points_image(obs.cameras["side"]).reshape(-1, 3)
+    z = pb[np.isfinite(pb).all(1), 2]
+    hist, edges = np.histogram(z, bins=np.arange(z.min(), z.max() + 0.004, 0.004))
+    k = int(np.argmax(hist))
+    return float(np.median(z[(z >= edges[k]) & (z < edges[k + 1])]))
+
+
+def point_depth_component(obs: Observation, uv, table_z: Optional[float] = None, min_height_m: float = 0.01,
+                          depth_edge_m: float = 0.015) -> Tuple[Optional[np.ndarray], Dict]:
+    """Class-agnostic segmentation from a pointed pixel: the above-support depth region containing it."""
+    cam = obs.cameras["side"]
+    if table_z is None:
+        table_z = estimate_table_z(obs)
+    pb = _base_points_image(cam)
+    height = np.nan_to_num(pb[..., 2], nan=-1)
+    above = height > table_z + min_height_m
+    z = np.nan_to_num(cam.depth_m, nan=0.0)
+    local_range = ndimage.maximum_filter(z, size=3) - ndimage.minimum_filter(z, size=3)
+    lab, n = ndimage.label(above & (local_range < depth_edge_m))
+    u, v = int(round(uv[0])), int(round(uv[1]))
+    # snap to the nearest labelled pixel within 4 px (points can land on an edge pixel)
+    win = lab[max(v - 4, 0):v + 5, max(u - 4, 0):u + 5]
+    if win.max() == 0:
+        return None, {"error": f"point {uv} is not on an above-support region", "table_z_m": table_z}
+    vals, counts = np.unique(win[win > 0], return_counts=True)
+    comp = vals[np.argmax(counts)]
+    mask = ndimage.binary_dilation(lab == comp, iterations=1) & (height > table_z + min_height_m)
+    return mask, {"component_px": int(mask.sum()), "table_z_m": table_z}

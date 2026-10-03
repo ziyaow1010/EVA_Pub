@@ -69,11 +69,16 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
                            "seed": seed, "init_state_id": init_state, "config_hash": cfg["_hash"],
                            "code": code_version(), "grounding_source": cfg["grounding"]["segmenter"],
                            "oracle_components": ["segmentation"] if cfg["grounding"]["segmenter"].startswith("oracle")
-                           else [], "timing_s": {"env_setup_excluded": setup_s}, "failure_category": None}
+                           else [], "pointing_source": cfg["grounding"].get("pointing_source"), "timing_s": {"env_setup_excluded": setup_s}, "failure_category": None}
     timing = rec["timing_s"]
 
     # ---- method: plan
-    agent = RuleBasedAgent()
+    if cfg.get("agent") == "claude_vlm":
+        from robot_agent.agent.vlm import ClaudeVLMAgent
+        mc = cfg.get("models", {}).get("agent", {})
+        agent = ClaudeVLMAgent(model=mc.get("model", "claude-opus-5"), effort=mc.get("effort", "medium"))
+    else:
+        agent = RuleBasedAgent()
     obs = robot.observe()
     T_home = robot.tcp_T_base()  # initial pose; the arm returns here after recovery so it leaves the camera view
     rec["observations"] = {"initial": log.save_observation(obs, "initial")}
@@ -106,30 +111,57 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         return finish()
 
     # ---- method: ground
-    oracle_fn = lambda req, cam_id, o: oracle.segment(req.target_query, cam_id)
     gcfg = cfg["grounding"]
+    if gcfg["segmenter"] == "agent_point_depth_component":
+        import json as _json
+        from robot_agent.config import REPO_ROOT
+        from robot_agent.recovery import point_depth_component
+        if gcfg.get("points_file"):  # offline pilot: points recorded from a Claude session
+            pts_file = Path(gcfg["points_file"])
+            pts_file = pts_file if pts_file.is_absolute() else REPO_ROOT / pts_file
+            agent_pts = _json.loads(pts_file.read_text()).get(f"{key}:{init_state}")
+        else:  # online: point hints returned by the agent's plan (e.g. ClaudeVLMAgent)
+            byid = {o.object_id: o.point_hint_px for o in plan.object_queries}
+            c0 = plan.ordered_skill_calls[0].semantic_targets
+            agent_pts = {"pick": byid.get(c0["pick"]), "place": byid.get(c0["place"])}
+            agent_pts = agent_pts if all(agent_pts.values()) else None
+        if agent_pts is None:
+            rec["failure_category"] = "infrastructure_failure"
+            rec["failure_detail"] = f"no agent points for {key}:{init_state}"
+            return finish()
+        rec["agent_points_px"] = agent_pts
+        slot_of = {}
+
+        def seg_fn(req, cam_id, o):
+            return point_depth_component(o, agent_pts[slot_of[req.object_id]])
+        seg_source = "agent_point_depth_component"
+    else:
+        seg_fn = lambda req, cam_id, o: oracle.segment(req.target_query, cam_id)
+        seg_source = oracle.source
     gparams = dict(gcfg, gripper_occupancy=cfg["robot"].get("gripper_occupancy"))
-    grounder = GeometricGrounder(oracle_fn, oracle.source, gparams, robot.now, robot.gripper_closing_axis_base,
+    grounder = GeometricGrounder(seg_fn, seg_source, gparams, robot.now, robot.gripper_closing_axis_base,
                                  lambda: robot.tcp_T_base()[:3, :3])
     gripper_w = cfg["robot"]["gripper"]["max_width_m"]
     q = {o.object_id: o for o in plan.object_queries}
     call = plan.ordered_skill_calls[0]
     reqs = {
         "pick": GroundingRequest(q[call.semantic_targets["pick"]].description, GeometryType.GRASP_POSE,
-                                 SkillRequirements(gripper_max_width_m=gripper_w), object_id="obj1",
+                                 SkillRequirements(gripper_max_width_m=gripper_w), object_id=call.semantic_targets["pick"],
                                  view_preference=gcfg["view_preference"],
                                  max_observation_age_s=gcfg["max_observation_age_s"]),
         "place": GroundingRequest(q[call.semantic_targets["place"]].description, GeometryType.SUPPORT_REGION,
-                                  SkillRequirements(gripper_max_width_m=gripper_w), object_id="obj2",
+                                  SkillRequirements(gripper_max_width_m=gripper_w), object_id=call.semantic_targets["place"],
                                   view_preference=gcfg["view_preference"],
                                   max_observation_age_s=gcfg["max_observation_age_s"]),
     }
+    if seg_source == "agent_point_depth_component":
+        slot_of.update({call.semantic_targets["pick"]: "pick", call.semantic_targets["place"]: "place"})
     t = time.monotonic()
     g = {k: grounder.ground(r, obs) for k, r in reqs.items()}
     timing["grounding"] = time.monotonic() - t
     rec["grounding"] = {k: to_jsonable(v) for k, v in g.items()}
     cam = obs.cameras["side"]
-    masks = {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()}
+    masks = {k: seg_fn(r, "side", obs)[0] for k, r in reqs.items()}
     pts = {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}
     rec["evidence"] = {"overlay_initial": log.save_overlay(cam.rgb, masks, pts, "grounding")}
     # ---- agent-level recovery: target blocked -> relocate the blocking object (class-agnostic), re-ground
@@ -176,7 +208,7 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         rec["grounding_after_recovery"] = {k: to_jsonable(v) for k, v in g.items()}
         cam = obs.cameras["side"]
         rec["evidence"]["overlay_after_recovery"] = log.save_overlay(
-            cam.rgb, {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()},
+            cam.rgb, {k: seg_fn(r, "side", obs)[0] for k, r in reqs.items()},
             {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}, "after_recovery")
     for k, v in g.items():
         if v.status != GroundingStatus.OK:
@@ -213,7 +245,7 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     rec["verification"] = to_jsonable(v)
     cam2 = obs_after.cameras["side"]
     rec["evidence"]["overlay_final"] = log.save_overlay(
-        cam2.rgb, {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()}, {}, "final")
+        cam2.rgb, {k: seg_fn(r, "side", obs_after)[0] for k, r in reqs.items()}, {}, "final")
     failure = None if result.status.value == "succeeded" else FAILURE_FROM_EXEC.get(
         result.terminal_error_code.value, "manipulation_pose_error")
     if failure is None and v.success_claimed is False:
