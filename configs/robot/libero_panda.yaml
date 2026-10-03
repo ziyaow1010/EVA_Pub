@@ -9,3 +9,13 @@ workspace_bounds_m:            # in base frame; dev placeholder covering the LIB
   x: [0.2, 1.0]
   y: [-0.6, 0.6]
   z: [-0.1, 0.8]
+# Gripper occupancy around the TCP, used for sensor-based grasp collision filtering.
+# Panda hand (robosuite PandaGripper): hand centre 0.073 m above the TCP; hand ~0.204 x 0.063 m.
+gripper_occupancy:
+  hand_half_length_along_closing_m: 0.105
+  hand_half_width_m: 0.035
+  hand_bottom_above_tcp_m: 0.045
+  finger_half_width_m: 0.012
+  finger_thickness_m: 0.022
+  finger_bottom_below_tcp_m: 0.01
+  occlusion_margin_m: 0.01       # dev-tuned (task 5 init 2: finger hit a partly occluded can)

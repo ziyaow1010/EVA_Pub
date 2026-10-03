@@ -19,5 +19,13 @@ grounding:
   grasp_depth_m: 0.03          # dev placeholder; tune on dev split only
   finger_table_clearance_m: 0.01
   width_margin_m: 0.005
+  top_band_min_m: 0.008
+  top_band_frac: 0.25
+  obstacle_exclusion_px: 3
+  # grasp-centre error model from P0 v3 (outputs/p0_grounding_v3): bias along the camera viewing direction
+  view_dir_xy: [-1.0, 0.0]     # agentview looks along -x of the robot base
+  center_sigma_view_m: 0.010
+  center_sigma_lateral_m: 0.003
+  min_finger_clearance_m: 0.003
 skills_config: configs/skills/pick_place.yaml
 robot_config: configs/robot/libero_panda.yaml

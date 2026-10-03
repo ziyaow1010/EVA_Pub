@@ -55,3 +55,17 @@ def test_yaw_align_mod_pi():
     assert abs(abs(d) - np.pi / 2) < 1e-9
     R, d = yaw_align(R0, np.array([0, 1.0, 0]), np.array([0, -1.0]))  # anti-parallel => no rotation
     assert abs(d) < 1e-9
+
+
+def test_gripper_collision_check_sees_neighbour_under_hand_but_not_table():
+    from robot_agent.grounding import _gripper_collisions
+    occ = dict(hand_half_length_along_closing_m=0.105, hand_half_width_m=0.035, hand_bottom_above_tcp_m=0.045,
+               finger_half_width_m=0.012, finger_thickness_m=0.022, finger_bottom_below_tcp_m=0.01)
+    table = np.stack(np.meshgrid(np.linspace(-0.2, 0.2, 40), np.linspace(-0.2, 0.2, 40)), -1).reshape(-1, 2)
+    table = np.c_[table, np.zeros(len(table))]
+    can = np.c_[np.full(50, 0.08), np.linspace(-0.01, 0.01, 50), np.linspace(0.0, 0.10, 50)]  # tall, 8 cm along x
+    scene = np.vstack([table, can])
+    c = np.zeros(2)
+    assert _gripper_collisions(table, c, np.array([1.0, 0]), 0.01, 0.0, occ) == 0
+    assert _gripper_collisions(scene, c, np.array([1.0, 0]), 0.01, 0.0, occ) > 0  # hand sweeps over the can
+    assert _gripper_collisions(scene, c, np.array([0, 1.0]), 0.01, 0.0, occ) == 0  # rotated 90 deg: clear

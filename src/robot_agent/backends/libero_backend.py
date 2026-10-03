@@ -28,6 +28,7 @@ os.environ.setdefault("LIBERO_CONFIG_PATH", os.path.join(REPO_ROOT, ".libero")) 
 OSC_POS_SCALE_M = 0.05
 OSC_ROT_SCALE_RAD = 0.5
 LIBERO_DUMMY_ACTION = [0, 0, 0, 0, 0, 0, -1]  # standard LIBERO eval: wait steps with gripper open
+PP_OFFSET_PX = (-0.5, -1.0)  # principal-point calibration, see _camera_frame
 
 
 @dataclass
@@ -134,7 +135,11 @@ class LiberoBackend(RobotBackend):
         rgb = np.ascontiguousarray(o[f"{cam}_image"][::-1])
         depth = get_real_depth_map(sim, o[f"{cam}_depth"])[::-1, :, 0].astype(np.float32)
         Kmat = get_camera_intrinsic_matrix(sim, cam, n, n)
-        K = CameraIntrinsics(fx=Kmat[0, 0], fy=Kmat[1, 1], cx=Kmat[0, 2], cy=Kmat[1, 2], width=n, height=n)
+        # robosuite returns cx = cy = n/2 (continuous-coordinate convention). For integer pixel indices of the
+        # row-flipped image, ray casting against the renderer (scripts/calibrate/check_camera_chain_libero.py,
+        # tasks 0 and 5) gives the best fit at cx - 0.5, cy - 1.0: median |depth - raycast| 3.9 mm -> 0.56 mm.
+        K = CameraIntrinsics(fx=Kmat[0, 0], fy=Kmat[1, 1], cx=Kmat[0, 2] + PP_OFFSET_PX[0],
+                             cy=Kmat[1, 2] + PP_OFFSET_PX[1], width=n, height=n)
         T_world_cam = get_camera_extrinsic_matrix(sim, cam)  # optical frame: x right, y down, z forward
         valid = np.isfinite(depth) & (depth > 0.05) & (depth < 5.0)
         return CameraFrame(camera_id=cam, status=CameraStatus.AVAILABLE, timestamp=self.now(), rgb=rgb,

@@ -107,7 +107,8 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     # ---- method: ground
     oracle_fn = lambda req, cam_id, o: oracle.segment(req.target_query, cam_id)
     gcfg = cfg["grounding"]
-    grounder = GeometricGrounder(oracle_fn, oracle.source, gcfg, robot.now, robot.gripper_closing_axis_base,
+    gparams = dict(gcfg, gripper_occupancy=cfg["robot"].get("gripper_occupancy"))
+    grounder = GeometricGrounder(oracle_fn, oracle.source, gparams, robot.now, robot.gripper_closing_axis_base,
                                  lambda: robot.tcp_T_base()[:3, :3])
     gripper_w = cfg["robot"]["gripper"]["max_width_m"]
     q = {o.object_id: o for o in plan.object_queries}
