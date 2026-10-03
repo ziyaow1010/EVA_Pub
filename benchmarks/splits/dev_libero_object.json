@@ -1,0 +1,158 @@
+{
+ "split": "dev",
+ "config": "configs/experiments/libero_object_pick_place.yaml",
+ "order_seed": 0,
+ "note": "Dev split: LIBERO-Object tasks 0-9, init states 0-2 (30 resets). Init states >=25 reserved for held-out eval.",
+ "episodes": [
+  {
+   "task_id": 0,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 0,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 0,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 1,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 1,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 1,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 2,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 2,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 2,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 3,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 3,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 3,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 4,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 4,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 4,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 5,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 5,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 5,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 6,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 6,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 6,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 7,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 7,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 7,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 8,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 8,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 8,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 9,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 9,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 9,
+   "init_state": 2,
+   "seed": 2
+  }
+ ]
+}

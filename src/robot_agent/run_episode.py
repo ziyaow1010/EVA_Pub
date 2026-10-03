@@ -1,0 +1,191 @@
+"""Run one episode.
+
+python -m robot_agent.run_episode --config configs/experiments/libero_object_pick_place.yaml \
+    --task-id 0 --init-state 0 --seed 0 --out outputs/runs/dev
+
+This harness is the only place that holds both the method-facing backend and the evaluator port.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import time
+import traceback
+from pathlib import Path
+from typing import Any, Dict
+
+import numpy as np
+
+from robot_agent.config import load_experiment
+from robot_agent.geometry import apply_T, invert_T, project
+from robot_agent.schemas import (GeometryType, GroundingRequest, GroundingStatus, SkillRequirements, to_jsonable)
+
+FAILURE_FROM_GROUNDING = {
+    GroundingStatus.NOT_FOUND: "segmentation_error", GroundingStatus.AMBIGUOUS: "semantic_selection_error",
+    GroundingStatus.INSUFFICIENT_DEPTH: "depth_or_transform_error", GroundingStatus.OCCLUDED: "segmentation_error",
+    GroundingStatus.STALE: "infrastructure_failure", GroundingStatus.UNSUPPORTED: "unsupported",
+}
+FAILURE_FROM_EXEC = {"empty_grasp": "grasp_failure", "object_dropped": "grasp_failure",
+                     "unreachable": "unreachable_or_collision", "out_of_workspace": "manipulation_pose_error",
+                     "stale_observation": "infrastructure_failure", "invalid_command": "manipulation_pose_error",
+                     "timeout": "timeout"}
+
+
+def _px(cam, p_base):
+    pc = apply_T(invert_T(cam.T_base_camera), np.asarray(p_base)[None])
+    return project(pc, cam.rgb_intrinsics)[0].tolist()
+
+
+def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, out_root: str,
+                env_cache: Dict[str, Any] = None) -> Dict[str, Any]:
+    from robot_agent.agent import RuleBasedAgent
+    from robot_agent.backends.libero_backend import LiberoTaskSpec, make_libero_environment
+    from robot_agent.grounding import GeometricGrounder
+    from robot_agent.logging import EpisodeLogger, code_version
+    from robot_agent.skills.pick_place import ContractError, compile_contract, execute_pick_place
+    from robot_agent.verification import verify_pick_place
+    from robot_eval import evaluate_libero
+
+    t_episode = time.monotonic()
+    lc = cfg["libero"]
+    spec = LiberoTaskSpec(suite=lc["suite"], task_id=task_id, init_state_id=init_state, camera=lc["camera"],
+                          image_size=lc["image_size"], settle_steps=lc["settle_steps"])
+    key = f"{spec.suite}:{task_id}"
+    t_setup = time.monotonic()
+    if env_cache is not None and key in env_cache:
+        shared, robot, evaluator, oracle = env_cache[key]
+        shared.spec = spec
+    else:
+        shared, robot, evaluator, oracle = make_libero_environment(spec, with_oracle_segmentation=True)
+        if env_cache is not None:
+            env_cache[key] = (shared, robot, evaluator, oracle)
+    shared.reset(seed)
+    setup_s = time.monotonic() - t_setup
+
+    ep_id = f"{spec.suite}_t{task_id:02d}_i{init_state:03d}_s{seed}"
+    log = EpisodeLogger(os.path.join(out_root, ep_id))
+    rec: Dict[str, Any] = {"episode_id": ep_id, "method_id": cfg["method_id"], "task_id": key,
+                           "task_name": shared.task_name, "instruction": shared.instruction, "split": cfg.get("split", "dev"),
+                           "seed": seed, "init_state_id": init_state, "config_hash": cfg["_hash"],
+                           "code": code_version(), "grounding_source": cfg["grounding"]["segmenter"],
+                           "oracle_components": ["segmentation"] if cfg["grounding"]["segmenter"].startswith("oracle")
+                           else [], "timing_s": {"env_setup_excluded": setup_s}, "failure_category": None}
+    timing = rec["timing_s"]
+
+    # ---- method: plan
+    agent = RuleBasedAgent()
+    obs = robot.observe()
+    rec["observations"] = {"initial": log.save_observation(obs, "initial")}
+    t = time.monotonic()
+    plan = agent.plan(key, shared.instruction, obs)
+    timing["agent"] = time.monotonic() - t
+    rec["plan"] = to_jsonable(plan)
+    rec["model_versions"] = {"agent": plan.agent_id, "agent_model": plan.model_version}
+    rec["usage"] = plan.usage
+
+    def finish(failure=None):
+        ev = evaluate_libero(evaluator)  # evaluator runs after the method is done
+        rec["evaluation"] = ev
+        rec["success"] = ev["success"]
+        if not ev["success"] and rec["failure_category"] is None:
+            rec["failure_category"] = failure or "verification_error_or_unknown"
+        timing["episode_total"] = time.monotonic() - t_episode
+        rec["sim_time_s"] = robot.now()
+        rec["sim_steps"] = shared.steps
+        log.finish(rec)
+        return rec
+
+    if plan.status != "ok":
+        rec["failure_category"] = "unsupported" if plan.status == "unsupported" else "relation_or_planning_error"
+        return finish()
+
+    # ---- method: ground
+    oracle_fn = lambda req, cam_id, o: oracle.segment(req.target_query, cam_id)
+    gcfg = cfg["grounding"]
+    grounder = GeometricGrounder(oracle_fn, oracle.source, gcfg, robot.now, robot.gripper_closing_axis_base,
+                                 lambda: robot.tcp_T_base()[:3, :3])
+    gripper_w = cfg["robot"]["gripper"]["max_width_m"]
+    q = {o.object_id: o for o in plan.object_queries}
+    call = plan.ordered_skill_calls[0]
+    reqs = {
+        "pick": GroundingRequest(q[call.semantic_targets["pick"]].description, GeometryType.GRASP_POSE,
+                                 SkillRequirements(gripper_max_width_m=gripper_w), object_id="obj1",
+                                 view_preference=gcfg["view_preference"],
+                                 max_observation_age_s=gcfg["max_observation_age_s"]),
+        "place": GroundingRequest(q[call.semantic_targets["place"]].description, GeometryType.SUPPORT_REGION,
+                                  SkillRequirements(gripper_max_width_m=gripper_w), object_id="obj2",
+                                  view_preference=gcfg["view_preference"],
+                                  max_observation_age_s=gcfg["max_observation_age_s"]),
+    }
+    t = time.monotonic()
+    g = {k: grounder.ground(r, obs) for k, r in reqs.items()}
+    timing["grounding"] = time.monotonic() - t
+    rec["grounding"] = {k: to_jsonable(v) for k, v in g.items()}
+    cam = obs.cameras["side"]
+    masks = {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()}
+    pts = {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}
+    rec["evidence"] = {"overlay_initial": log.save_overlay(cam.rgb, masks, pts, "grounding")}
+    for k, v in g.items():
+        if v.status != GroundingStatus.OK:
+            rec["failure_category"] = FAILURE_FROM_GROUNDING.get(v.status, "segmentation_error")
+            rec["failure_detail"] = f"{k}: {v.status.value} {v.message}"
+            return finish()
+
+    # ---- method: compile sparse contract
+    t = time.monotonic()
+    try:
+        cmd = compile_contract(g["pick"], g["place"], cfg["skills"]["pick_place"], cfg["robot"]["workspace_bounds_m"],
+                               robot.now())
+    except ContractError as e:
+        rec["failure_category"] = FAILURE_FROM_EXEC.get(e.code.value, "manipulation_pose_error")
+        rec["failure_detail"] = str(e)
+        return finish()
+    timing["compile"] = time.monotonic() - t
+    rec["command"] = to_jsonable(cmd)
+    rec["agent_pose_count"] = cmd.pose_count
+
+    # ---- method: execute
+    result, traj = execute_pick_place(cmd, robot, gcfg["max_observation_age_s"])
+    timing["execution_wall"] = result.measured_duration_s
+    rec["execution"] = to_jsonable(result)
+    rec["execution"]["events"] = log.write_events(result.events)
+    rec["trajectory"] = traj
+
+    # ---- method: verify from sensors
+    obs_after = robot.observe()
+    rec["observations"]["final"] = log.save_observation(obs_after, "final")
+    t = time.monotonic()
+    v = verify_pick_place(grounder, reqs["pick"], g["place"].region, obs_after, result)
+    timing["verification"] = time.monotonic() - t
+    rec["verification"] = to_jsonable(v)
+    cam2 = obs_after.cameras["side"]
+    rec["evidence"]["overlay_final"] = log.save_overlay(
+        cam2.rgb, {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()}, {}, "final")
+    failure = None if result.status.value == "succeeded" else FAILURE_FROM_EXEC.get(
+        result.terminal_error_code.value, "manipulation_pose_error")
+    if failure is None and not v.success_claimed:
+        failure = "manipulation_pose_error"
+    rec["failure_category"] = failure
+    return finish(failure)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="configs/experiments/libero_object_pick_place.yaml")
+    ap.add_argument("--task-id", type=int, default=0)
+    ap.add_argument("--init-state", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out", default="outputs/runs/dev")
+    a = ap.parse_args()
+    cfg = load_experiment(a.config)
+    try:
+        rec = run_episode(cfg, a.task_id, a.init_state, a.seed, a.out)
+    except Exception:
+        traceback.print_exc()
+        raise
+    print(f"{rec['episode_id']}: success={rec['success']} failure={rec['failure_category']} "
+          f"sim_time={rec['sim_time_s']:.1f}s wall={rec['timing_s']['episode_total']:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+# LIBERO simulated Franka Panda (robosuite 1.4, OSC_POSE, 20 Hz). Values come from the simulator.
+name: libero_panda_sim
+backend: libero
+base_frame: robot0_base
+tcp_definition: robosuite grip_site (between fingertip pads)
+gripper:
+  max_width_m: 0.08
+workspace_bounds_m:            # in base frame; dev placeholder covering the LIBERO table
+  x: [0.2, 1.0]
+  y: [-0.6, 0.6]
+  z: [-0.1, 0.8]

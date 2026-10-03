@@ -1,0 +1,50 @@
+import numpy as np
+import pytest
+
+from robot_agent.agent import RuleBasedAgent
+from robot_agent.schemas import (ErrorCode, GeometryType, GroundingRequest, GroundingResult, GroundingStatus, Pose,
+                                 SkillRequirements)
+from robot_agent.skills.pick_place import ContractError, compile_contract
+
+SKILL = dict(approach_clearance_m=0.1, transport_clearance_m=0.12, release_clearance_m=0.03,
+             empty_grasp_width_m=0.004, pos_tol_m=0.008, rot_tol_rad=0.08, max_steps_per_segment=150,
+             gripper_steps=15, timeout_s=60, local_retry_budget=1)
+WS = {"x": [0.2, 1.0], "y": [-0.6, 0.6], "z": [-0.1, 0.8]}
+
+
+def _g(kind, status=GroundingStatus.OK, pos=(0.5, 0.1, 0.05)):
+    req = GroundingRequest("x", kind, SkillRequirements(0.08))
+    g = GroundingResult(status=status, request=req, timestamp=1.0, observation_id="obs1")
+    g.pose = Pose(list(pos), [1, 0, 0, 0])
+    g.region = {"object_bottom_below_tcp_m": 0.04, "rim_z_m": 0.06, "center_xy_m": [0.4, -0.2],
+                "aabb_xy_m": [[0.35, -0.25], [0.45, -0.15]]}
+    return g
+
+
+def test_two_pose_contract_and_release_height_uses_object_offset():
+    cmd = compile_contract(_g(GeometryType.GRASP_POSE), _g(GeometryType.SUPPORT_REGION), SKILL, WS, 1.0)
+    assert cmd.pose_count == 2 and set(cmd.key_poses) == {"pick", "place"}
+    # TCP is NOT sent to the container floor: rim + held-object offset + clearance
+    assert np.isclose(cmd.key_poses["place"].position_m[2], 0.06 + 0.04 + 0.03)
+    assert all(p.frame == "base" for p in cmd.key_poses.values())
+
+
+@pytest.mark.parametrize("status", [GroundingStatus.AMBIGUOUS, GroundingStatus.INSUFFICIENT_DEPTH,
+                                    GroundingStatus.STALE, GroundingStatus.NOT_FOUND])
+def test_bad_grounding_is_never_executed(status):
+    with pytest.raises(ContractError):
+        compile_contract(_g(GeometryType.GRASP_POSE, status), _g(GeometryType.SUPPORT_REGION), SKILL, WS, 1.0)
+
+
+def test_out_of_workspace_rejected():
+    with pytest.raises(ContractError) as e:
+        compile_contract(_g(GeometryType.GRASP_POSE, pos=(2.0, 0, 0.05)), _g(GeometryType.SUPPORT_REGION), SKILL, WS, 1)
+    assert e.value.code == ErrorCode.OUT_OF_WORKSPACE
+
+
+def test_rule_agent_emits_no_coordinates():
+    p = RuleBasedAgent().plan("t", "pick up the alphabet soup and place it in the basket")
+    assert p.status == "ok"
+    assert [o.description for o in p.object_queries] == ["alphabet soup", "basket"]
+    assert all(o.point_hint_px is None for o in p.object_queries)
+    assert RuleBasedAgent().plan("t", "open the drawer").status == "unsupported"

@@ -1,0 +1,23 @@
+# First runnable experiment: LIBERO-Object pick-and-place with the sparse two-pose skill.
+# grounding.segmenter=oracle_sim_segmentation is an ORACLE ablation (privileged object identities).
+# It only validates geometry -> contract -> execution; it is not the main-method result.
+method_id: rule_agent+oracle_seg+geom_grounder+pick_place_v1
+backend: libero
+libero:
+  suite: libero_object
+  camera: agentview
+  image_size: 256
+  settle_steps: 10
+agent: rule_based
+grounding:
+  segmenter: oracle_sim_segmentation
+  view_preference: [side]
+  max_observation_age_s: 2.0
+  mask_erosion_px: 1
+  ring_px: 6
+  min_points: 20
+  grasp_depth_m: 0.03          # dev placeholder; tune on dev split only
+  finger_table_clearance_m: 0.01
+  width_margin_m: 0.005
+skills_config: configs/skills/pick_place.yaml
+robot_config: configs/robot/libero_panda.yaml
