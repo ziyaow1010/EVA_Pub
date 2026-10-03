@@ -40,3 +40,5 @@ active_perception:               # G2/G3: look from above with the wrist camera 
   occluded_boundary_frac: 0.15   # share of the mask boundary next to a nearer occluder
   height_above_top_m: 0.20
   center_sigma_m: 0.004          # top-down centre error model
+closed_loop:                     # attempt -> sensor self-check -> re-observe, re-seed, retry
+  max_attempts: 3

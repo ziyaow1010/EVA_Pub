@@ -165,22 +165,114 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     }
     if seg_source == "agent_point_depth_component":
         slot_of.update({call.semantic_targets["pick"]: "pick", call.semantic_targets["place"]: "place"})
+    # ---- closed loop: attempt -> sensor self-check -> (re-observe, re-seed, retry) up to max_attempts
+    clcfg = cfg.get("closed_loop", {})
+    max_attempts = int(clcfg.get("max_attempts", 1))
+    rec["attempts"] = []
+    failure = "verification_error_or_unknown"
+    last_pick_xyz = None
+    for attempt in range(max_attempts):
+        att: Dict[str, Any] = {"attempt": attempt}
+        rec["attempts"].append(att)
+        if attempt > 0:
+            robot.servo_to(T_home, 0.01, 0.1, 150, False)
+            obs = robot.observe()
+            att["observation"] = log.save_observation(obs, f"retry{attempt}")
+            reseeded = _reseed_pick(obs, agent, plan, key, shared.instruction, rec, att, last_pick_xyz,
+                                    seg_source, agent_pts if seg_source == "agent_point_depth_component" else None)
+            if not reseeded:
+                failure = "grasp_failure"
+                att["outcome"] = "could_not_relocate_target"
+                break
+        outcome, failure = _attempt_once(cfg, robot, grounder, seg_fn, reqs, obs, log, att, rec, gparams, gripper_w,
+                                         T_home, timing, attempt)
+        last_pick_xyz = att.get("pick_xyz", last_pick_xyz)
+        if att.get("drop_xy") is not None:
+            att["drop_hint"] = att["drop_xy"]
+        if outcome != "retry":
+            break
+    # mirror the last attempt at the top level for analysis tools
+    for k in ("grounding", "command", "execution", "trajectory", "verification", "active_perception", "recovery"):
+        if k in rec["attempts"][-1]:
+            rec[k] = rec["attempts"][-1][k]
+    if "command" in rec:
+        rec["agent_pose_count"] = rec["command"]["key_poses"] and len(rec["command"]["key_poses"])
+    rec["n_attempts"] = len(rec["attempts"])
+    rec["failure_category"] = failure
+    return finish(failure)
+
+
+def _reseed_pick(obs, agent, plan, key, instruction, rec, att, last_pick_xyz, seg_source, agent_pts) -> bool:
+    """Re-locate the pick target for a retry. Agents that can look again (API agents) re-plan on the new image;
+    otherwise project the last 3D estimate (and the drop location, if any) into the new image as seeds."""
+    from robot_agent.recovery import estimate_table_z, point_depth_component
+    if seg_source != "agent_point_depth_component":
+        return True  # oracle masks are recomputed from the new observation anyway
+    if hasattr(agent, "client"):  # API agent: look again
+        p2 = agent.plan(key, instruction, obs)
+        rec["usage"]["agent_calls"] = rec["usage"].get("agent_calls", 0) + 1
+        byid = {o.object_id: o for o in p2.object_queries}
+        c0 = p2.ordered_skill_calls[0].semantic_targets if p2.ordered_skill_calls else {}
+        pk = byid.get(c0.get("pick"))
+        if pk is not None and pk.point_hint_px:
+            agent_pts["pick"] = pk.point_hint_px
+            att["reseed"] = {"source": "agent_replan", "pick_px": pk.point_hint_px}
+            return True
+    cam = obs.cameras["side"]
+    table_z = estimate_table_z(obs)
+    prev = rec["attempts"][-2] if len(rec["attempts"]) >= 2 else {}
+    height = prev.get("pick_height_m")
+    cands = []
+    if last_pick_xyz is not None:
+        cands.append(("last_estimate", np.array(last_pick_xyz)))
+    if prev.get("drop_xy") is not None:
+        cands.append(("drop_location", np.array([prev["drop_xy"][0], prev["drop_xy"][1], table_z + 0.02])))
+    for name, xyz in cands:
+        uv = _px(cam, xyz)
+        mask, info = point_depth_component(obs, uv, table_z=table_z)
+        if mask is None:
+            continue
+        pts = apply_T(cam.T_base_camera, _backproject_mask(cam, mask))
+        h = float(np.percentile(pts[:, 2], 95) - table_z) if len(pts) else 0.0
+        if height is None or 0.6 * height <= h <= 1.5 * height:
+            agent_pts["pick"] = [float(uv[0]), float(uv[1])]
+            att["reseed"] = {"source": name, "pick_px": agent_pts["pick"], "height_m": h}
+            return True
+    att["reseed"] = {"source": None, "candidates": [c[0] for c in cands]}
+    return False
+
+
+def _backproject_mask(cam, mask):
+    from robot_agent.geometry import backproject, resample_mask
+    m = resample_mask(mask, cam.rgb_intrinsics, cam.depth_intrinsics) & cam.validity_mask
+    return backproject(cam.depth_m, cam.depth_intrinsics, m)[0]
+
+
+def _attempt_once(cfg, robot, grounder, seg_fn, reqs, obs, log, att, rec, gparams, gripper_w, T_home, timing,
+                  attempt):
+    """One perceive -> (look closer) -> (relocate blocker) -> compile -> execute -> self-check cycle.
+    Returns (outcome, failure_category) with outcome in {"success_claimed", "retry", "final"}."""
+    from robot_agent.active_perception import needs_closer_look, observation_pose, wrist_seed_pixel
+    from robot_agent.grounding import GeometricGrounder
+    from robot_agent.recovery import point_depth_component
+    from robot_agent.skills.pick_place import ContractError, compile_contract, execute_pick_place
+    from robot_agent.verification import verify_pick_place
+    gcfg = cfg["grounding"]
+    tag = f"a{attempt}"
     t = time.monotonic()
     g = {k: grounder.ground(r, obs) for k, r in reqs.items()}
-    timing["grounding"] = time.monotonic() - t
-    rec["grounding"] = {k: to_jsonable(v) for k, v in g.items()}
+    timing[f"grounding_{tag}"] = time.monotonic() - t
+    att["grounding_side"] = {k: to_jsonable(v) for k, v in g.items()}
     cam = obs.cameras["side"]
     masks = {k: seg_fn(r, "side", obs)[0] for k, r in reqs.items()}
     pts = {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}
-    rec["evidence"] = {"overlay_initial": log.save_overlay(cam.rgb, masks, pts, "grounding")}
-    # ---- active perception (G2/G3): if the side view is unreliable for this grasp, look from above with the
-    # wrist camera and re-estimate the grasp there; re-ground the place target from the fresh side view.
+    att["overlay_side"] = log.save_overlay(cam.rgb, masks, pts, f"grounding_{tag}")
+
+    # ---- active perception (G2/G3): look from above with the wrist camera when the side view is unreliable
     apcfg = cfg.get("active_perception", {"mode": "off"})
-    from robot_agent.active_perception import needs_closer_look, observation_pose, wrist_seed_pixel
     gp = g["pick"]
     reasons = needs_closer_look(gp, masks.get("pick"), obs, apcfg) if gp.region else []
     if reasons and g["place"].status == GroundingStatus.OK:
-        from robot_agent.recovery import point_depth_component
         s_ = gp.region["points_base_summary"]
         top = gp.quality_features.get("top_z_m", s_["max"][2])
         side_table_z = gp.quality_features.get("table_z_m", 0.0)
@@ -194,9 +286,9 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         seed = wrist_seed_pixel(obs_w, target)
         ap: Dict[str, Any] = {"reasons": reasons, "look_reached": ok_look, "look_steps": look_steps,
                               "seed_px": seed, "side_estimate_xyz": target.round(4).tolist()}
-        rec["active_perception"] = ap
+        att["active_perception"] = ap
         rec["usage"]["active_looks"] = rec["usage"].get("active_looks", 0) + 1
-        rec["observations"]["wrist_look"] = log.save_observation(obs_w, "look", camera="wrist")
+        ap["observation"] = log.save_observation(obs_w, f"look_{tag}", camera="wrist")
         if seed is not None:
             wmask, winfo = point_depth_component(obs_w, seed, table_z=side_table_z, camera_id="wrist")
             ap["wrist_mask"] = winfo
@@ -212,15 +304,14 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
                 ap["wrist_grounding"] = to_jsonable(g_w)
                 wc = obs_w.cameras["wrist"]
                 ap["overlay"] = log.save_overlay(
-                    wc.rgb, {"pick": wmask}, {"pick": _px(wc, g_w.pose.position_m)} if g_w.pose else {}, "wrist_look")
+                    wc.rgb, {"pick": wmask}, {"pick": _px(wc, g_w.pose.position_m)} if g_w.pose else {}, f"wrist_{tag}")
                 if g_w.pose is not None and gp.pose is not None:
                     ap["shift_vs_side_m"] = (np.array(g_w.pose.position_m) - np.array(gp.pose.position_m)).round(4).tolist()
                 if g_w.status == GroundingStatus.OK or gp.status != GroundingStatus.OK:
                     g["pick"] = g_w
         g["place"] = grounder.ground(reqs["place"], obs_w)
         obs = obs_w
-        timing["active_perception"] = time.monotonic() - t
-        rec["grounding_after_look"] = {k: to_jsonable(v) for k, v in g.items()}
+        timing[f"active_perception_{tag}"] = time.monotonic() - t
 
     # ---- agent-level recovery: target blocked -> relocate the blocking object (class-agnostic), re-ground
     rcfg = cfg.get("recovery", {})
@@ -230,86 +321,84 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         from robot_agent.recovery import blocking_object_mask, free_table_spot, table_place_grounding
         rec["usage"]["agent_calls"] = rec["usage"].get("agent_calls", 0) + 1  # recovery decision
         rr: Dict[str, Any] = {"trigger": gp.message, "decision": "relocate_blocking_object"}
-        rec["recovery"] = rr
+        att["recovery"] = rr
         table_z = gp.quality_features.get("table_z_m", 0.0)
         blocking = min(gp.region["blocking_obstacles"].values(), key=lambda d: d["n"])
-        omask, info = blocking_object_mask(obs, blocking, table_z, masks["pick"])
+        obs_s = robot.observe() if "active_perception" in att else obs
+        omask, info = blocking_object_mask(obs_s, blocking, table_z, seg_fn(reqs["pick"], "side", obs_s)[0])
         rr["obstacle_mask"] = info
         if omask is not None:
             og = GeometricGrounder(lambda req, c, o: (omask, {}), "depth_connected_component", gparams, robot.now,
                                    robot.gripper_closing_axis_base, lambda: robot.tcp_T_base()[:3, :3])
             g_obs = og.ground(GroundingRequest("blocking object", GeometryType.GRASP_POSE,
                                                SkillRequirements(gripper_max_width_m=gripper_w),
-                                               view_preference=gcfg["view_preference"],
-                                               max_observation_age_s=gcfg["max_observation_age_s"]), obs)
+                                               view_preference=["side"],
+                                               max_observation_age_s=gcfg["max_observation_age_s"]), obs_s)
             rr["obstacle_grounding"] = to_jsonable(g_obs)
             tgt_xy = np.mean([gp.region["points_base_summary"]["min"][:2], gp.region["points_base_summary"]["max"][:2]], 0)
-            spot = free_table_spot(obs, table_z, [tgt_xy, g["place"].region["center_xy_m"]],
+            spot = free_table_spot(obs_s, table_z, [tgt_xy, g["place"].region["center_xy_m"]],
                                    cfg["robot"]["workspace_bounds_m"], prefer_xy=blocking["centroid_m"][:2])
             rr["spot_xy"] = None if spot is None else spot.tolist()
             if g_obs.status == GroundingStatus.OK and spot is not None:
                 try:
-                    rcmd = compile_contract(g_obs, table_place_grounding(spot, table_z, obs), cfg["skills"]["pick_place"],
-                                            cfg["robot"]["workspace_bounds_m"], robot.now())
+                    rcmd = compile_contract(g_obs, table_place_grounding(spot, table_z, obs_s),
+                                            cfg["skills"]["pick_place"], cfg["robot"]["workspace_bounds_m"], robot.now())
                     rres, rtraj = execute_pick_place(rcmd, robot, gcfg["max_observation_age_s"])
                     rr["execution"] = {"status": rres.status.value, "error": rres.terminal_error_code.value,
                                        "segments": rres.skill_segment_count, "sim_time_s": rres.backend_motion_time_s}
                     rr["trajectory"] = rtraj
-                    ok_home, home_steps = robot.servo_to(T_home, 0.01, 0.1, 150, False)
-                    rr["return_home"] = {"reached": ok_home, "steps": home_steps}
                 except ContractError as e:
                     rr["execution"] = {"status": "rejected", "error": str(e)}
-        # re-observe and re-ground the original targets after the recovery attempt
+        ok_home, home_steps = robot.servo_to(T_home, 0.01, 0.1, 150, False)
+        rr["return_home"] = {"reached": ok_home, "steps": home_steps}
         obs = robot.observe()
-        rec["observations"]["after_recovery"] = log.save_observation(obs, "after_recovery")
         g = {k: grounder.ground(r, obs) for k, r in reqs.items()}
-        rec["grounding_after_recovery"] = {k: to_jsonable(v) for k, v in g.items()}
-        cam = obs.cameras["side"]
-        rec["evidence"]["overlay_after_recovery"] = log.save_overlay(
-            cam.rgb, {k: seg_fn(r, "side", obs)[0] for k, r in reqs.items()},
-            {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}, "after_recovery")
+        rr["grounding_after"] = {k: to_jsonable(v) for k, v in g.items()}
+
+    att["grounding"] = {k: to_jsonable(v) for k, v in g.items()}
+    gp = g["pick"]
+    if gp.pose is not None:
+        att["pick_xyz"] = list(gp.pose.position_m[:2]) + [gp.quality_features.get("top_z_m", gp.pose.position_m[2])]
+        att["pick_height_m"] = gp.quality_features.get("height_m")
     for k, v in g.items():
         if v.status != GroundingStatus.OK:
-            rec["failure_category"] = FAILURE_FROM_GROUNDING.get(v.status, "segmentation_error")
-            rec["failure_detail"] = f"{k}: {v.status.value} {v.message}"
-            return finish()
+            att["outcome"] = f"{k}_grounding_{v.status.value}"
+            att["failure_detail"] = f"{k}: {v.status.value} {v.message}"
+            rec["failure_detail"] = att["failure_detail"]
+            return "final", FAILURE_FROM_GROUNDING.get(v.status, "segmentation_error")
 
-    # ---- method: compile sparse contract
-    t = time.monotonic()
+    # ---- compile the sparse contract and execute
     try:
         cmd = compile_contract(g["pick"], g["place"], cfg["skills"]["pick_place"], cfg["robot"]["workspace_bounds_m"],
                                robot.now())
     except ContractError as e:
-        rec["failure_category"] = FAILURE_FROM_EXEC.get(e.code.value, "manipulation_pose_error")
-        rec["failure_detail"] = str(e)
-        return finish()
-    timing["compile"] = time.monotonic() - t
-    rec["command"] = to_jsonable(cmd)
-    rec["agent_pose_count"] = cmd.pose_count
-
-    # ---- method: execute
+        att["outcome"] = "contract_rejected"
+        att["failure_detail"] = str(e)
+        return "final", FAILURE_FROM_EXEC.get(e.code.value, "manipulation_pose_error")
+    att["command"] = to_jsonable(cmd)
     result, traj = execute_pick_place(cmd, robot, gcfg["max_observation_age_s"])
-    timing["execution_wall"] = result.measured_duration_s
-    rec["execution"] = to_jsonable(result)
-    rec["execution"]["events"] = log.write_events(result.events)
-    rec["trajectory"] = traj
+    timing[f"execution_wall_{tag}"] = result.measured_duration_s
+    att["execution"] = to_jsonable(result)
+    att["execution"]["events"] = log.write_events(result.events)
+    att["trajectory"] = traj
+    if result.terminal_error_code.value == "object_dropped" and result.achieved_tcp_pose is not None:
+        att["drop_xy"] = list(result.achieved_tcp_pose.position_m[:2])
 
-    # ---- method: verify from sensors
+    # ---- sensor self-check
     obs_after = robot.observe()
-    rec["observations"]["final"] = log.save_observation(obs_after, "final")
-    t = time.monotonic()
+    att["observation_after"] = log.save_observation(obs_after, f"after_{tag}")
     v = verify_pick_place(grounder, reqs["pick"], g["place"].region, obs_after, result)
-    timing["verification"] = time.monotonic() - t
-    rec["verification"] = to_jsonable(v)
-    cam2 = obs_after.cameras["side"]
-    rec["evidence"]["overlay_final"] = log.save_overlay(
-        cam2.rgb, {k: seg_fn(r, "side", obs_after)[0] for k, r in reqs.items()}, {}, "final")
-    failure = None if result.status.value == "succeeded" else FAILURE_FROM_EXEC.get(
-        result.terminal_error_code.value, "manipulation_pose_error")
-    if failure is None and v.success_claimed is False:
-        failure = "manipulation_pose_error"
-    rec["failure_category"] = failure
-    return finish(failure)
+    att["verification"] = to_jsonable(v)
+    att["overlay_after"] = log.save_overlay(obs_after.cameras["side"].rgb, {}, {}, f"after_{tag}")
+    if result.status.value == "succeeded" and v.success_claimed is not False:
+        att["outcome"] = "success_claimed"
+        return "success_claimed", None
+    retryable = result.terminal_error_code.value in ("empty_grasp", "object_dropped", "unreachable") or \
+        (result.status.value == "succeeded" and v.success_claimed is False)
+    att["outcome"] = "retry" if retryable else "final"
+    failure = FAILURE_FROM_EXEC.get(result.terminal_error_code.value, "manipulation_pose_error") \
+        if result.status.value != "succeeded" else "manipulation_pose_error"
+    return ("retry" if retryable else "final"), failure
 
 
 def main():

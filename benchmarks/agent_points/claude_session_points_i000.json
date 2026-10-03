@@ -1,5 +1,5 @@
 {
- "_provenance": "Points given by Claude (claude-opus-5-5, this Claude Code session) viewing the clean side image of each scene (256x256 px, grid every 32 px). Not blind: the author had earlier seen oracle overlays of t00/t01/t06 scenes. Pilot only. Container boxes (place_bbox, [u0,v0,u1,v1]) were added after the first pilot showed point-seeded masks only cover the basket front wall; pick points are unchanged (including the t08 misidentification).",
+ "_provenance": "Points given by Claude (claude-opus-5-5, this Claude Code session) viewing the clean side image of each scene (256x256 px, grid every 32 px). Not blind: the author had earlier seen oracle overlays of t00/t01/t06 scenes. Pilot only. Container boxes (place_bbox, [u0,v0,u1,v1]) were added after the first pilot showed point-seeded masks only cover the basket front wall; pick points are unchanged (including the t08 misidentification). Init states 1-2 were annotated later the same day from clean images whose oracle overlays the author had not seen; exception: t08 i1/i2 pick points use knowledge of the t08 i0 oracle answer (where the pudding box is).",
  "libero_object:0:0": {
   "pick": [
    64,
@@ -158,6 +158,326 @@
    104,
    234,
    161
+  ]
+ },
+ "libero_object:0:1": {
+  "pick": [
+   64,
+   121
+  ],
+  "place": [
+   207,
+   147
+  ],
+  "place_bbox": [
+   177,
+   107,
+   237,
+   165
+  ]
+ },
+ "libero_object:0:2": {
+  "pick": [
+   64,
+   120
+  ],
+  "place": [
+   206,
+   146
+  ],
+  "place_bbox": [
+   176,
+   106,
+   236,
+   164
+  ]
+ },
+ "libero_object:1:1": {
+  "pick": [
+   98,
+   157
+  ],
+  "place": [
+   208,
+   145
+  ],
+  "place_bbox": [
+   178,
+   105,
+   238,
+   163
+  ]
+ },
+ "libero_object:1:2": {
+  "pick": [
+   98,
+   157
+  ],
+  "place": [
+   206,
+   145
+  ],
+  "place_bbox": [
+   176,
+   106,
+   237,
+   163
+  ]
+ },
+ "libero_object:2:1": {
+  "pick": [
+   98,
+   140
+  ],
+  "place": [
+   204,
+   145
+  ],
+  "place_bbox": [
+   175,
+   105,
+   234,
+   163
+  ]
+ },
+ "libero_object:2:2": {
+  "pick": [
+   98,
+   140
+  ],
+  "place": [
+   209,
+   146
+  ],
+  "place_bbox": [
+   179,
+   106,
+   239,
+   164
+  ]
+ },
+ "libero_object:3:1": {
+  "pick": [
+   97,
+   144
+  ],
+  "place": [
+   203,
+   145
+  ],
+  "place_bbox": [
+   174,
+   106,
+   233,
+   163
+  ]
+ },
+ "libero_object:3:2": {
+  "pick": [
+   99,
+   143
+  ],
+  "place": [
+   203,
+   144
+  ],
+  "place_bbox": [
+   174,
+   105,
+   233,
+   162
+  ]
+ },
+ "libero_object:4:1": {
+  "pick": [
+   65,
+   115
+  ],
+  "place": [
+   207,
+   142
+  ],
+  "place_bbox": [
+   178,
+   103,
+   237,
+   159
+  ]
+ },
+ "libero_object:4:2": {
+  "pick": [
+   65,
+   115
+  ],
+  "place": [
+   209,
+   145
+  ],
+  "place_bbox": [
+   179,
+   106,
+   239,
+   163
+  ]
+ },
+ "libero_object:5:1": {
+  "pick": [
+   98,
+   148
+  ],
+  "place": [
+   210,
+   143
+  ],
+  "place_bbox": [
+   180,
+   104,
+   240,
+   160
+  ]
+ },
+ "libero_object:5:2": {
+  "pick": [
+   98,
+   148
+  ],
+  "place": [
+   210,
+   145
+  ],
+  "place_bbox": [
+   180,
+   106,
+   240,
+   163
+  ]
+ },
+ "libero_object:6:1": {
+  "pick": [
+   65,
+   130
+  ],
+  "place": [
+   210,
+   145
+  ],
+  "place_bbox": [
+   180,
+   106,
+   240,
+   163
+  ]
+ },
+ "libero_object:6:2": {
+  "pick": [
+   67,
+   129
+  ],
+  "place": [
+   210,
+   143
+  ],
+  "place_bbox": [
+   180,
+   104,
+   240,
+   161
+  ]
+ },
+ "libero_object:7:1": {
+  "pick": [
+   63,
+   117
+  ],
+  "place": [
+   210,
+   143
+  ],
+  "place_bbox": [
+   180,
+   103,
+   240,
+   161
+  ]
+ },
+ "libero_object:7:2": {
+  "pick": [
+   63,
+   117
+  ],
+  "place": [
+   205,
+   143
+  ],
+  "place_bbox": [
+   176,
+   104,
+   235,
+   161
+  ]
+ },
+ "libero_object:8:1": {
+  "pick": [
+   67,
+   123
+  ],
+  "place": [
+   206,
+   143
+  ],
+  "place_bbox": [
+   177,
+   104,
+   236,
+   161
+  ]
+ },
+ "libero_object:8:2": {
+  "pick": [
+   67,
+   123
+  ],
+  "place": [
+   205,
+   144
+  ],
+  "place_bbox": [
+   176,
+   105,
+   235,
+   162
+  ]
+ },
+ "libero_object:9:1": {
+  "pick": [
+   97,
+   143
+  ],
+  "place": [
+   205,
+   142
+  ],
+  "place_bbox": [
+   176,
+   103,
+   234,
+   160
+  ]
+ },
+ "libero_object:9:2": {
+  "pick": [
+   97,
+   143
+  ],
+  "place": [
+   203,
+   145
+  ],
+  "place_bbox": [
+   174,
+   105,
+   233,
+   163
   ]
  }
 }
