@@ -101,9 +101,9 @@ def estimate_table_z(obs: Observation) -> float:
 
 
 def point_depth_component(obs: Observation, uv, table_z: Optional[float] = None, min_height_m: float = 0.01,
-                          depth_edge_m: float = 0.015) -> Tuple[Optional[np.ndarray], Dict]:
+                          depth_edge_m: float = 0.015, camera_id: str = "side") -> Tuple[Optional[np.ndarray], Dict]:
     """Class-agnostic segmentation from a pointed pixel: the above-support depth region containing it."""
-    cam = obs.cameras["side"]
+    cam = obs.cameras[camera_id]
     if table_z is None:
         table_z = estimate_table_z(obs)
     pb = _base_points_image(cam)

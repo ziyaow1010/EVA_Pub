@@ -69,3 +69,14 @@ def test_gripper_collision_check_sees_neighbour_under_hand_but_not_table():
     assert _gripper_collisions(table, c, np.array([1.0, 0]), 0.01, 0.0, occ) == 0
     assert _gripper_collisions(scene, c, np.array([1.0, 0]), 0.01, 0.0, occ) > 0  # hand sweeps over the can
     assert _gripper_collisions(scene, c, np.array([0, 1.0]), 0.01, 0.0, occ) == 0  # rotated 90 deg: clear
+
+
+def test_min_area_rect_axes_aligns_with_box_faces_for_square_footprints():
+    from robot_agent.grounding import min_area_rect_axes
+    rng = np.random.RandomState(0)
+    sq = rng.uniform(-0.025, 0.025, size=(400, 2))
+    th = np.deg2rad(30)
+    R = np.array([[np.cos(th), -np.sin(th)], [np.sin(th), np.cos(th)]])
+    short, long_ = min_area_rect_axes(sq @ R.T)
+    ang = np.rad2deg(np.arctan2(short[1], short[0])) % 90
+    assert min(abs(ang - 30), abs(ang - 30 + 90), abs(ang - 30 - 90)) < 4  # a face normal, not a diagonal

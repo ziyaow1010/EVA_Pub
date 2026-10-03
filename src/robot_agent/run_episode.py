@@ -173,6 +173,55 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     masks = {k: seg_fn(r, "side", obs)[0] for k, r in reqs.items()}
     pts = {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}
     rec["evidence"] = {"overlay_initial": log.save_overlay(cam.rgb, masks, pts, "grounding")}
+    # ---- active perception (G2/G3): if the side view is unreliable for this grasp, look from above with the
+    # wrist camera and re-estimate the grasp there; re-ground the place target from the fresh side view.
+    apcfg = cfg.get("active_perception", {"mode": "off"})
+    from robot_agent.active_perception import needs_closer_look, observation_pose, wrist_seed_pixel
+    gp = g["pick"]
+    reasons = needs_closer_look(gp, masks.get("pick"), obs, apcfg) if gp.region else []
+    if reasons and g["place"].status == GroundingStatus.OK:
+        from robot_agent.recovery import point_depth_component
+        s_ = gp.region["points_base_summary"]
+        top = gp.quality_features.get("top_z_m", s_["max"][2])
+        side_table_z = gp.quality_features.get("table_z_m", 0.0)
+        cxy = np.array(gp.pose.position_m[:2]) if gp.pose is not None else \
+            (np.array(s_["min"][:2]) + np.array(s_["max"][:2])) / 2
+        target = np.array([cxy[0], cxy[1], top])
+        T_look = observation_pose(target, robot.tcp_T_base(), apcfg.get("height_above_top_m", 0.20))
+        t = time.monotonic()
+        ok_look, look_steps = robot.servo_to(T_look, 0.01, 0.1, 200, False)
+        obs_w = robot.observe()
+        seed = wrist_seed_pixel(obs_w, target)
+        ap: Dict[str, Any] = {"reasons": reasons, "look_reached": ok_look, "look_steps": look_steps,
+                              "seed_px": seed, "side_estimate_xyz": target.round(4).tolist()}
+        rec["active_perception"] = ap
+        rec["usage"]["active_looks"] = rec["usage"].get("active_looks", 0) + 1
+        rec["observations"]["wrist_look"] = log.save_observation(obs_w, "look", camera="wrist")
+        if seed is not None:
+            wmask, winfo = point_depth_component(obs_w, seed, table_z=side_table_z, camera_id="wrist")
+            ap["wrist_mask"] = winfo
+            if wmask is not None:
+                sig = apcfg.get("center_sigma_m", 0.004)
+                wparams = dict(gparams, center_sigma_view_m=sig, center_sigma_lateral_m=sig)
+                wg = GeometricGrounder(lambda req, c, o: (wmask, {}), "wrist_point_depth_component", wparams,
+                                       robot.now, robot.gripper_closing_axis_base, lambda: robot.tcp_T_base()[:3, :3])
+                wreq = GroundingRequest(reqs["pick"].target_query, GeometryType.GRASP_POSE,
+                                        reqs["pick"].skill_requirements, object_id=reqs["pick"].object_id,
+                                        view_preference=["wrist"], max_observation_age_s=gcfg["max_observation_age_s"])
+                g_w = wg.ground(wreq, obs_w)
+                ap["wrist_grounding"] = to_jsonable(g_w)
+                wc = obs_w.cameras["wrist"]
+                ap["overlay"] = log.save_overlay(
+                    wc.rgb, {"pick": wmask}, {"pick": _px(wc, g_w.pose.position_m)} if g_w.pose else {}, "wrist_look")
+                if g_w.pose is not None and gp.pose is not None:
+                    ap["shift_vs_side_m"] = (np.array(g_w.pose.position_m) - np.array(gp.pose.position_m)).round(4).tolist()
+                if g_w.status == GroundingStatus.OK or gp.status != GroundingStatus.OK:
+                    g["pick"] = g_w
+        g["place"] = grounder.ground(reqs["place"], obs_w)
+        obs = obs_w
+        timing["active_perception"] = time.monotonic() - t
+        rec["grounding_after_look"] = {k: to_jsonable(v) for k, v in g.items()}
+
     # ---- agent-level recovery: target blocked -> relocate the blocking object (class-agnostic), re-ground
     rcfg = cfg.get("recovery", {})
     gp = g["pick"]

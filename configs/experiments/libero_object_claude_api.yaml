@@ -33,3 +33,9 @@ robot_config: configs/robot/libero_panda.yaml
 recovery:
   relocate_obstacle: true
 models_config: configs/models/claude.yaml
+active_perception:               # G2/G3: look from above with the wrist camera when the side view is unreliable
+  mode: on_demand                # on_demand | always | off (ablation)
+  tall_object_m: 0.08            # oblique-view centre bias grows with height (P0 v3)
+  occluded_boundary_frac: 0.15   # share of the mask boundary next to a nearer occluder
+  height_above_top_m: 0.20
+  center_sigma_m: 0.004          # top-down centre error model

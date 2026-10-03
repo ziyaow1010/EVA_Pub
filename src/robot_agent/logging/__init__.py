@@ -30,9 +30,9 @@ class EpisodeLogger:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.record: Dict[str, Any] = {}
 
-    def save_observation(self, obs, tag: str) -> str:
-        cam = obs.cameras["side"]
-        path = self.dir / f"obs_{tag}_{obs.observation_id}.npz"
+    def save_observation(self, obs, tag: str, camera: str = "side") -> str:
+        cam = obs.cameras[camera]
+        path = self.dir / f"obs_{tag}_{camera}_{obs.observation_id}.npz"
         np.savez_compressed(path, rgb=cam.rgb, depth_m=cam.depth_m, K=cam.rgb_intrinsics.K(),
                             T_base_camera=cam.T_base_camera, timestamp=cam.timestamp)
         return path.name

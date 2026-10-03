@@ -132,6 +132,13 @@ class GeometricGrounder:
         gxy = pts[pts[:, 2] >= band_lo][:, :2]
         gxy = gxy if len(gxy) >= 10 else xy
 
+        # Face-aligned axes from the minimum-area rectangle of the grasp-band footprint. PCA axes are arbitrary
+        # for square footprints, which makes the fingers close across a box's diagonal.
+        rect = min_area_rect_axes(gxy)
+        if rect is not None:
+            minor, major_axis = rect
+            evecs = np.stack([minor, major_axis], axis=1)
+
         def extent(axis):
             pr = (gxy - center_xy) @ axis
             return float(np.percentile(pr, 98) - np.percentile(pr, 2))
@@ -209,8 +216,37 @@ class GeometricGrounder:
         return res
 
 
+def min_area_rect_axes(xy: np.ndarray):
+    """(short_axis, long_axis) unit vectors of the minimum-area enclosing rectangle (rotating calipers over the
+    convex hull's edge directions), using 2-98 percentile extents for robustness to stray points."""
+    from scipy.spatial import ConvexHull, QhullError
+    if len(xy) < 5:
+        return None
+    try:
+        hull = xy[ConvexHull(xy).vertices]
+    except (QhullError, ValueError):
+        return None
+    best = None
+    for i in range(len(hull)):
+        e = hull[(i + 1) % len(hull)] - hull[i]
+        n = np.linalg.norm(e)
+        if n < 1e-6:
+            continue
+        a = e / n
+        b = np.array([-a[1], a[0]])
+        pa, pb = xy @ a, xy @ b
+        wa = np.percentile(pa, 98) - np.percentile(pa, 2)
+        wb = np.percentile(pb, 98) - np.percentile(pb, 2)
+        if best is None or wa * wb < best[0]:
+            best = (wa * wb, (a, b) if wa <= wb else (b, a))
+    return None if best is None else best[1]
+
+
 def tcp_z_nominal(top_z: float, table_z: float, height: float, p: Dict) -> float:
     grasp_depth = min(p.get("grasp_depth_m", 0.03), 0.6 * height)
+    occ = p.get("gripper_occupancy")
+    if occ:  # the hand must stay above the target's top (measured hand bottom minus a margin)
+        grasp_depth = min(grasp_depth, occ["hand_bottom_above_tcp_m"] - occ.get("hand_top_clearance_margin_m", 0.0))
     return max(top_z - grasp_depth, table_z + p.get("finger_table_clearance_m", 0.01))
 
 
@@ -223,12 +259,16 @@ def _gripper_collisions(scene_pts: np.ndarray, center_xy: np.ndarray, closing_xy
     d = scene_pts[:, :2] - center_xy
     along, perp, z = d @ a, d @ b, scene_pts[:, 2]
     above_table = z > table_z + 0.005
+    # only points inside the hand's vertical extent at the grasp can collide (this also drops the robot's own
+    # fingers, which the wrist camera sees from the observation pose far above the grasp height)
     hand = (np.abs(along) <= occ["hand_half_length_along_closing_m"]) & \
-        (np.abs(perp) <= occ["hand_half_width_m"]) & (z >= tcp_z + occ["hand_bottom_above_tcp_m"])
+        (np.abs(perp) <= occ["hand_half_width_m"]) & (z >= tcp_z + occ["hand_bottom_above_tcp_m"]) & \
+        (z <= tcp_z + occ.get("hand_top_above_tcp_m", np.inf))
     m = occ.get("occlusion_margin_m", 0.0)  # obstacles partly hidden behind the target are only partly observed
     f_in, f_out = 0.04, 0.04 + occ["finger_thickness_m"] + m  # open fingers at ~0.04 m from the centre
     fingers = (np.abs(along) >= f_in) & (np.abs(along) <= f_out) & \
-        (np.abs(perp) <= occ["finger_half_width_m"] + m) & (z >= tcp_z - occ["finger_bottom_below_tcp_m"])
+        (np.abs(perp) <= occ["finger_half_width_m"] + m) & (z >= tcp_z - occ["finger_bottom_below_tcp_m"]) & \
+        (z <= tcp_z + occ.get("hand_top_above_tcp_m", np.inf))
     hit = (hand | fingers) & above_table
     if detail is not None and hit.any():
         hp = scene_pts[hit]

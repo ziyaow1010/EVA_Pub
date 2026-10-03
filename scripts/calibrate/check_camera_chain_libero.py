@@ -20,12 +20,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", type=int, default=0)
     ap.add_argument("--step", type=int, default=8)
+    ap.add_argument("--camera", default="side", choices=["side", "wrist"])
+    ap.add_argument("--wrist-height", type=float, default=0.25, help="move TCP to this height (base z) before observing")
     a = ap.parse_args()
     import mujoco
     shared, robot, _, _ = make_libero_environment(LiberoTaskSpec("libero_object", a.task, 0), False)
     shared.reset(0)
+    if a.camera == "wrist":  # look down at the table from above, like the active-perception pose
+        T = robot.tcp_T_base()
+        T[:3, 3] = [0.55, -0.1, a.wrist_height]
+        robot.servo_to(T, 0.01, 0.1, 200, False)
     obs = robot.observe()
-    cam = obs.cameras["side"]
+    cam = obs.cameras[a.camera]
     K = cam.depth_intrinsics
     T_world_cam = invert_T(robot.T_base_world()) @ cam.T_base_camera
     m, d = shared.sim.model._model, shared.sim.data._data
