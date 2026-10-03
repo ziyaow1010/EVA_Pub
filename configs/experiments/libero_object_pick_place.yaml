@@ -29,3 +29,5 @@ grounding:
   min_finger_clearance_m: 0.003
 skills_config: configs/skills/pick_place.yaml
 robot_config: configs/robot/libero_panda.yaml
+recovery:
+  relocate_obstacle: true      # agent-level recovery: move the object that blocks every grasp candidate

@@ -165,9 +165,12 @@ class GeometricGrounder:
         occ = self.p.get("gripper_occupancy")
         chosen, n_coll = None, {}
         for rank, axis in sorted(cands, key=lambda c: c[0]):
+            det: Dict = {}
             hits = _gripper_collisions(scene_pts, center_xy, axis, tcp_z_nominal(top_z, table_z, height, p), table_z,
-                                       occ) if (occ and scene_pts is not None) else 0
+                                       occ, det) if (occ and scene_pts is not None) else 0
             n_coll[f"{np.rad2deg(np.arctan2(axis[1], axis[0])):.0f}deg"] = hits
+            if det:
+                res.region.setdefault("blocking_obstacles", {})[f"{np.rad2deg(np.arctan2(axis[1], axis[0])):.0f}deg"] = det
             if hits < occ.get("collision_point_threshold", 3) if occ else True:
                 chosen = axis
                 break
@@ -205,7 +208,7 @@ def tcp_z_nominal(top_z: float, table_z: float, height: float, p: Dict) -> float
 
 
 def _gripper_collisions(scene_pts: np.ndarray, center_xy: np.ndarray, closing_xy: np.ndarray, tcp_z: float,
-                        table_z: float, occ: Dict) -> int:
+                        table_z: float, occ: Dict, detail: Optional[Dict] = None) -> int:
     """Count observed scene points inside the gripper's occupancy (hand box + two open fingers) for a
     top-down grasp at (center_xy, tcp_z) with the given closing direction. Support-surface points ignored."""
     a = closing_xy / (np.linalg.norm(closing_xy) + 1e-12)
@@ -219,7 +222,14 @@ def _gripper_collisions(scene_pts: np.ndarray, center_xy: np.ndarray, closing_xy
     f_in, f_out = 0.04, 0.04 + occ["finger_thickness_m"] + m  # open fingers at ~0.04 m from the centre
     fingers = (np.abs(along) >= f_in) & (np.abs(along) <= f_out) & \
         (np.abs(perp) <= occ["finger_half_width_m"] + m) & (z >= tcp_z - occ["finger_bottom_below_tcp_m"])
-    return int(np.sum((hand | fingers) & above_table))
+    hit = (hand | fingers) & above_table
+    if detail is not None and hit.any():
+        hp = scene_pts[hit]
+        detail.update({"n": int(hit.sum()), "hand_hits": int((hand & above_table).sum()),
+                       "finger_hits": int((fingers & above_table).sum()),
+                       "centroid_m": hp.mean(0).round(4).tolist(), "max_z_m": float(hp[:, 2].max()),
+                       "min_z_m": float(hp[:, 2].min())})
+    return int(hit.sum())
 
 
 def yaw_align(R_tcp: np.ndarray, closing_axis: np.ndarray, target_axis_xy: np.ndarray):

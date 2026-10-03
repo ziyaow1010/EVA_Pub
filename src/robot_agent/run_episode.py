@@ -75,6 +75,7 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     # ---- method: plan
     agent = RuleBasedAgent()
     obs = robot.observe()
+    T_home = robot.tcp_T_base()  # initial pose; the arm returns here after recovery so it leaves the camera view
     rec["observations"] = {"initial": log.save_observation(obs, "initial")}
     t = time.monotonic()
     plan = agent.plan(key, shared.instruction, obs)
@@ -131,6 +132,52 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     masks = {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()}
     pts = {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}
     rec["evidence"] = {"overlay_initial": log.save_overlay(cam.rgb, masks, pts, "grounding")}
+    # ---- agent-level recovery: target blocked -> relocate the blocking object (class-agnostic), re-ground
+    rcfg = cfg.get("recovery", {})
+    gp = g["pick"]
+    if (rcfg.get("relocate_obstacle") and gp.status == GroundingStatus.UNSUPPORTED and gp.region
+            and gp.region.get("blocking_obstacles") and g["place"].status == GroundingStatus.OK):
+        from robot_agent.recovery import blocking_object_mask, free_table_spot, table_place_grounding
+        rec["usage"]["agent_calls"] = rec["usage"].get("agent_calls", 0) + 1  # recovery decision
+        rr: Dict[str, Any] = {"trigger": gp.message, "decision": "relocate_blocking_object"}
+        rec["recovery"] = rr
+        table_z = gp.quality_features.get("table_z_m", 0.0)
+        blocking = min(gp.region["blocking_obstacles"].values(), key=lambda d: d["n"])
+        omask, info = blocking_object_mask(obs, blocking, table_z, masks["pick"])
+        rr["obstacle_mask"] = info
+        if omask is not None:
+            og = GeometricGrounder(lambda req, c, o: (omask, {}), "depth_connected_component", gparams, robot.now,
+                                   robot.gripper_closing_axis_base, lambda: robot.tcp_T_base()[:3, :3])
+            g_obs = og.ground(GroundingRequest("blocking object", GeometryType.GRASP_POSE,
+                                               SkillRequirements(gripper_max_width_m=gripper_w),
+                                               view_preference=gcfg["view_preference"],
+                                               max_observation_age_s=gcfg["max_observation_age_s"]), obs)
+            rr["obstacle_grounding"] = to_jsonable(g_obs)
+            tgt_xy = np.mean([gp.region["points_base_summary"]["min"][:2], gp.region["points_base_summary"]["max"][:2]], 0)
+            spot = free_table_spot(obs, table_z, [tgt_xy, g["place"].region["center_xy_m"]],
+                                   cfg["robot"]["workspace_bounds_m"], prefer_xy=blocking["centroid_m"][:2])
+            rr["spot_xy"] = None if spot is None else spot.tolist()
+            if g_obs.status == GroundingStatus.OK and spot is not None:
+                try:
+                    rcmd = compile_contract(g_obs, table_place_grounding(spot, table_z, obs), cfg["skills"]["pick_place"],
+                                            cfg["robot"]["workspace_bounds_m"], robot.now())
+                    rres, rtraj = execute_pick_place(rcmd, robot, gcfg["max_observation_age_s"])
+                    rr["execution"] = {"status": rres.status.value, "error": rres.terminal_error_code.value,
+                                       "segments": rres.skill_segment_count, "sim_time_s": rres.backend_motion_time_s}
+                    rr["trajectory"] = rtraj
+                    ok_home, home_steps = robot.servo_to(T_home, 0.01, 0.1, 150, False)
+                    rr["return_home"] = {"reached": ok_home, "steps": home_steps}
+                except ContractError as e:
+                    rr["execution"] = {"status": "rejected", "error": str(e)}
+        # re-observe and re-ground the original targets after the recovery attempt
+        obs = robot.observe()
+        rec["observations"]["after_recovery"] = log.save_observation(obs, "after_recovery")
+        g = {k: grounder.ground(r, obs) for k, r in reqs.items()}
+        rec["grounding_after_recovery"] = {k: to_jsonable(v) for k, v in g.items()}
+        cam = obs.cameras["side"]
+        rec["evidence"]["overlay_after_recovery"] = log.save_overlay(
+            cam.rgb, {k: oracle.segment(r.target_query)[0] for k, r in reqs.items()},
+            {k: _px(cam, v.pose.position_m) for k, v in g.items() if v.pose is not None}, "after_recovery")
     for k, v in g.items():
         if v.status != GroundingStatus.OK:
             rec["failure_category"] = FAILURE_FROM_GROUNDING.get(v.status, "segmentation_error")
