@@ -5,7 +5,7 @@ agent:
   planner:
     kind: claude_code
     model: opus
-    cli_path: /tmp/ziyaow-vscode-server/.vscode-server/extensions/anthropic.claude-code-2.1.283-linux-x64/resources/native-binary/claude
+    cli_path: /beacon-homes/ziyaow/.local/bin/claude-2.1.283
     local_work_dir: /tmp/cc_ziyaow/agent_io
     timeout_s: 600
   targeting:

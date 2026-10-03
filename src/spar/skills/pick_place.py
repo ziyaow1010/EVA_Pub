@@ -29,10 +29,12 @@ def _params(params: Dict[str, Any], **extra) -> Dict[str, Any]:
 
 
 def release_pose(place: GroundingResult, orientation_xyzw: List[float], object_bottom_below_tcp_m: float,
-                 release_clearance_m: float) -> Pose:
+                 release_clearance_m: float, grasp_offset_xy_m=(0.0, 0.0)) -> Pose:
     """TCP pose at release: above the support/container rim by the held object's extent below the TCP plus a
-    clearance. The TCP is never sent to the container floor."""
+    clearance. The TCP is never sent to the container floor. `grasp_offset_xy_m` (TCP relative to the held
+    object's centre, e.g. for a rim grasp) keeps the object's centre, not the TCP, over the target centre."""
     cx, cy = place.region["center_xy_m"]
+    cx, cy = cx + grasp_offset_xy_m[0], cy + grasp_offset_xy_m[1]
     z = float(place.region["rim_z_m"]) + object_bottom_below_tcp_m + release_clearance_m
     return Pose(position_m=[cx, cy, z], quaternion_xyzw=list(orientation_xyzw))
 
@@ -101,8 +103,9 @@ class PickPlaceSkill(Skill):
         self.require_ok(groundings, ("pick", "place"))
         pick, place = groundings["pick"], groundings["place"]
         below = float(pick.region.get("object_bottom_below_tcp_m", 0.0))
+        offset = pick.region.get("grasp_offset_xy_m", (0.0, 0.0))
         poses = {"pick": pick.pose,
-                 "place": release_pose(place, pick.pose.quaternion_xyzw, below, params["release_clearance_m"])}
+                 "place": release_pose(place, pick.pose.quaternion_xyzw, below, params["release_clearance_m"], offset)}
         self.check_workspace(poses, workspace)
         return SparseSkillCommand(
             skill_name=self.name, key_poses=poses, parameters=_params(params, object_bottom_below_tcp_m=below),

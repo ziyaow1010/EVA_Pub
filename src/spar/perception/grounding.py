@@ -60,6 +60,12 @@ class GeometricGrounder:
                                                "max": pts.max(0).tolist()},
                       "table_z_m": table_z}
         if req.geometry_type == GeometryType.GRASP_POSE:
+            strategy = (req.skill_requirements.extra or {}).get("grasp_strategy", "top_down_center")
+            res.quality_features["grasp_strategy_rim"] = float(strategy == "top_down_rim")
+            res.evidence_refs["grasp_strategy"] = strategy
+            if strategy == "top_down_rim":
+                return self._rim_grasp(res, pts, table_z, scene_pts, cam,
+                                       (req.skill_requirements.extra or {}).get("grasp_point_px"))
             return self._grasp_pose(res, pts, table_z, scene_pts)
         if req.geometry_type == GeometryType.SUPPORT_REGION:
             return self._support_region(res, pts, table_z)
@@ -201,6 +207,73 @@ class GeometricGrounder:
         res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
         return res
 
+    def _rim_grasp(self, res: GroundingResult, pts: np.ndarray, table_z: Optional[float],
+                   scene_pts: Optional[np.ndarray], cam: CameraFrame, grasp_point_px) -> GroundingResult:
+        """Pinch the wall of an open container at its rim: closing axis radial, one finger inside and one
+        outside. Candidates are rim points around the circle fitted to the rim, ordered by distance to the
+        planner's grasp point (default: the side nearest the robot), filtered by observed collisions."""
+        p = self.p
+        occ = p.get("gripper_occupancy")
+        top_z = float(np.percentile(pts[:, 2], 95))
+        if table_z is None or top_z - table_z < 0.005:
+            table_z = float(np.percentile(pts[:, 2], 2))
+        height = top_z - table_z
+        band = max(p.get("top_band_min_m", 0.008), 0.2 * height)
+        rim = pts[pts[:, 2] > top_z - band]
+        if len(rim) < 20:
+            return self._fail(res, GroundingStatus.INSUFFICIENT_DEPTH, "too few rim points")
+        centre, radius = fit_circle_xy(rim[:, :2])
+        res.quality_features.update({"top_z_m": top_z, "table_z_m": table_z, "height_m": height,
+                                     "rim_radius_m": radius, "rim_points": float(len(rim))})
+        # preferred rim location: the planner's pixel (back-projected), else the side nearest the robot base
+        want = None
+        if grasp_point_px is not None:
+            K = cam.depth_intrinsics
+            u, v = int(round(grasp_point_px[0])), int(round(grasp_point_px[1]))
+            if 0 <= u < K.width and 0 <= v < K.height and cam.validity_mask[v, u]:
+                z = float(cam.depth_m[v, u])
+                want = apply_T(cam.T_base_camera, np.array([[(u - K.cx) / K.fx * z, (v - K.cy) / K.fy * z, z]]))[0][:2]
+        if want is None:
+            want = centre - radius * centre / (np.linalg.norm(centre) + 1e-9)
+        ang = np.arctan2(rim[:, 1] - centre[1], rim[:, 0] - centre[0])
+        grasp_depth = min(p.get("rim_grasp_depth_m", 0.02), 0.6 * height)
+        if occ:
+            grasp_depth = min(grasp_depth, occ["hand_bottom_above_tcp_m"] - occ.get("hand_top_clearance_margin_m", 0.0))
+        tcp_z = max(top_z - grasp_depth, table_z + p.get("finger_table_clearance_m", 0.01))
+        cands = []
+        for a in np.deg2rad(np.arange(-180, 180, 15)):
+            near = np.abs((ang - a + np.pi) % (2 * np.pi) - np.pi) < np.deg2rad(10)
+            if near.sum() < 5:
+                continue  # this part of the rim is not observed
+            q = np.median(rim[near, :2], axis=0)
+            cands.append((float(np.linalg.norm(q - want)), q))
+        res.quality_features["grasp_candidates"] = float(len(cands))
+        n_coll, chosen = {}, None
+        for _, q in sorted(cands, key=lambda c: c[0]):
+            r = (q - centre) / (np.linalg.norm(q - centre) + 1e-9)
+            det: Dict = {}
+            hits = _gripper_collisions(scene_pts, q, r, tcp_z, table_z, occ, det) if (occ and scene_pts is not None) else 0
+            key = f"{np.rad2deg(np.arctan2(r[1], r[0])):.0f}deg"
+            n_coll[key] = hits
+            if det:
+                res.region.setdefault("blocking_obstacles", {})[key] = det
+            if hits < (occ.get("collision_point_threshold", 3) if occ else 1):
+                chosen = (q, r)
+                break
+        res.region["grasp_candidate_collisions"] = n_coll
+        if chosen is None:
+            return self._fail(res, GroundingStatus.UNSUPPORTED,
+                              f"no collision-free rim grasp among {len(cands)} candidates: {n_coll}")
+        q, r = chosen
+        R, dyaw = yaw_align(self.tcp_R_fn(), self.closing_axis_fn(), r)
+        res.quality_features["grasp_yaw_change_rad"] = dyaw
+        res.pose = Pose(position_m=[float(q[0]), float(q[1]), float(tcp_z)], quaternion_xyzw=R_to_quat_xyzw(R).tolist())
+        res.region["object_bottom_below_tcp_m"] = float(tcp_z - table_z)
+        res.region["grasp_offset_xy_m"] = (q - centre).tolist()  # TCP relative to the object's centre
+        res.region["object_centre_xy_m"] = centre.tolist()
+        res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
+        return res
+
     def _support_region(self, res: GroundingResult, pts: np.ndarray, table_z: Optional[float]) -> GroundingResult:
         rim_z = float(np.percentile(pts[:, 2], 95))
         xy = pts[:, :2]
@@ -214,6 +287,14 @@ class GeometricGrounder:
         res.pose = Pose(position_m=[float(center[0]), float(center[1]), rim_z], quaternion_xyzw=[0, 0, 0, 1.0])
         res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
         return res
+
+
+def fit_circle_xy(xy: np.ndarray):
+    """Algebraic least-squares circle through 2D points. Returns (centre[2], radius)."""
+    A = np.c_[2 * xy, np.ones(len(xy))]
+    b = (xy ** 2).sum(1)
+    cx, cy, c = np.linalg.lstsq(A, b, rcond=None)[0]
+    return np.array([cx, cy]), float(np.sqrt(max(c + cx * cx + cy * cy, 0.0)))
 
 
 def min_area_rect_axes(xy: np.ndarray):

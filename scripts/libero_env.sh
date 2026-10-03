@@ -12,3 +12,11 @@ export PYOPENGL_PLATFORM=egl
 export PYTHONNOUSERSITE=1
 export LIBERO_CONFIG_PATH=${LIBERO_CONFIG_PATH:-$SPAR_ROOT/.libero}
 export PYTHONPATH=$SPAR_ROOT/src${PYTHONPATH:+:$PYTHONPATH}
+# Batch jobs have no login session: Mesa's software renderer needs a writable runtime dir for its buffers,
+# and must not probe GPU devices the job was not granted.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -w "${XDG_RUNTIME_DIR}" ]; then
+  export XDG_RUNTIME_DIR=/tmp/xdg-runtime-$(id -u)
+  mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+fi
+export LIBGL_ALWAYS_SOFTWARE=1
+export EGL_PLATFORM=surfaceless

@@ -80,3 +80,21 @@ def test_min_area_rect_axes_aligns_with_box_faces_for_square_footprints():
     short, long_ = min_area_rect_axes(sq @ R.T)
     ang = np.rad2deg(np.arctan2(short[1], short[0])) % 90
     assert min(abs(ang - 30), abs(ang - 30 + 90), abs(ang - 30 - 90)) < 4  # a face normal, not a diagonal
+
+
+def test_fit_circle_xy_recovers_centre_and_radius_from_a_partial_arc():
+    from spar.perception.grounding import fit_circle_xy
+    t = np.deg2rad(np.arange(-100, 130, 5))  # only part of the rim is observed
+    xy = np.c_[0.5 + 0.07 * np.cos(t), -0.1 + 0.07 * np.sin(t)] + np.random.RandomState(0).normal(0, 5e-4, (len(t), 2))
+    c, r = fit_circle_xy(xy)
+    assert np.allclose(c, [0.5, -0.1], atol=2e-3) and abs(r - 0.07) < 2e-3
+
+
+def test_rim_grasp_offset_keeps_object_centre_over_the_target():
+    from spar.skills.pick_place import release_pose
+    from spar.types import GeometryType, GroundingRequest, GroundingResult, GroundingStatus, SkillRequirements
+    place = GroundingResult(GroundingStatus.OK, GroundingRequest("plate", GeometryType.SUPPORT_REGION,
+                                                                 SkillRequirements(0.08)))
+    place.region = {"center_xy_m": [0.6, 0.2], "rim_z_m": 0.02}
+    p = release_pose(place, [1, 0, 0, 0], 0.04, 0.03, grasp_offset_xy_m=(0.07, 0.0))
+    assert np.allclose(p.position_m, [0.67, 0.2, 0.09])  # TCP sits on the rim; the bowl centre is over the plate

@@ -23,11 +23,29 @@ SKILLS_DOC = {
                    "use_when": "move one rigid object into/onto a container or support region"},
 }
 
+# How the gripper can take hold of the object. The planner chooses; geometry is measured from depth.
+GRASP_STRATEGIES = {
+    "top_down_center": "close the fingers across the object's narrow width at its centre, from above "
+                       "(boxes, cans, bottles, cartons: anything narrower than the gripper opening)",
+    "top_down_rim": "pinch the wall at the rim of an open container from above, one finger inside and one "
+                    "outside (bowls, cups, pots, plates with a lip: objects wider than the gripper opening)",
+}
+DEFAULT_GRIPPER = ("a parallel-jaw gripper that approaches from above; maximum opening 8 cm; the fingers reach "
+                   "about 2 cm below the grasp point")
+
 PLAN_SCHEMA = {
     "type": "object",
     "properties": {
-        "status": {"type": "string", "enum": ["ok", "ambiguous", "unsupported"]},
-        "rationale": {"type": "string"},
+        "task_understanding": {
+            "type": "object",
+            "properties": {
+                "goal_state": {"type": "string"},
+                "constraints": {"type": "array", "items": {"type": "string"}},
+                "target_object_analysis": {"type": "string"},
+                "steps": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["goal_state", "constraints", "target_object_analysis", "steps"],
+            "additionalProperties": False},
         "objects": {"type": "array", "items": {
             "type": "object",
             "properties": {
@@ -45,26 +63,45 @@ PLAN_SCHEMA = {
                 "skill_name": {"type": "string", "enum": sorted(SKILLS_DOC)},
                 "pick": {"type": "string"},
                 "place": {"type": "string"},
+                "grasp_strategy": {"type": "string", "enum": sorted(GRASP_STRATEGIES)},
+                "grasp_point_px": {"type": "array", "items": {"type": "number"}},
+                "grasp_reason": {"type": "string"},
+                "placement": {"type": "string", "enum": ["inside", "on_top"]},
                 "relation_constraints": {"type": "array", "items": {"type": "string"}},
                 "termination": {"type": "string"},
             },
-            "required": ["skill_name", "pick", "place", "relation_constraints", "termination"],
+            "required": ["skill_name", "pick", "place", "grasp_strategy", "grasp_point_px", "grasp_reason",
+                         "placement", "relation_constraints", "termination"],
             "additionalProperties": False}},
+        "status": {"type": "string", "enum": ["ok", "ambiguous", "unsupported"]},
+        "rationale": {"type": "string"},
     },
-    "required": ["status", "rationale", "objects", "skill_calls"],
+    "required": ["task_understanding", "objects", "skill_calls", "status", "rationale"],
     "additionalProperties": False,
 }
 
 SYSTEM = (
     "You are the task-level planner of a robot manipulation system. You see one image from a fixed side camera "
-    "and a task instruction. Identify the objects the task needs and choose skills from the library. "
-    "Geometry is measured by a separate 3D module, so give no metric coordinates. For each object give a short "
-    "visual description that distinguishes it from other objects in the scene, and point_px = [u, v], the pixel at "
-    "the centre of the object's visible surface in this image (image width {w}, height {h}; origin top-left), and "
-    "bbox_px = [u0, v0, u1, v1], a tight box around the whole object. Boxes matter most for containers and support "
-    "surfaces, whose walls and interior look like separate pieces in depth. "
-    "If the instruction is ambiguous given the scene, set status=ambiguous. If no skill in the library can do it, "
-    "set status=unsupported. Skill library: {skills}"
+    "and a task instruction. The robot has {gripper}. A separate 3D module measures geometry from depth, so give "
+    "no metric coordinates; you give pixels in this image (width {w}, height {h}; origin top-left).\n\n"
+    "Work through the task before choosing actions, and record it in task_understanding:\n"
+    "- goal_state: what the scene must look like when the task is done.\n"
+    "- constraints: what must hold while doing it (which object, relations in the instruction such as "
+    "'next to' or 'between', keep upright, inside versus on top).\n"
+    "- target_object_analysis: the pick target's shape and rough size compared with the gripper opening, which "
+    "parts the gripper could hold from above, and which part is the best one to hold and why.\n"
+    "- steps: the short sequence of actions.\n\n"
+    "Then list every distinct object you see (objects), each with a description that separates it from "
+    "look-alikes, point_px = [u, v] at the centre of its visible surface, and bbox_px = [u0, v0, u1, v1], a "
+    "tight box around the whole object. Boxes matter most for containers and support surfaces, whose walls and "
+    "interior look like separate pieces in depth. When two objects look alike, compare their labels, colours, "
+    "caps and sizes explicitly before deciding which one the instruction names.\n\n"
+    "For each skill call choose grasp_strategy from: {grasps}. Give grasp_point_px: the pixel on the object "
+    "where the gripper should take hold (the object's centre for top_down_center; a point on the rim for "
+    "top_down_rim, preferably on the side of the rim that is clear of other objects). Give placement: 'inside' "
+    "a container or 'on_top' of a support.\n\n"
+    "If the instruction is ambiguous given the scene, set status=ambiguous. If no skill in the library can do "
+    "it, set status=unsupported. Skill library: {skills}"
 )
 
 
@@ -101,13 +138,21 @@ def plan_from_json(task_id: str, instruction: str, data: Dict[str, Any], width: 
             return SemanticPlan(task_id, instruction, objs, [], status="error",
                                 rationale="skill call references unknown object_id", agent_id=agent_id,
                                 model_version=model, usage=usage)
+        gp = c.get("grasp_point_px") or None
+        if gp is not None and (len(gp) != 2 or not (0 <= gp[0] < width and 0 <= gp[1] < height)):
+            gp = None
+        strategy = c.get("grasp_strategy") or "top_down_center"
         calls.append(SkillCall(c["skill_name"], {"pick": c["pick"], "place": c["place"]},
-                               list(c.get("relation_constraints", [])), c.get("termination", "")))
+                               list(c.get("relation_constraints", [])), c.get("termination", ""),
+                               grasp_strategy=strategy if strategy in GRASP_STRATEGIES else "top_down_center",
+                               grasp_point_px=gp, grasp_reason=c.get("grasp_reason", ""),
+                               placement=c.get("placement") or "inside"))
     status = data.get("status", "error")
     if status == "ok" and not calls:
         status = "error"
     return SemanticPlan(task_id, instruction, objs, calls, status=status, rationale=data.get("rationale", ""),
-                        agent_id=agent_id, model_version=model, usage=usage)
+                        agent_id=agent_id, model_version=model, usage=usage,
+                        task_understanding=data.get("task_understanding") or {})
 
 
 def _compat_kwargs(create_fn, kwargs: Dict[str, Any]) -> Dict[str, Any]:
@@ -201,8 +246,9 @@ class _AskPlanner:
         h, w = cam.rgb.shape[:2]
         k = max(int(self.view_upscale), 1)
         img = _upscale(cam.rgb, k)
-        data, usage = self._ask(SYSTEM.format(w=w * k, h=h * k, skills=json.dumps(SKILLS_DOC)), [encode_png_b64(img)],
-                                f"Instruction: {instruction}", PLAN_SCHEMA)
+        system = SYSTEM.format(w=w * k, h=h * k, skills=json.dumps(SKILLS_DOC), grasps=json.dumps(GRASP_STRATEGIES),
+                               gripper=getattr(self, "gripper_description", None) or DEFAULT_GRIPPER)
+        data, usage = self._ask(system, [encode_png_b64(img)], f"Instruction: {instruction}", PLAN_SCHEMA)
         if data is None:
             return SemanticPlan(task_id, instruction, [], [], status="error", rationale=usage.get("error", ""),
                                 agent_id=self.agent_id, model_version=self.model, usage=usage)
@@ -213,6 +259,9 @@ class _AskPlanner:
                 o.point_hint_px = [o.point_hint_px[0] / k, o.point_hint_px[1] / k]
             if o.bbox_hint_px:
                 o.bbox_hint_px = [v / k for v in o.bbox_hint_px]
+        for c in plan.ordered_skill_calls:
+            if c.grasp_point_px:
+                c.grasp_point_px = [c.grasp_point_px[0] / k, c.grasp_point_px[1] / k]
         return plan
 
     def verify(self, observation, objects: List[ObjectQuery], masks: List[np.ndarray],

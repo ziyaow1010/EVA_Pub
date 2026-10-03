@@ -69,6 +69,15 @@ class SparAgent:
         self.cfg = config
         self.robot = robot
         self.planner = planner or make_planner(config.agent.planner)
+        if hasattr(self.planner, "plan") and not getattr(self.planner, "gripper_description", None):
+            w_cm = 100 * config.robot.gripper_max_width_m
+            d_cm = 100 * min(config.perception.grasp_depth_m, config.robot.gripper_occupancy.hand_bottom_above_tcp_m)
+            try:
+                self.planner.gripper_description = (
+                    f"a parallel-jaw gripper that approaches from above; maximum opening {w_cm:.0f} cm; the "
+                    f"fingers reach about {d_cm:.0f} cm below the grasp point")
+            except AttributeError:
+                pass
         self._locator_override = locator
         self.rec = recorder or NullRecorder()
         self.pick_place = get_skill("pick_place")
@@ -119,6 +128,11 @@ class SparAgent:
             q[oid].description, gt, SkillRequirements(gripper_max_width_m=self.cfg.robot.gripper_max_width_m),
             object_id=oid, view_preference=list(p.view_preference), max_observation_age_s=p.max_observation_age_s)
         reqs = {"pick": req_of(pick_id, GeometryType.GRASP_POSE), "place": req_of(place_id, GeometryType.SUPPORT_REGION)}
+        # the planner's grasp decision travels with the grounding request; geometry is still measured from depth
+        reqs["pick"].skill_requirements.extra = {"grasp_strategy": call.grasp_strategy,
+                                                 "grasp_point_px": call.grasp_point_px}
+        tr["grasp_decision"] = {"strategy": call.grasp_strategy, "grasp_point_px": call.grasp_point_px,
+                                "reason": call.grasp_reason, "placement": call.placement}
 
         if self.cfg.agent.self_check and supports_verify(self.planner) and isinstance(locator, PromptLocator):
             self._self_check(plan, locator, reqs, obs, tr)

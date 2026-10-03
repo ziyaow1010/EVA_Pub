@@ -136,6 +136,10 @@ class SkillCall:
     semantic_targets: Dict[str, str]  # slot -> object_id, e.g. {"pick": "obj1", "place": "obj2"}
     relation_constraints: List[str] = field(default_factory=list)
     termination: str = ""
+    grasp_strategy: str = "top_down_center"  # chosen by the planner; see spar.planning.claude.GRASP_STRATEGIES
+    grasp_point_px: Optional[List[float]] = None  # where to take hold, in side-camera pixels
+    grasp_reason: str = ""
+    placement: str = "inside"  # "inside" a container | "on_top" of a support
 
 
 @dataclass
@@ -149,6 +153,7 @@ class SemanticPlan:
     agent_id: str = ""
     model_version: str = ""
     usage: Dict[str, Any] = field(default_factory=dict)  # tokens, latency, calls
+    task_understanding: Dict[str, Any] = field(default_factory=dict)  # goal state, constraints, object analysis
 
 
 @dataclass
