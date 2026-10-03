@@ -204,8 +204,10 @@ class _AskAgent:
                                 agent_id=self.agent_id, model_version=self.model, usage=usage)
         return plan_from_json(task_id, instruction, data, w, h, self.agent_id, self.model, usage)
 
-    def verify(self, observation, objects: List[ObjectQuery], masks: List[np.ndarray]) -> Dict:
-        """Self-check of segmented targets on the full view plus zoomed crops."""
+    def verify(self, observation, objects: List[ObjectQuery], masks: List[np.ndarray],
+               scene_objects: Optional[List[ObjectQuery]] = None) -> Dict:
+        """Self-check of segmented targets on the full view plus zoomed crops. scene_objects (the full plan,
+        distractors included) is given as context so a correction cannot silently swap in a known distractor."""
         cam = observation.cameras["side"]
         h, w = cam.rgb.shape[:2]
         images = [_overlay_png_b64(cam.rgb, masks)]
@@ -216,8 +218,14 @@ class _AskAgent:
                 continue
             images.append(_crop_png_b64(cam.rgb, m))
             lines.append(f"{n + 1}. object_id={o.object_id}: '{o.description}', colour {_COLOURS[n % len(_COLOURS)]}")
-        data, usage = self._ask(VERIFY_SYSTEM.format(w=w, h=h), images, "Selected objects:\n" + "\n".join(lines),
-                                VERIFY_SCHEMA)
+        ctx = ""
+        if scene_objects:
+            ctx = ("\n\nYour earlier reading of the scene (all objects, with their points):\n" + "\n".join(
+                f"- {o.object_id} ({o.role}): '{o.description}' at {o.point_hint_px}" for o in scene_objects) +
+                "\nOnly mark a target wrong if the highlighted region is clearly not the described object. A "
+                "correction must not point at an object you identified above as something else.")
+        data, usage = self._ask(VERIFY_SYSTEM.format(w=w, h=h), images,
+                                "Selected objects:\n" + "\n".join(lines) + ctx, VERIFY_SCHEMA)
         if data is None:
             return {"targets": [], "usage": usage, "error": usage.get("error", "")}
         for t in data.get("targets", []):
@@ -322,5 +330,6 @@ class ClaudeCodeAgent(_AskAgent):
         return data, usage
 
 
-def verify_targets(agent: _AskAgent, observation, objects: List[ObjectQuery], masks: List[np.ndarray]) -> Dict:
-    return agent.verify(observation, objects, masks)
+def verify_targets(agent: _AskAgent, observation, objects: List[ObjectQuery], masks: List[np.ndarray],
+                   scene_objects: Optional[List[ObjectQuery]] = None) -> Dict:
+    return agent.verify(observation, objects, masks, scene_objects)

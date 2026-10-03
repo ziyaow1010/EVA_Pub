@@ -178,17 +178,28 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         t = time.monotonic()
         try:
             chk = verify_targets(agent, obs, objs, [seg_fn(reqs["pick"], "side", obs)[0],
-                                                    seg_fn(reqs["place"], "side", obs)[0]])
+                                                    seg_fn(reqs["place"], "side", obs)[0]], plan.object_queries)
         except Exception as e:  # self-check is advisory; never silently converts to success
             chk = {"targets": [], "error": repr(e)}
         timing["agent_self_check"] = time.monotonic() - t
         rec["agent_self_check"] = {k: v for k, v in chk.items() if k != "usage"}
         _add_usage(rec, chk.get("usage", {"agent_calls": 1}))
+        decisions = []
         for tgt in chk.get("targets", []):
             slot = slot_of.get(tgt["object_id"])
-            if slot and not tgt["is_correct"] and tgt["corrected_point_px"]:
-                agent_pts[slot] = tgt["corrected_point_px"]
-                agent_pts.pop(f"{slot}_bbox", None)  # a corrected point supersedes the old box
+            if not (slot and not tgt["is_correct"] and tgt["corrected_point_px"]):
+                continue
+            cp = np.array(tgt["corrected_point_px"], float)
+            # contradiction guard: a correction landing on an object the plan identified as something else
+            clash = [o.object_id for o in plan.object_queries if o.object_id != tgt["object_id"] and o.point_hint_px
+                     and np.linalg.norm(cp - np.array(o.point_hint_px, float)) < 10.0]
+            if clash:
+                decisions.append({"object_id": tgt["object_id"], "accepted": False, "clashes_with": clash})
+                continue
+            agent_pts[slot] = tgt["corrected_point_px"]
+            agent_pts.pop(f"{slot}_bbox", None)  # a corrected point supersedes the old box
+            decisions.append({"object_id": tgt["object_id"], "accepted": True})
+        rec["agent_self_check"]["decisions"] = decisions
 
     # ---- closed loop: attempt -> sensor self-check -> (re-observe, re-seed, retry) up to max_attempts
     clcfg = cfg.get("closed_loop", {})
