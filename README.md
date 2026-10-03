@@ -1,39 +1,86 @@
 # SPAR — Sparse Planning for Agentic Robotics
 
-A semantic agent, metric 3D grounding and sparse skill contracts, with no VLA action head and no world-model video.
-The Python package is `robot_agent`.
-This repository implements **P0/P1** of the project plan. The first runnable target is **LIBERO-Object**,
-built on the official LIBERO code ([Lifelong-Robot-Learning/LIBERO](https://github.com/Lifelong-Robot-Learning/LIBERO)) with robosuite 1.4.0 and mujoco 2.3.7.
+SPAR is a robot manipulation agent with no VLA action head and no world-model video. A VLM plans the task once,
+metric 3D grounding turns its 2D target prompts into poses from RGB-D, and reusable skills execute a sparse
+contract (a few key poses) with closed-loop control. It uses zero task demonstrations.
 
-## Pipeline (one episode)
 ```
-observe() -> plan(instruction) -> ground(pick: grasp_pose, place: support_region)
-          -> compile_contract() [2 key poses] -> execute pick_place skill -> verify() -> evaluator (LIBERO BDDL)
+instruction + side RGB-D
+   │  plan (1 model call): objects, 2D point/box prompts, typed skill calls — never XYZ
+   │  self-check (1 model call): re-choose each target among crops of all listed objects
+   ▼
+ attempt loop (up to 3)
+   ground: prompt → depth-region mask → base-frame grasp pose / container opening
+   look:   if the side view is unreliable (tall or occluded object), move the wrist camera above the target and re-ground
+   relocate: if every grasp is blocked, move the blocking object to a free table spot
+   execute: pick_place skill — 2 agent-level key poses; ~9 internal segments, all logged
+   verify:  sensor self-check → on failure: go home, re-observe, re-seed the target, retry
 ```
-- The agent emits object queries + typed skill calls only; it never emits XYZ.
-- Grounding: mask → registered depth → base-frame points → grasp pose / container opening, with quality features.
-- The skill receives only `pick` and `place`; pre-grasp, descend, close, lift, transport, lower, release and retreat
-  are skill-internal and logged as segments.
-- The success label comes only from LIBERO's `check_success()` and is computed in the harness, never inside the method.
 
-## Status of components
-| component | v1 implementation | note |
-|---|---|---|
-| agent | `RuleBasedAgent` (regex) | = ablation A1. A VLM provider adapter is the next step (needs an API key) |
-| segmentation | `LiberoOracleSegmenter` | **ORACLE** (simulator instance masks + object names). Ablation only |
-| 3D grounding | `GeometricGrounder` | legal inputs only: RGB-D, intrinsics/extrinsics, robot kinematics |
-| skill | `pick_place` (S0) | OSC_POSE closed-loop servo, empty-grasp check, 1 local retry |
-| evaluator | `robot_eval.evaluate_libero` | LIBERO BDDL predicate |
+## Install
 
-Results produced with the oracle segmenter validate geometry → contract → execution only and are not main-method results.
-
-## Setup
-See `docs/setup/README.md`. In short:
 ```bash
-source scripts/libero_env.sh        # conda env + EGL (Mesa llvmpipe on CPU nodes)
-$LIBERO_PY -m spar_bench.runner --config configs/experiments/libero_object_pick_place.yaml --task-id 0 --init-state 0
-$LIBERO_PY -m spar_bench.suite --manifest benchmarks/splits/dev_libero_object.json --out outputs/runs/dev
-$LIBERO_PY -m spar_bench.analysis --runs outputs/runs/dev --output outputs/report
-python3 -m pytest tests
+pip install -e .                 # spar + spar_bench, and the `spar` command
+bash scripts/setup_libero.sh     # clones official LIBERO into third_party/ and writes .libero/config.yaml
+source scripts/libero_env.sh     # LIBERO python + CPU (Mesa EGL) rendering; sets $LIBERO_PY and PYTHONPATH
 ```
-Every Python command takes absolute or repo-relative paths. No step requires `cd`.
+LIBERO needs its own Python 3.8 environment (robosuite 1.4.0, mujoco 2.3.7); see `docs/setup/README.md`.
+
+## Use
+
+```bash
+spar check-config --config configs/experiments/libero_object_claude_code.yaml
+spar run    --config configs/experiments/libero_object_claude_code.yaml --task-id 0 --init-state 0
+spar suite  --manifest benchmarks/splits/dev_claude_code_full.json --out outputs/runs/dev   # resumes if interrupted
+spar report --runs outputs/runs/dev --output outputs/report
+spar skills                                                                                  # skill contracts
+```
+Inside the LIBERO environment, call the same commands as `$LIBERO_PY -m spar_bench.cli <command> ...`.
+
+From Python:
+```python
+from spar import SparAgent, SparConfig
+agent = SparAgent(SparConfig.from_yaml("configs/experiments/libero_object_claude_code.yaml"), robot)
+trace = agent.run("pick up the ketchup and place it in the basket")
+trace["claimed_success"], trace["attempts"], trace["usage"]
+```
+`robot` is any `spar.backends.RobotBackend` (LIBERO driver included; a real robot implements the same interface).
+
+## Experiment configs
+
+| config | planner | target prompts | purpose |
+|---|---|---|---|
+| `libero_object_claude_code.yaml` | Claude via the local Claude Code CLI | planner | main method, no API key needed |
+| `libero_object_claude_api.yaml` | Claude via the Anthropic API | planner | main method with `ANTHROPIC_API_KEY` |
+| `libero_object_annotations.yaml` | rule (regex) | annotation file | ablation: perception and control without planner errors |
+| `libero_object_oracle.yaml` | rule (regex) | simulator masks | **oracle** ablation; never a main result |
+
+Unknown config keys are errors. Credentials come from the environment, never from config files.
+
+## Package layout
+
+| path | contents |
+|---|---|
+| `src/spar/agent` | `SparAgent` (episode controller), target locators |
+| `src/spar/planning` | `RulePlanner`, `ClaudeAPIPlanner`, `ClaudeCodePlanner`; plan and self-check schemas |
+| `src/spar/perception` | geometric grounding, class-agnostic depth segmentation, active perception |
+| `src/spar/skills` | `Skill` base class and registry: `pick_place`, `pick`, `place`, `look`, `go_home`, `move_to` |
+| `src/spar/backends` | `RobotBackend` interface, LIBERO driver |
+| `src/spar_bench` | LIBERO environment, evaluator, oracle, runner, suite, report, CLI |
+
+`spar` never imports `spar_bench`: success labels, simulator state and oracle masks are unreachable from the
+method (enforced by `tests/benchmark_isolation`).
+
+## Tests
+
+```bash
+python -m pytest tests                                  # unit tests, no simulator
+$LIBERO_PY -m pytest -m libero tests/integration        # end-to-end LIBERO episodes (about 45 s each on CPU)
+```
+
+## Status
+
+Validated on LIBERO-Object pick-and-place only. Skills for contact and articulated tasks (push, press, pull, rotate)
+are not implemented; they will be added with the LIBERO-Goal tasks that need them. Results so far are on a
+development split whose failures were used to fix the code, so they are not held-out numbers; see
+`docs/results.md`. Docs: `docs/architecture.md`, `docs/adding_a_skill.md`, `docs/method/frames_and_units.md`.
