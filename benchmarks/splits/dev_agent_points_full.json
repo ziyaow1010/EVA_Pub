@@ -1,6 +1,6 @@
 {
  "split": "dev_agent_points_full",
- "config": "configs/experiments/libero_object_agent_points.yaml",
+ "config": "configs/experiments/libero_object_annotations.yaml",
  "order_seed": 0,
  "note": "Oracle-free dev run: Claude-session points + depth components, tasks 0-9 x init 0-2.",
  "episodes": [

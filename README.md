@@ -31,9 +31,9 @@ Results produced with the oracle segmenter validate geometry → contract → ex
 See `docs/setup/README.md`. In short:
 ```bash
 source scripts/libero_env.sh        # conda env + EGL (Mesa llvmpipe on CPU nodes)
-$LIBERO_PY -m robot_agent.run_episode --config configs/experiments/libero_object_pick_place.yaml --task-id 0 --init-state 0
-$LIBERO_PY -m robot_agent.run_suite --manifest benchmarks/splits/dev_libero_object.json --out outputs/runs/dev
-$LIBERO_PY -m robot_agent.analyze_results --runs outputs/runs/dev --output outputs/report
+$LIBERO_PY -m spar_bench.runner --config configs/experiments/libero_object_pick_place.yaml --task-id 0 --init-state 0
+$LIBERO_PY -m spar_bench.suite --manifest benchmarks/splits/dev_libero_object.json --out outputs/runs/dev
+$LIBERO_PY -m spar_bench.analysis --runs outputs/runs/dev --output outputs/report
 python3 -m pytest tests
 ```
 Every Python command takes absolute or repo-relative paths. No step requires `cd`.

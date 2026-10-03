@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spar"
+version = "0.2.0"
+description = "SPAR: Sparse Planning for Agentic Robotics - a VLM agent with metric 3D grounding and sparse skill contracts"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "ziyaow" }]
+dependencies = [
+    "numpy>=1.22",
+    "scipy>=1.7",
+    "pyyaml>=5.4",
+    "pillow>=8.0",
+]
+
+[project.optional-dependencies]
+api = ["anthropic>=0.40"]
+dev = ["pytest>=7"]
+# LIBERO / robosuite / mujoco are installed into the LIBERO environment by scripts/setup_libero.sh
+
+[project.scripts]
+spar = "spar_bench.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["spar*", "spar_bench*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["libero: integration tests that need the LIBERO environment (slow)"]

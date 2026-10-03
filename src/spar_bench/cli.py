@@ -1,0 +1,89 @@
+"""`spar` command line.
+
+    spar run    --config configs/experiments/libero_object_claude_code.yaml --task-id 0 --init-state 0
+    spar suite  --manifest benchmarks/splits/dev_claude_code_full.json --out outputs/runs/dev
+    spar report --runs outputs/runs/dev --output outputs/report
+    spar check-config --config configs/experiments/libero_object_claude_code.yaml
+    spar skills
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+
+
+def _cmd_run(a):
+    from spar import SparConfig
+    from spar_bench.runner import run_episode
+    cfg = SparConfig.from_yaml(a.config)
+    rec = run_episode(cfg, a.task_id, a.init_state, a.seed if a.seed is not None else a.init_state, a.out)
+    print(f"{rec['episode_id']}: success={rec['success']} failure={rec['failure_category']} "
+          f"attempts={rec.get('n_attempts')} agent_calls={rec['usage'].get('agent_calls')} "
+          f"sim_time={rec['sim_time_s']:.1f}s wall={rec['timing_s']['episode_total']:.1f}s")
+    return 0 if rec["success"] else 1
+
+
+def _cmd_suite(a):
+    from spar_bench.suite import run_suite
+    r = run_suite(a.manifest, a.out, config=a.config, limit=a.limit, resume=not a.no_resume)
+    return 0 if r["completed"] == r["episodes"] else 1
+
+
+def _cmd_report(a):
+    from spar_bench.analysis import report
+    report(a.runs, a.output)
+    return 0
+
+
+def _cmd_check_config(a):
+    from spar import SparConfig
+    cfg = SparConfig.from_yaml(a.config)
+    print(json.dumps({"ok": True, "method_id": cfg.method_id, "hash": cfg.hash(),
+                      "planner": cfg.agent.planner.kind, "targeting": cfg.agent.targeting.source}, indent=2))
+    return 0
+
+
+def _cmd_skills(a):
+    from spar.skills import SKILL_REGISTRY
+    for name, s in sorted(SKILL_REGISTRY.items()):
+        print(json.dumps(s.contract()))
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="spar", description="SPAR: Sparse Planning for Agentic Robotics")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run one LIBERO episode")
+    r.add_argument("--config", required=True)
+    r.add_argument("--task-id", type=int, default=0)
+    r.add_argument("--init-state", type=int, default=0)
+    r.add_argument("--seed", type=int, default=None)
+    r.add_argument("--out", default="outputs/runs/single")
+    r.set_defaults(fn=_cmd_run)
+    s = sub.add_parser("suite", help="run a manifest of episodes (resumes by default)")
+    s.add_argument("--manifest", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--config", default=None, help="override the manifest's config")
+    s.add_argument("--limit", type=int, default=None)
+    s.add_argument("--no-resume", action="store_true")
+    s.set_defaults(fn=_cmd_suite)
+    p = sub.add_parser("report", help="aggregate episode.json files")
+    p.add_argument("--runs", required=True)
+    p.add_argument("--output", required=True)
+    p.set_defaults(fn=_cmd_report)
+    c = sub.add_parser("check-config", help="validate an experiment config")
+    c.add_argument("--config", required=True)
+    c.set_defaults(fn=_cmd_check_config)
+    k = sub.add_parser("skills", help="list registered skills and their contracts")
+    k.set_defaults(fn=_cmd_skills)
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,10 +1,14 @@
 import numpy as np
 import pytest
 
-from robot_agent.agent import RuleBasedAgent
-from robot_agent.schemas import (ErrorCode, GeometryType, GroundingRequest, GroundingResult, GroundingStatus, Pose,
+from spar.planning import RulePlanner
+from spar.types import (ErrorCode, GeometryType, GroundingRequest, GroundingResult, GroundingStatus, Pose,
                                  SkillRequirements)
-from robot_agent.skills.pick_place import ContractError, compile_contract
+from spar.skills import ContractError, PickPlaceSkill
+
+
+def compile_contract(pick, place, params, workspace, now=None):
+    return PickPlaceSkill().compile({"pick": pick, "place": place}, params, workspace)
 
 SKILL = dict(approach_clearance_m=0.1, transport_clearance_m=0.12, release_clearance_m=0.03,
              empty_grasp_width_m=0.004, pos_tol_m=0.008, rot_tol_rad=0.08, max_steps_per_segment=150,
@@ -43,15 +47,15 @@ def test_out_of_workspace_rejected():
 
 
 def test_rule_agent_emits_no_coordinates():
-    p = RuleBasedAgent().plan("t", "pick up the alphabet soup and place it in the basket")
+    p = RulePlanner().plan("t", "pick up the alphabet soup and place it in the basket")
     assert p.status == "ok"
     assert [o.description for o in p.object_queries] == ["alphabet soup", "basket"]
     assert all(o.point_hint_px is None for o in p.object_queries)
-    assert RuleBasedAgent().plan("t", "open the drawer").status == "unsupported"
+    assert RulePlanner().plan("t", "open the drawer").status == "unsupported"
 
 
 def test_vlm_plan_validation_rejects_metric_fields_and_bad_refs():
-    from robot_agent.agent.vlm import plan_from_json
+    from spar.planning.claude import plan_from_json
     good = {"status": "ok", "rationale": "", "objects": [
         {"object_id": "a", "description": "red soup can", "role": "pick_target", "point_px": [120, 110]},
         {"object_id": "b", "description": "wicker basket", "role": "place_target", "point_px": [400, 999]}],
@@ -71,8 +75,8 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     import json
     import types
     import numpy as np
-    from robot_agent.agent.vlm import ClaudeVLMAgent
-    from robot_agent.schemas import CameraFrame, CameraStatus, Observation, Pose, RobotState
+    from spar.planning.claude import ClaudeAPIPlanner
+    from spar.types import CameraFrame, CameraStatus, Observation, Pose, RobotState
     plan = {"status": "ok", "rationale": "", "objects": [
         {"object_id": "a", "description": "red soup can", "role": "pick_target", "point_px": [98, 148]},
         {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [208, 147],
@@ -90,7 +94,9 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages()))
     cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((256, 256, 3), np.uint8))
     obs = Observation("o1", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
-    p = ClaudeVLMAgent(client=client).plan("t", "pick up the tomato sauce and place it in the basket", obs)
+    planner = ClaudeAPIPlanner(client=client)
+    planner.view_upscale = 1  # request shape only; coordinate mapping is tested separately
+    p = planner.plan("t", "pick up the tomato sauce and place it in the basket", obs)
     assert p.status == "ok" and p.object_queries[0].point_hint_px == [98, 148]
     assert p.object_queries[1].bbox_hint_px == [178, 105, 238, 161]
     assert seen["model"] == "claude-opus-5" and seen["thinking"] == {"type": "adaptive"}
@@ -99,15 +105,15 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     assert p.usage["tokens_in"] == 1000
 
 
-def test_agent_self_check_request_and_correction_parsing():
+def test_agent_self_check_is_discriminative_over_all_plan_objects():
     import json
     import types
     import numpy as np
-    from robot_agent.agent.vlm import ClaudeVLMAgent, verify_targets
-    from robot_agent.schemas import CameraFrame, CameraStatus, ObjectQuery, Observation, Pose, RobotState
-    reply = {"targets": [{"object_id": "a", "is_correct": False, "corrected_point_px": [67, 123],
-                          "reason": "highlighted a bottle, not the pudding box"},
-                         {"object_id": "b", "is_correct": True, "corrected_point_px": [], "reason": "basket"}]}
+    from spar.planning.claude import ClaudeAPIPlanner, verify_targets
+    from spar.types import CameraFrame, CameraStatus, ObjectQuery, Observation, Pose, RobotState
+    reply = {"targets": [{"object_id": "a", "chosen_object_id": "c", "mask_ok": False,
+                          "reason": "the selected bottle is the bbq sauce; ketchup is object c"},
+                         {"object_id": "b", "chosen_object_id": "b", "mask_ok": True, "reason": "basket"}]}
     seen = {}
 
     class FakeMessages:
@@ -116,14 +122,82 @@ def test_agent_self_check_request_and_correction_parsing():
             return types.SimpleNamespace(stop_reason="end_turn", model=kw["model"],
                                          usage=types.SimpleNamespace(input_tokens=3000, output_tokens=150),
                                          content=[types.SimpleNamespace(type="text", text=json.dumps(reply))])
-    agent = ClaudeVLMAgent(client=types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages())))
+    agent = ClaudeAPIPlanner(client=types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages())))
     rgb = np.zeros((256, 256, 3), np.uint8)
-    m1 = np.zeros((256, 256), bool); m1[110:130, 140:150] = True
+    m1 = np.zeros((256, 256), bool); m1[130:160, 90:105] = True
     m2 = np.zeros((256, 256), bool); m2[105:160, 180:235] = True
     cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=rgb)
     obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
-    out = verify_targets(agent, obs, [ObjectQuery("a", "chocolate pudding", "pick_target"),
-                                      ObjectQuery("b", "basket", "place_target")], [m1, m2])
-    imgs = [c for c in seen["messages"][0]["content"] if c["type"] == "image"]
-    assert len(imgs) == 3  # full overlay + two crops
-    assert out["targets"][0]["corrected_point_px"] == [67, 123] and out["targets"][1]["is_correct"]
+    a = ObjectQuery("a", "ketchup", "pick_target", [95, 146])
+    b = ObjectQuery("b", "basket", "place_target", [208, 133], [178, 105, 240, 163])
+    c = ObjectQuery("c", "red bottle", "distractor", [65, 117])
+    out = verify_targets(agent, obs, [a, b], [m1, m2], [a, b, c])
+    imgs = [x for x in seen["messages"][0]["content"] if x["type"] == "image"]
+    assert len(imgs) == 4  # overlay + crops of all three plan objects
+    t = {x["object_id"]: x for x in out["targets"]}
+    assert t["a"]["chosen_object_id"] == "c" and not t["a"]["is_correct"] and t["b"]["is_correct"]
+
+
+def test_planner_upscales_the_view_and_maps_points_back():
+    import json
+    import types
+    import numpy as np
+    from spar.planning.claude import ClaudeAPIPlanner
+    from spar.types import CameraFrame, CameraStatus, Observation, Pose, RobotState
+    plan = {"status": "ok", "rationale": "", "objects": [
+        {"object_id": "a", "description": "can", "role": "pick_target", "point_px": [294, 444],
+         "bbox_px": [270, 420, 318, 468]},
+        {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [624, 399],
+         "bbox_px": [534, 315, 720, 489]}],
+        "skill_calls": [{"skill_name": "pick_place", "pick": "a", "place": "b", "relation_constraints": [],
+                         "termination": ""}]}
+
+    class FakeMessages:
+        def create(self, **kw):
+            FakeMessages.kw = kw
+            return types.SimpleNamespace(stop_reason="end_turn", model=kw["model"],
+                                         usage=types.SimpleNamespace(input_tokens=1, output_tokens=1),
+                                         content=[types.SimpleNamespace(type="text", text=json.dumps(plan))])
+    agent = ClaudeAPIPlanner(client=types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages())))
+    cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((256, 256, 3), np.uint8))
+    obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
+    p = agent.plan("t", "pick up the can and place it in the basket", obs)
+    assert "width 768" in FakeMessages.kw["system"]
+    assert p.object_queries[0].point_hint_px == [98, 148]
+    assert p.object_queries[1].bbox_hint_px == [178, 105, 240, 163]
+
+
+def test_config_rejects_unknown_keys_and_validates():
+    from spar.config import ConfigError, SparConfig
+    with pytest.raises(ConfigError):
+        SparConfig.from_dict({"agent": {"planer": {"kind": "rule"}}})  # typo must not be ignored
+    with pytest.raises(ConfigError):
+        SparConfig.from_dict({"agent": {"planner": {"kind": "gpt"}}})
+    with pytest.raises(ConfigError):
+        SparConfig.from_dict({"agent": {"planner": {"kind": "claude_code"}}})  # needs cli_path
+    cfg = SparConfig.from_dict({"agent": {"closed_loop": {"max_attempts": 2}}})
+    assert cfg.agent.closed_loop.max_attempts == 2 and cfg.agent.planner.kind == "rule"
+
+
+def test_all_shipped_experiment_configs_load():
+    import pathlib
+    from spar.config import SparConfig
+    root = pathlib.Path(__file__).resolve().parents[2] / "configs" / "experiments"
+    files = sorted(root.glob("*.yaml"))
+    assert files
+    for f in files:
+        SparConfig.from_yaml(f)
+
+
+def test_skill_registry_and_split_pick_place():
+    from spar.skills import SKILL_REGISTRY, get_skill
+    assert {"pick_place", "pick", "place", "look", "go_home", "move_to"} <= set(SKILL_REGISTRY)
+    with pytest.raises(KeyError):
+        get_skill("teleport")
+    pick_cmd = get_skill("pick").compile({"pick": _g(GeometryType.GRASP_POSE)}, SKILL, WS)
+    assert pick_cmd.pose_count == 1
+    with pytest.raises(ContractError):  # place needs the held object's pick information
+        get_skill("place").compile({"place": _g(GeometryType.SUPPORT_REGION)}, SKILL, WS)
+    params = dict(SKILL, object_bottom_below_tcp_m=0.04, held_orientation_xyzw=[1, 0, 0, 0])
+    place_cmd = get_skill("place").compile({"place": _g(GeometryType.SUPPORT_REGION)}, params, WS)
+    assert np.isclose(place_cmd.key_poses["place"].position_m[2], 0.06 + 0.04 + 0.03)

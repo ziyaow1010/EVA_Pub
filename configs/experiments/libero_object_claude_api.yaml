@@ -1,14 +1,24 @@
-# Main-method config once an API key is available: Claude plans + points; depth-component masks.
-method_id: claude_vlm_agent+point_depth_component_seg+geom_grounder+pick_place_v1
-backend: libero
-libero:
-  suite: libero_object
-  camera: agentview
-  image_size: 256
-  settle_steps: 10
-agent: claude_vlm
-grounding:
-  segmenter: agent_point_depth_component
+# Main method through the Anthropic API (ANTHROPIC_API_KEY or an `ant auth login` profile).
+method_id: spar_claude_api
+agent:
+  planner:
+    kind: claude_api
+    model: claude-opus-5
+    effort: medium
+  targeting:
+    source: planner
+  self_check: true
+  closed_loop:
+    max_attempts: 3
+  active_perception:
+    mode: on_demand
+    tall_object_m: 0.08
+    occluded_boundary_frac: 0.15
+    height_above_top_m: 0.2
+    center_sigma_m: 0.004
+  recovery:
+    relocate_obstacle: true
+perception:
   view_preference:
   - side
   max_observation_age_s: 2.0
@@ -16,6 +26,7 @@ grounding:
   ring_px: 6
   min_points: 20
   grasp_depth_m: 0.03
+  grasp_band_below_tcp_m: 0.01
   finger_table_clearance_m: 0.01
   width_margin_m: 0.005
   top_band_min_m: 0.008
@@ -27,18 +38,11 @@ grounding:
   center_sigma_view_m: 0.01
   center_sigma_lateral_m: 0.003
   min_finger_clearance_m: 0.003
-  pointing_source: claude_vlm agent plan (API)
 skills_config: configs/skills/pick_place.yaml
 robot_config: configs/robot/libero_panda.yaml
-recovery:
-  relocate_obstacle: true
-models_config: configs/models/claude.yaml
-active_perception:               # G2/G3: look from above with the wrist camera when the side view is unreliable
-  mode: on_demand                # on_demand | always | off (ablation)
-  tall_object_m: 0.08            # oblique-view centre bias grows with height (P0 v3)
-  occluded_boundary_frac: 0.15   # share of the mask boundary next to a nearer occluder
-  height_above_top_m: 0.20
-  center_sigma_m: 0.004          # top-down centre error model
-closed_loop:                     # attempt -> sensor self-check -> re-observe, re-seed, retry
-  max_attempts: 3
-agent_self_check: true             # one extra call: the agent checks its own target masks (full view + crops)
+benchmark:
+  libero:
+    suite: libero_object
+    camera: agentview
+    image_size: 256
+    settle_steps: 10

@@ -1,24 +1,23 @@
-# LIBERO simulated Franka Panda (robosuite 1.4, OSC_POSE, 20 Hz). Values come from the simulator.
+# LIBERO simulated Franka Panda (robosuite 1.4 PandaGripper, OSC_POSE controller, 20 Hz).
 name: libero_panda_sim
 backend: libero
 base_frame: robot0_base
-tcp_definition: robosuite grip_site (between fingertip pads)
-gripper:
-  max_width_m: 0.08
-workspace_bounds_m:            # in base frame; dev placeholder covering the LIBERO table
+tcp_definition: robosuite grip_site (between the fingertip pads)
+gripper_max_width_m: 0.08
+workspace_bounds_m:            # base frame; covers the LIBERO table
   x: [0.2, 1.0]
   y: [-0.6, 0.6]
   z: [-0.1, 0.8]
-# Gripper occupancy around the TCP (tool frame: z = approach), measured from the robosuite PandaGripper collision
-# meshes (scratch measurement 2026-10-03): hand z in [0.031, 0.123] above TCP, y in [-0.104, 0.100], x in +-0.032;
-# fingers y in +-[0.039, 0.065], down to 0.009 below the TCP.
+# Measured from the PandaGripper collision meshes (2026-10-03): hand z in [0.031, 0.123] above the TCP,
+# y in [-0.104, 0.100], x in +-0.032; fingers y in +-[0.039, 0.065], down to 0.009 below the TCP.
 gripper_occupancy:
   hand_half_length_along_closing_m: 0.104
   hand_half_width_m: 0.032
   hand_bottom_above_tcp_m: 0.031
   hand_top_above_tcp_m: 0.123
-  hand_top_clearance_margin_m: 0.008   # keep the hand this far above the target's top
+  hand_top_clearance_margin_m: 0.008
   finger_half_width_m: 0.011
   finger_thickness_m: 0.025
   finger_bottom_below_tcp_m: 0.009
-  occlusion_margin_m: 0.01       # dev-tuned (task 5 init 2: finger hit a partly occluded can)
+  occlusion_margin_m: 0.01     # obstacles partly hidden behind the target are only partly observed
+  collision_point_threshold: 3

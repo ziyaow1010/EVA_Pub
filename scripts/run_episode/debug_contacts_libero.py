@@ -8,9 +8,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
-from robot_agent.backends import libero_backend as lb  # noqa: E402
-from robot_agent.config import load_experiment  # noqa: E402
-from robot_agent.run_episode import run_episode  # noqa: E402
+from spar import SparConfig  # noqa: E402
+from spar.backends import libero as lb  # noqa: E402
+from spar_bench.runner import run_episode  # noqa: E402
 
 _orig_servo = lb.LiberoBackend.servo_to
 
@@ -36,12 +36,12 @@ def servo_with_contacts(self, T, *args, **kw):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/experiments/libero_object_pick_place.yaml")
+    ap.add_argument("--config", default="configs/experiments/libero_object_annotations.yaml")
     ap.add_argument("--task-id", type=int, default=1)
     ap.add_argument("--init-state", type=int, default=0)
     a = ap.parse_args()
     lb.LiberoBackend.servo_to = servo_with_contacts
-    rec = run_episode(load_experiment(a.config), a.task_id, a.init_state, a.init_state, "outputs/runs/debug")
+    rec = run_episode(SparConfig.from_yaml(a.config), a.task_id, a.init_state, a.init_state, "outputs/runs/debug")
     print("success", rec["success"], rec["failure_category"])
 
 

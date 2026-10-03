@@ -12,8 +12,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
-from robot_agent.backends.libero_backend import LiberoTaskSpec, make_libero_environment  # noqa: E402
-from robot_agent.geometry import apply_T, backproject, invert_T  # noqa: E402
+from spar_bench.libero import LiberoTaskSpec, make_libero_environment  # noqa: E402
+from spar.geometry import apply_T, backproject, invert_T  # noqa: E402
 
 
 def main():

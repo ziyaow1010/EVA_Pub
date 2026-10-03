@@ -1,10 +1,10 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from robot_agent.geometry import (apply_T, backproject, invert_T, look_at_T_base_camera, make_T, project,
+from spar.geometry import (apply_T, backproject, invert_T, look_at_T_base_camera, make_T, project,
                                   quat_xyzw_to_R, R_to_quat_xyzw, resample_mask, scale_intrinsics)
-from robot_agent.grounding import yaw_align
-from robot_agent.schemas import CameraIntrinsics
+from spar.perception.grounding import yaw_align
+from spar.types import CameraIntrinsics
 
 
 def test_transform_roundtrip_and_convention():
@@ -58,7 +58,7 @@ def test_yaw_align_mod_pi():
 
 
 def test_gripper_collision_check_sees_neighbour_under_hand_but_not_table():
-    from robot_agent.grounding import _gripper_collisions
+    from spar.perception.grounding import _gripper_collisions
     occ = dict(hand_half_length_along_closing_m=0.105, hand_half_width_m=0.035, hand_bottom_above_tcp_m=0.045,
                finger_half_width_m=0.012, finger_thickness_m=0.022, finger_bottom_below_tcp_m=0.01)
     table = np.stack(np.meshgrid(np.linspace(-0.2, 0.2, 40), np.linspace(-0.2, 0.2, 40)), -1).reshape(-1, 2)
@@ -72,7 +72,7 @@ def test_gripper_collision_check_sees_neighbour_under_hand_but_not_table():
 
 
 def test_min_area_rect_axes_aligns_with_box_faces_for_square_footprints():
-    from robot_agent.grounding import min_area_rect_axes
+    from spar.perception.grounding import min_area_rect_axes
     rng = np.random.RandomState(0)
     sq = rng.uniform(-0.025, 0.025, size=(400, 2))
     th = np.deg2rad(30)
