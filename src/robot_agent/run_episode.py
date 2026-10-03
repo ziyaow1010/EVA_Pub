@@ -77,6 +77,11 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
         from robot_agent.agent.vlm import ClaudeVLMAgent
         mc = cfg.get("models", {}).get("agent", {})
         agent = ClaudeVLMAgent(model=mc.get("model", "claude-opus-5"), effort=mc.get("effort", "medium"))
+    elif cfg.get("agent") == "claude_code_cli":
+        from robot_agent.agent.vlm import ClaudeCodeAgent
+        mc = cfg.get("models", {}).get("agent", {})
+        agent = ClaudeCodeAgent(cli_path=os.path.expandvars(mc["cli_path"]), model=mc.get("model", "opus"),
+                                work_dir=mc.get("local_work_dir", "/tmp/claude_cli_agent_io"))
     else:
         agent = RuleBasedAgent()
     obs = robot.observe()
@@ -87,7 +92,8 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     timing["agent"] = time.monotonic() - t
     rec["plan"] = to_jsonable(plan)
     rec["model_versions"] = {"agent": plan.agent_id, "agent_model": plan.model_version}
-    rec["usage"] = plan.usage
+    rec["usage"] = {}
+    _add_usage(rec, plan.usage or {"agent_calls": 1})
 
     def finish(failure=None):
         ev = evaluate_libero(evaluator)  # evaluator runs after the method is done
@@ -166,7 +172,7 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     if seg_source == "agent_point_depth_component":
         slot_of.update({call.semantic_targets["pick"]: "pick", call.semantic_targets["place"]: "place"})
     # ---- agent self-check of the selected targets (API agents): look at the masks, fix wrong selections
-    if cfg.get("agent_self_check") and hasattr(agent, "client") and seg_source == "agent_point_depth_component":
+    if cfg.get("agent_self_check") and hasattr(agent, "verify") and seg_source == "agent_point_depth_component":
         from robot_agent.agent.vlm import verify_targets
         objs = [q[call.semantic_targets["pick"]], q[call.semantic_targets["place"]]]
         t = time.monotonic()
@@ -177,7 +183,7 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
             chk = {"targets": [], "error": repr(e)}
         timing["agent_self_check"] = time.monotonic() - t
         rec["agent_self_check"] = {k: v for k, v in chk.items() if k != "usage"}
-        rec["usage"]["agent_calls"] = rec["usage"].get("agent_calls", 0) + 1
+        _add_usage(rec, chk.get("usage", {"agent_calls": 1}))
         for tgt in chk.get("targets", []):
             slot = slot_of.get(tgt["object_id"])
             if slot and not tgt["is_correct"] and tgt["corrected_point_px"]:
@@ -221,15 +227,24 @@ def run_episode(cfg: Dict[str, Any], task_id: int, init_state: int, seed: int, o
     return finish(failure)
 
 
+def _add_usage(rec, u):
+    """Accumulate one agent call's usage (calls, latency, tokens, cost) into the episode totals."""
+    tot = rec.setdefault("usage", {})
+    for k in ("agent_calls", "latency_s", "tokens_in", "tokens_out", "cost_usd"):
+        if isinstance(u.get(k), (int, float)):
+            tot[k] = (tot.get(k) or 0) + u[k]
+    tot.setdefault("calls", []).append({k: v for k, v in u.items() if k != "io_dir"})
+
+
 def _reseed_pick(obs, agent, plan, key, instruction, rec, att, last_pick_xyz, seg_source, agent_pts) -> bool:
     """Re-locate the pick target for a retry. Agents that can look again (API agents) re-plan on the new image;
     otherwise project the last 3D estimate (and the drop location, if any) into the new image as seeds."""
     from robot_agent.recovery import estimate_table_z, point_depth_component
     if seg_source != "agent_point_depth_component":
         return True  # oracle masks are recomputed from the new observation anyway
-    if hasattr(agent, "client"):  # API agent: look again
+    if hasattr(agent, "verify"):  # model-backed agent: look again and re-plan
         p2 = agent.plan(key, instruction, obs)
-        rec["usage"]["agent_calls"] = rec["usage"].get("agent_calls", 0) + 1
+        _add_usage(rec, p2.usage or {"agent_calls": 1})
         byid = {o.object_id: o for o in p2.object_queries}
         c0 = p2.ordered_skill_calls[0].semantic_targets if p2.ordered_skill_calls else {}
         pk = byid.get(c0.get("pick"))

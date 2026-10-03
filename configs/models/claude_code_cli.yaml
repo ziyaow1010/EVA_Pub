@@ -1,0 +1,6 @@
+# Central agent through the local Claude Code CLI (headless). Uses the user's Claude Code account quota.
+agent:
+  provider: claude_code_cli
+  cli_path: /tmp/ziyaow-vscode-server/.vscode-server/extensions/anthropic.claude-code-2.1.283-linux-x64/resources/native-binary/claude
+  model: opus
+  local_work_dir: /tmp/cc_ziyaow/agent_io   # must be local disk: the CLI hangs with an NFS working directory

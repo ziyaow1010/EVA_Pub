@@ -74,13 +74,22 @@ def main():
                       "failures": dict(fails), "per_task": {t: v for t, v in per_task.items()},
                       "timing_mean_s": {kk: float(np.mean(v)) for kk, v in tim.items()},
                       "sim_time_success_mean_s": float(np.mean(succ_sim)) if succ_sim else None,
-                      "agent_calls_total": sum(r.get("usage", {}).get("agent_calls", 0) for r in rs)}
+                      "agent_calls_total": sum(r.get("usage", {}).get("agent_calls", 0) for r in rs),
+                      "agent_calls_per_episode": float(np.mean([r.get("usage", {}).get("agent_calls", 0) for r in rs])),
+                      "agent_latency_s_per_episode": float(np.mean([r.get("usage", {}).get("latency_s", 0) or 0 for r in rs])),
+                      "agent_cost_usd_total": float(sum(r.get("usage", {}).get("cost_usd", 0) or 0 for r in rs)),
+                      "attempts_per_episode": float(np.mean([r.get("n_attempts", 1) for r in rs])),
+                      "active_looks_per_episode": float(np.mean([r.get("usage", {}).get("active_looks", 0) for r in rs]))}
         lines += [f"## {m}", "",
                   f"- oracle components: {', '.join(oracle) if oracle else 'none'}"
                   + ("  (**ablation, not a main-method result**)" if oracle else ""),
                   f"- success: {k}/{n + n_inf} = {k / max(n + n_inf, 1):.1%}  (Wilson 95% CI {lo:.1%}–{hi:.1%}; "
                   f"task-level bootstrap {blo:.1%}–{bhi:.1%})",
                   f"- failures: {dict(fails)}",
+                  f"- per episode: agent calls {summary[m]['agent_calls_per_episode']:.2f}, agent latency "
+                  f"{summary[m]['agent_latency_s_per_episode']:.1f}s, attempts {summary[m]['attempts_per_episode']:.2f}, "
+                  f"wrist looks {summary[m]['active_looks_per_episode']:.2f}; total agent cost "
+                  f"${summary[m]['agent_cost_usd_total']:.2f}",
                   f"- mean timings (s): " + ", ".join(f"{kk}={float(np.mean(v)):.2f}" for kk, v in tim.items()),
                   "", "| task | success |", "|---|---|"]
         lines += [f"| {t} | {s}/{c} |" for t, (s, c) in sorted(per_task.items())]

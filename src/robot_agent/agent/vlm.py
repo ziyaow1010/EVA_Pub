@@ -10,7 +10,7 @@ import base64
 import io
 import json
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -135,52 +135,6 @@ def _compat_kwargs(create_fn, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-class ClaudeVLMAgent:
-    agent_id = "claude_vlm_planner_v1"
-
-    def __init__(self, model: str = DEFAULT_MODEL, effort: str = "medium", client=None):
-        self.model = model
-        self.effort = effort
-        self._client = client  # injectable for tests
-
-    @property
-    def client(self):
-        if self._client is None:
-            import anthropic  # resolves credentials from env / `ant auth login` profile
-            self._client = anthropic.Anthropic()
-        return self._client
-
-    def plan(self, task_id: str, instruction: str, observation, history=None) -> SemanticPlan:
-        cam = observation.cameras["side"]
-        h, w = cam.rgb.shape[:2]
-        system = SYSTEM.format(w=w, h=h, skills=json.dumps(SKILLS_DOC))
-        t0 = time.monotonic()
-        resp = self.client.beta.messages.create(**_compat_kwargs(self.client.beta.messages.create, dict(
-            model=self.model,
-            max_tokens=16000,
-            system=system,
-            thinking={"type": "adaptive"},
-            output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": PLAN_SCHEMA}},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            messages=[{"role": "user", "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                             "data": encode_png_b64(cam.rgb)}},
-                {"type": "text", "text": f"Instruction: {instruction}"},
-            ]}],
-        )))
-        latency = time.monotonic() - t0
-        usage = {"agent_calls": 1, "latency_s": latency, "tokens_in": resp.usage.input_tokens,
-                 "tokens_out": resp.usage.output_tokens, "served_model": resp.model,
-                 "stop_reason": resp.stop_reason}
-        if resp.stop_reason != "end_turn":
-            return SemanticPlan(task_id, instruction, [], [], status="error",
-                                rationale=f"stop_reason={resp.stop_reason}", agent_id=self.agent_id,
-                                model_version=self.model, usage=usage)
-        text = next(b.text for b in resp.content if b.type == "text")
-        return plan_from_json(task_id, instruction, json.loads(text), w, h, self.agent_id, self.model, usage)
-
-
 VERIFY_SCHEMA = {
     "type": "object",
     "properties": {"targets": {"type": "array", "items": {
@@ -232,36 +186,141 @@ def _crop_png_b64(rgb: np.ndarray, mask: np.ndarray, scale: int = 4, pad: int = 
     return base64.standard_b64encode(buf.getvalue()).decode("utf-8")
 
 
-def verify_targets(agent: "ClaudeVLMAgent", observation, objects: List[ObjectQuery], masks: List[np.ndarray]) -> Dict:
-    """Agent self-check of segmented targets on the full view plus zoomed crops. Returns
-    {"targets": [...], "usage": {...}}; on API failure, raises (the caller decides how to proceed)."""
-    cam = observation.cameras["side"]
-    h, w = cam.rgb.shape[:2]
-    content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                            "data": _overlay_png_b64(cam.rgb, masks)}}]
-    lines = []
-    for i, (o, m) in enumerate(zip(objects, masks)):
-        if m is None or not m.any():
-            lines.append(f"{i + 1}. object_id={o.object_id}: '{o.description}' (no segmentation)")
-            continue
-        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                                    "data": _crop_png_b64(cam.rgb, m)}})
-        lines.append(f"{i + 1}. object_id={o.object_id}: '{o.description}', colour {_COLOURS[i % len(_COLOURS)]}")
-    content.append({"type": "text", "text": "Selected objects:\n" + "\n".join(lines)})
-    t0 = time.monotonic()
-    resp = agent.client.beta.messages.create(**_compat_kwargs(agent.client.beta.messages.create, dict(
-        model=agent.model, max_tokens=16000, system=VERIFY_SYSTEM.format(w=w, h=h),
-        thinking={"type": "adaptive"},
-        output_config={"effort": agent.effort, "format": {"type": "json_schema", "schema": VERIFY_SCHEMA}},
-        betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-        messages=[{"role": "user", "content": content}])))
-    usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "tokens_in": resp.usage.input_tokens,
-             "tokens_out": resp.usage.output_tokens, "stop_reason": resp.stop_reason}
-    if resp.stop_reason != "end_turn":
-        return {"targets": [], "usage": usage, "error": f"stop_reason={resp.stop_reason}"}
-    data = json.loads(next(b.text for b in resp.content if b.type == "text"))
-    for t in data["targets"]:
-        cp = t.get("corrected_point_px") or []
-        t["corrected_point_px"] = cp if len(cp) == 2 and 0 <= cp[0] < w and 0 <= cp[1] < h else []
-    data["usage"] = usage
-    return data
+class _AskAgent:
+    """Shared planning / self-check logic. Subclasses implement _ask(system, images_b64, text, schema)."""
+    agent_id = "claude_agent"
+    model = DEFAULT_MODEL
+
+    def _ask(self, system: str, images_b64: List[str], text: str, schema: Dict) -> Tuple[Optional[Dict], Dict]:
+        raise NotImplementedError
+
+    def plan(self, task_id: str, instruction: str, observation, history=None) -> SemanticPlan:
+        cam = observation.cameras["side"]
+        h, w = cam.rgb.shape[:2]
+        data, usage = self._ask(SYSTEM.format(w=w, h=h, skills=json.dumps(SKILLS_DOC)), [encode_png_b64(cam.rgb)],
+                                f"Instruction: {instruction}", PLAN_SCHEMA)
+        if data is None:
+            return SemanticPlan(task_id, instruction, [], [], status="error", rationale=usage.get("error", ""),
+                                agent_id=self.agent_id, model_version=self.model, usage=usage)
+        return plan_from_json(task_id, instruction, data, w, h, self.agent_id, self.model, usage)
+
+    def verify(self, observation, objects: List[ObjectQuery], masks: List[np.ndarray]) -> Dict:
+        """Self-check of segmented targets on the full view plus zoomed crops."""
+        cam = observation.cameras["side"]
+        h, w = cam.rgb.shape[:2]
+        images = [_overlay_png_b64(cam.rgb, masks)]
+        lines = []
+        for n, (o, m) in enumerate(zip(objects, masks)):
+            if m is None or not m.any():
+                lines.append(f"{n + 1}. object_id={o.object_id}: '{o.description}' (no segmentation)")
+                continue
+            images.append(_crop_png_b64(cam.rgb, m))
+            lines.append(f"{n + 1}. object_id={o.object_id}: '{o.description}', colour {_COLOURS[n % len(_COLOURS)]}")
+        data, usage = self._ask(VERIFY_SYSTEM.format(w=w, h=h), images, "Selected objects:\n" + "\n".join(lines),
+                                VERIFY_SCHEMA)
+        if data is None:
+            return {"targets": [], "usage": usage, "error": usage.get("error", "")}
+        for t in data.get("targets", []):
+            cp = t.get("corrected_point_px") or []
+            t["corrected_point_px"] = cp if len(cp) == 2 and 0 <= cp[0] < w and 0 <= cp[1] < h else []
+        data["usage"] = usage
+        return data
+
+
+class ClaudeVLMAgent(_AskAgent):
+    """Claude through the Anthropic API (credentials from the environment)."""
+    agent_id = "claude_vlm_planner_v1"
+
+    def __init__(self, model: str = DEFAULT_MODEL, effort: str = "medium", client=None):
+        self.model = model
+        self.effort = effort
+        self._client = client  # injectable for tests
+
+    @property
+    def client(self):
+        if self._client is None:
+            import anthropic  # resolves credentials from env / `ant auth login` profile
+            self._client = anthropic.Anthropic()
+        return self._client
+
+    def _ask(self, system, images_b64, text, schema):
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b}}
+                   for b in images_b64] + [{"type": "text", "text": text}]
+        t0 = time.monotonic()
+        resp = self.client.beta.messages.create(**_compat_kwargs(self.client.beta.messages.create, dict(
+            model=self.model,
+            max_tokens=16000,
+            system=system,
+            thinking={"type": "adaptive"},
+            output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": content}],
+        )))
+        usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "tokens_in": resp.usage.input_tokens,
+                 "tokens_out": resp.usage.output_tokens, "served_model": resp.model, "stop_reason": resp.stop_reason}
+        if resp.stop_reason != "end_turn":
+            usage["error"] = f"stop_reason={resp.stop_reason}"
+            return None, usage
+        return json.loads(next(b.text for b in resp.content if b.type == "text")), usage
+
+
+class ClaudeCodeAgent(_AskAgent):
+    """Claude through the local Claude Code CLI in headless mode (`claude -p`), for running the agent without an
+    API key. Images are written to files the CLI reads with its Read tool; output is constrained by --json-schema.
+    Uses the user's Claude Code account quota."""
+    agent_id = "claude_code_cli_agent_v1"
+
+    def __init__(self, cli_path: str, model: str = "opus", work_dir: str = "/tmp/claude_cli_agent_io",
+                 timeout_s: float = 600):
+        # work_dir must be on a local disk: the CLI hangs when its working directory is on the NFS home
+        self.cli = cli_path
+        self.model = model
+        self.work_dir = work_dir
+        self.timeout_s = timeout_s
+        self._n = 0
+
+    def _ask(self, system, images_b64, text, schema):
+        import os
+        import subprocess
+        import tempfile
+        os.makedirs(self.work_dir, exist_ok=True)
+        d = tempfile.mkdtemp(prefix="ask_", dir=self.work_dir)
+        paths = []
+        for n, b in enumerate(images_b64):
+            path = os.path.abspath(os.path.join(d, f"image_{n}.png"))
+            with open(path, "wb") as f:
+                f.write(base64.standard_b64decode(b))
+            paths.append(path)
+        prompt = (system + "\n\nRead these images in order with the Read tool, then answer with the structured "
+                  "output only.\n" + "\n".join(f"Image {n + 1}: {pth}" for n, pth in enumerate(paths)) +
+                  "\n\n" + text)
+        cmd = [self.cli, "-p", prompt, "--output-format", "json", "--json-schema", json.dumps(schema),
+               "--model", self.model, "--tools", "Read", "--allowedTools", "Read", "--add-dir", os.path.abspath(d)]
+        t0 = time.monotonic()
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s, cwd=os.path.abspath(d),
+                                 stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return None, {"agent_calls": 1, "latency_s": time.monotonic() - t0, "error": "cli_timeout"}
+        usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "backend": "claude_code_cli", "io_dir": d}
+        try:
+            res = json.loads(out.stdout)
+        except json.JSONDecodeError:
+            usage["error"] = f"cli_output_not_json: {out.stdout[:200]} {out.stderr[:200]}"
+            return None, usage
+        u = res.get("usage", {})
+        usage.update({"tokens_in": u.get("input_tokens"), "tokens_out": u.get("output_tokens"),
+                      "cost_usd": res.get("total_cost_usd"), "num_turns": res.get("num_turns")})
+        data = res.get("structured_output")
+        if data is None:  # fall back to parsing the result text
+            try:
+                data = json.loads(res.get("result", ""))
+            except (json.JSONDecodeError, TypeError):
+                usage["error"] = f"no structured output: {str(res.get('result'))[:200]}"
+                return None, usage
+        return data, usage
+
+
+def verify_targets(agent: _AskAgent, observation, objects: List[ObjectQuery], masks: List[np.ndarray]) -> Dict:
+    return agent.verify(observation, objects, masks)
