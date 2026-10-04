@@ -102,6 +102,11 @@ class LiberoBackend(RobotBackend):
                            T_base_camera=self.T_base_world() @ T_world_cam,
                            calibration_id=f"libero_model_{cam}")
 
+    def capture_highres(self, camera: str = "side", size_px: int = 1024):
+        cam = self._s.spec.camera if camera == "side" else "robot0_eye_in_hand"
+        img = self._s.sim.render(camera_name=cam, width=size_px, height=size_px, depth=False)
+        return np.ascontiguousarray(img[::-1])  # same row flip as observe()
+
     def observe(self) -> Observation:
         self._obs_counter += 1
         cams = {"side": self._camera_frame(self._s.spec.camera)}

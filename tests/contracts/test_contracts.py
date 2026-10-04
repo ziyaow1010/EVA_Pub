@@ -201,3 +201,35 @@ def test_skill_registry_and_split_pick_place():
     params = dict(SKILL, object_bottom_below_tcp_m=0.04, held_orientation_xyzw=[1, 0, 0, 0])
     place_cmd = get_skill("place").compile({"place": _g(GeometryType.SUPPORT_REGION)}, params, WS)
     assert np.isclose(place_cmd.key_poses["place"].position_m[2], 0.06 + 0.04 + 0.03)
+
+
+def test_planner_uses_native_hires_view_and_maps_points_back():
+    import json
+    import types
+    import numpy as np
+    from spar.planning.claude import ClaudeAPIPlanner
+    from spar.types import CameraFrame, CameraStatus, Observation, Pose, RobotState
+    plan = {"task_understanding": {"goal_state": "", "constraints": [], "target_object_analysis": "", "steps": []},
+            "status": "ok", "rationale": "", "objects": [
+        {"object_id": "a", "description": "can", "role": "pick_target", "point_px": [256, 488], "bbox_px": [220, 440, 300, 540]},
+        {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [820, 540], "bbox_px": [704, 420, 944, 660]}],
+        "skill_calls": [{"skill_name": "pick_place", "pick": "a", "place": "b", "grasp_strategy": "top_down_center",
+                         "grasp_point_px": [256, 488], "grasp_reason": "", "placement": "inside",
+                         "relation_constraints": [], "termination": ""}]}
+
+    class FakeMessages:
+        def create(self, **kw):
+            FakeMessages.kw = kw
+            return types.SimpleNamespace(stop_reason="end_turn", model=kw["model"],
+                                         usage=types.SimpleNamespace(input_tokens=1, output_tokens=1),
+                                         content=[types.SimpleNamespace(type="text", text=json.dumps(plan))])
+    agent = ClaudeAPIPlanner(client=types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages())))
+    cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((256, 256, 3), np.uint8),
+                      rgb_hires=np.zeros((1024, 1024, 3), np.uint8))
+    obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
+    p = agent.plan("t", "pick up the can and place it in the basket", obs)
+    assert "width 1024" in FakeMessages.kw["system"] and p.usage["view_is_native_hires"]
+    assert p.object_queries[0].point_hint_px == [64, 122]
+    assert p.ordered_skill_calls[0].grasp_point_px == [64, 122]
+    assert p.ordered_skill_calls[0].grasp_strategy == "top_down_center"
+    assert p.task_understanding["goal_state"] == ""

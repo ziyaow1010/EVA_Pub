@@ -48,6 +48,8 @@ def main():
     ap.add_argument("--annotations", default="benchmarks/agent_points/claude_session_points_i000.json")
     ap.add_argument("--out", required=True)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--hires-dir", default=None, help="PNG views from scripts/render_initial_views.py")
+    ap.add_argument("--no-check", action="store_true", help="plan only")
     a = ap.parse_args()
     cfg = SparConfig.from_yaml(a.config)
     planner = make_planner(cfg.agent.planner)
@@ -67,6 +69,12 @@ def main():
         if not npz:
             continue
         obs = load_obs(npz[0])
+        if a.hires_dir:
+            from PIL import Image
+            name = os.path.basename(os.path.dirname(ep)).rsplit("_s", 1)[0] + ".png"
+            hp = os.path.join(a.hires_dir, name)
+            if os.path.exists(hp):
+                obs.cameras["side"].rgb_hires = np.asarray(Image.open(hp).convert("RGB"))
         row = {"key": key, "instruction": r["instruction"], "reference_px": ref[key]}
         plan = planner.plan(key, r["instruction"], obs)
         row["plan_status"] = plan.status
@@ -80,7 +88,7 @@ def main():
             row["plan_correct"] = bool(pk and pk.point_hint_px and dist(pk.point_hint_px) <= TOL_PX)
             row["final_pick_px"], row["final_correct"] = row["plan_pick_px"], row["plan_correct"]
             prompts = prompts_from_plan(plan, st["pick"], st["place"])
-            if supports_verify(planner) and prompts and st["place"] in byid:
+            if not a.no_check and supports_verify(planner) and prompts and st["place"] in byid:
                 loc = PromptLocator(prompts)
                 objs = [pk, byid[st["place"]]]
                 masks = [loc.locate("pick", objs[0], obs)[0], loc.locate("place", objs[1], obs)[0]]

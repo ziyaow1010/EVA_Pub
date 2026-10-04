@@ -53,6 +53,7 @@ class PlannerConfig:
     cli_path: Optional[str] = None  # claude_code: path to the Claude Code CLI binary
     local_work_dir: str = "/tmp/spar_agent_io"  # claude_code: must be local disk (the CLI hangs on NFS cwd)
     timeout_s: float = 600.0
+    view_px: int = 1024  # resolution of the RGB view given to the planner (0 = use the geometry image upscaled)
 
     def validate(self):
         if self.kind not in ("rule", "claude_api", "claude_code"):

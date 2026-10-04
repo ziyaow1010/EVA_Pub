@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import abc
-from typing import Tuple
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -20,6 +20,11 @@ class RobotBackend(abc.ABC):
 
     @abc.abstractmethod
     def observe(self) -> Observation: ...
+
+    def capture_highres(self, camera: str = "side", size_px: int = 1024) -> Optional[np.ndarray]:
+        """Optional: an RGB image of the same view at the camera's native / a higher resolution, for the
+        planner to read labels and fine detail. Geometry always uses `observe()`. Default: not available."""
+        return None
 
     @abc.abstractmethod
     def now(self) -> float:

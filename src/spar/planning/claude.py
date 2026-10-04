@@ -244,16 +244,18 @@ class _AskPlanner:
     def plan(self, task_id: str, instruction: str, observation, history=None) -> SemanticPlan:
         cam = observation.cameras["side"]
         h, w = cam.rgb.shape[:2]
-        k = max(int(self.view_upscale), 1)
-        img = _upscale(cam.rgb, k)
-        system = SYSTEM.format(w=w * k, h=h * k, skills=json.dumps(SKILLS_DOC), grasps=json.dumps(GRASP_STRATEGIES),
+        img, k = _planner_view(cam, self.view_upscale)
+        vh, vw = img.shape[:2]
+        system = SYSTEM.format(w=vw, h=vh, skills=json.dumps(SKILLS_DOC), grasps=json.dumps(GRASP_STRATEGIES),
                                gripper=getattr(self, "gripper_description", None) or DEFAULT_GRIPPER)
         data, usage = self._ask(system, [encode_png_b64(img)], f"Instruction: {instruction}", PLAN_SCHEMA)
         if data is None:
             return SemanticPlan(task_id, instruction, [], [], status="error", rationale=usage.get("error", ""),
                                 agent_id=self.agent_id, model_version=self.model, usage=usage)
-        usage["view_upscale"] = k
-        plan = plan_from_json(task_id, instruction, data, w * k, h * k, self.agent_id, self.model, usage)
+        usage["view_scale"] = k
+        usage["view_px"] = [vw, vh]
+        usage["view_is_native_hires"] = cam.rgb_hires is not None
+        plan = plan_from_json(task_id, instruction, data, vw, vh, self.agent_id, self.model, usage)
         for o in plan.object_queries:  # back to camera pixels
             if o.point_hint_px:
                 o.point_hint_px = [o.point_hint_px[0] / k, o.point_hint_px[1] / k]
@@ -270,10 +272,11 @@ class _AskPlanner:
         prone to confirming its first answer than a yes/no check) and checks the target masks."""
         cam = observation.cameras["side"]
         scene = list(scene_objects or objects)
-        images = [encode_png_b64(_upscale(_decode_overlay(cam.rgb, masks), self.view_upscale))]
+        view, k = _planner_view(cam, self.view_upscale)
+        images = [encode_png_b64(_decode_overlay(view, [_resize_mask(m, view.shape[:2]) for m in masks]))]
         listing = []
         for o in scene:
-            crop = _object_crop(cam.rgb, o)
+            crop = _object_crop(view, o, k)
             if crop is None:
                 continue
             images.append(crop)
@@ -293,6 +296,24 @@ class _AskPlanner:
         return data
 
 
+def _planner_view(cam, upscale: int):
+    """Image shown to the planner and its scale relative to the geometry image: the native high-resolution
+    view when the backend provides one, otherwise the geometry image upscaled."""
+    if getattr(cam, "rgb_hires", None) is not None:
+        return cam.rgb_hires, cam.rgb_hires.shape[1] / cam.rgb.shape[1]
+    k = max(int(upscale), 1)
+    return _upscale(cam.rgb, k), float(k)
+
+
+def _resize_mask(mask: Optional[np.ndarray], hw) -> Optional[np.ndarray]:
+    if mask is None:
+        return None
+    if mask.shape[:2] == tuple(hw):
+        return mask
+    from PIL import Image
+    return np.asarray(Image.fromarray(mask.astype(np.uint8) * 255).resize((hw[1], hw[0]), Image.NEAREST)) > 0
+
+
 def _upscale(rgb: np.ndarray, k: int) -> np.ndarray:
     if k <= 1:
         return rgb
@@ -308,22 +329,29 @@ def _decode_overlay(rgb: np.ndarray, masks: List[np.ndarray]) -> np.ndarray:
     return img.clip(0, 255).astype(np.uint8)
 
 
-def _object_crop(rgb: np.ndarray, o: ObjectQuery, scale: int = 5, pad: int = 6, half: int = 24) -> Optional[str]:
-    """Zoomed crop around a plan object (its box if given, else a window around its point)."""
+def _object_crop(view: np.ndarray, o: ObjectQuery, k: float = 1.0, pad_frac: float = 0.12,
+                 min_side: int = 320) -> Optional[str]:
+    """Crop of a plan object from the planner view (its box if given, else a window around its point).
+    Object hints are in geometry-image pixels; `k` maps them to view pixels. Small crops are enlarged."""
     from PIL import Image
-    h, w = rgb.shape[:2]
+    h, w = view.shape[:2]
     if o.bbox_hint_px:
-        u0, v0, u1, v1 = o.bbox_hint_px
+        u0, v0, u1, v1 = [x * k for x in o.bbox_hint_px]
     elif o.point_hint_px:
-        u, v = o.point_hint_px
+        u, v = o.point_hint_px[0] * k, o.point_hint_px[1] * k
+        half = 24 * k
         u0, v0, u1, v1 = u - half, v - half, u + half, v + half
     else:
         return None
+    pad = pad_frac * max(u1 - u0, v1 - v0) + 4
     u0, v0 = int(max(u0 - pad, 0)), int(max(v0 - pad, 0))
     u1, v1 = int(min(u1 + pad, w - 1)), int(min(v1 + pad, h - 1))
     if u1 <= u0 or v1 <= v0:
         return None
-    im = Image.fromarray(rgb[v0:v1 + 1, u0:u1 + 1]).resize(((u1 - u0 + 1) * scale, (v1 - v0 + 1) * scale), Image.BICUBIC)
+    im = Image.fromarray(view[v0:v1 + 1, u0:u1 + 1])
+    z = max(1.0, min_side / max(im.width, im.height))
+    if z > 1.0:
+        im = im.resize((int(im.width * z), int(im.height * z)), Image.BICUBIC)
     buf = io.BytesIO()
     im.save(buf, format="PNG")
     return base64.standard_b64encode(buf.getvalue()).decode("utf-8")

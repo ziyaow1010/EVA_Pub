@@ -93,6 +93,7 @@ class CameraFrame:
     status: CameraStatus
     timestamp: float  # sensor clock, seconds, exposure time
     rgb: Optional[np.ndarray] = None  # HxWx3 uint8, rectified
+    rgb_hires: Optional[np.ndarray] = None  # same view at higher resolution, for the planner only (no depth)
     rgb_intrinsics: Optional[CameraIntrinsics] = None
     depth_m: Optional[np.ndarray] = None  # hxw float32 metres, registered to the RGB optical frame
     depth_intrinsics: Optional[CameraIntrinsics] = None

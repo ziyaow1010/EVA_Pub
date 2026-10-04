@@ -94,7 +94,7 @@ class SparAgent:
         t_start = time.monotonic()
         tr: Dict[str, Any] = {"instruction": instruction, "task_id": task_id, "usage": {}, "timing_s": {},
                               "observations": {}, "attempts": [], "claimed_success": False, "failure_category": None}
-        obs = self.robot.observe()
+        obs = self._observe_for_planner()
         self.T_home = self.robot.tcp_T_base()
         tr["observations"]["initial"] = self.rec.save_observation(obs, "initial")
 
@@ -143,7 +143,7 @@ class SparAgent:
             tr["attempts"].append(att)
             if attempt > 0:
                 self._go_home()
-                obs = self.robot.observe()
+                obs = self._observe_for_planner()
                 att["observation"] = self.rec.save_observation(obs, f"retry{attempt}")
                 if not self._reseed(obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz):
                     att["outcome"] = "could_not_relocate_target"
@@ -156,6 +156,17 @@ class SparAgent:
         return self._done(tr, t_start, claimed, None if claimed is not False else failure)
 
     # ----------------------------------------------------------------------------------------------- helpers
+    def _observe_for_planner(self) -> Observation:
+        """Observation plus, when the backend offers it, a high-resolution side RGB for the planner."""
+        obs = self.robot.observe()
+        px = int(getattr(self.cfg.agent.planner, "view_px", 0) or 0)
+        if px > 0 and self.cfg.agent.planner.kind != "rule":
+            try:
+                obs.cameras["side"].rgb_hires = self.robot.capture_highres("side", px)
+            except Exception as e:
+                log.warning("high-resolution capture failed, using the upscaled view: %r", e)
+        return obs
+
     def _done(self, tr, t_start, claimed, failure, detail: str = ""):
         tr["claimed_success"] = claimed
         tr["failure_category"] = failure
