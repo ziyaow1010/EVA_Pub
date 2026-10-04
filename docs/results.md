@@ -2,10 +2,48 @@
 
 Last updated 2026-10-03. Success is always LIBERO's own BDDL goal predicate.
 
+## SPAR on LIBERO-Object: held-out test (2026-10-03)
+
+Frozen method: git tag `heldout-object-v1` (commit `26736b0`, config hash `803961773f2eeedb`), config
+`libero_object_claude_code.yaml`: Claude (Claude Code CLI, model alias `opus`) plans once from a 1024 px view;
+depth-region masks from its point/box prompts; wrist look on demand; up to 3 attempts; self-check off.
+Episodes: tasks 0-9 x initial states 3-12 (`benchmarks/splits/heldout_object_v1.json`). None of these 100
+scenes had been run or inspected before the freeze. Zero demonstrations.
+
+| metric | value |
+|---|---|
+| success (LIBERO BDDL predicate) | **100/100** (Wilson 95% CI 96.3%-100%) |
+| per-task | 10/10 on each of the 10 tasks |
+| planner infrastructure failures | 0 |
+| model calls per episode | 1.12 (112 calls; 100 plans + 12 re-plans) |
+| model latency per episode | 20.8 s |
+| model cost (API-equivalent, reported by the CLI) | $10.22 total, about $0.10 per episode |
+| agent-level key poses per episode | 2 |
+| robot motion per episode | 9.35 s simulated |
+| wrist looks per episode | 0.82 |
+| attempts | 89 episodes x 1, 10 x 2, 1 x 3 |
+
+Caveats:
+- This is 100 of the 500 trials of the standard protocol (10 of 50 initial states per task), on the easiest suite.
+- The planner sees a 1024 px RGB of the side camera; the published VLAs use 224-256 px inputs.
+- One real recovery: 1 episode dropped the object in transport and succeeded on a later attempt.
+- **Known defect in the method's own verifier**: in all 10 episodes of the chocolate-pudding task the verifier
+  claimed failure after a successful placement. It re-grounds the original 2D prompt pixel; once the box is gone
+  that pixel shows the bottle that stood next to it. The retry re-planned, did not find the box on the table and
+  stopped without acting, so the evaluator result was unaffected, but each cost one extra model call and the
+  agent's own claim was wrong (verifier vs evaluator: 10 false negatives, 0 false positives, 90 unverified).
+  Not fixed in this tag.
+- Some records show `git_dirty: true` because an untracked watchdog script (`scripts/slurm/watch_quota.py`) was
+  added while the jobs ran; no tracked file changed.
+
+Comparison on LIBERO-Object (baselines as reported by their authors, 500 trials, trained on 50 demos per task):
+OpenVLA 88.4, π0 98.8, OpenVLA-OFT 98.4, π0.5 98.2. SPAR: 100/100 on a 100-trial subset with 0 demos. The
+interval 96.3-100% overlaps those numbers, so this shows parity on this suite, not superiority.
+
 ## SPAR on LIBERO-Object: development split
 
 30 scenes (10 tasks x initial states 0-2). **These scenes were used to find and fix failures, so the numbers are
-optimistic and are not held-out results.** Initial states 3-49 have never been run.
+optimistic and are not held-out results.** Initial states 3-12 were later used for the held-out test above.
 
 | configuration | target prompts from | demos | success |
 |---|---|---|---|
