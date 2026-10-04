@@ -128,6 +128,10 @@ class LiberoBackend(RobotBackend):
         b = getattr(self._s, "max_steps", None)
         return b is not None and self._s.steps >= b
 
+    def steps_left(self):
+        b = getattr(self._s, "max_steps", None)
+        return None if b is None else max(int(b - self._s.steps), 0)
+
     def servo_to(self, T_base_tcp_target, pos_tol_m, rot_tol_rad, max_steps, gripper_closed) -> Tuple[bool, int]:
         for k in range(max_steps):
             if self.budget_exhausted():

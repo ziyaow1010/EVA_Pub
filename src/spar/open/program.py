@@ -1,0 +1,152 @@
+"""Waypoint programs: the open agent's action format.
+
+A program is an ordered list of tool waypoints. Each waypoint says where the tool point goes (base frame, metres),
+how the gripper is oriented (approach direction = where the fingers point; closing axis = the line along which the
+fingers close), and what the gripper does after arriving. The arm moves in straight lines between waypoints. How
+many waypoints there are and how each is computed is the agent's decision.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from spar.backends.base import RobotBackend
+from spar.geometry import grasp_frame, make_T
+from spar.perception.grounding import reach_margin
+from spar.skills.base import Execution
+
+EXEC_PARAMS = {"pos_tol_m": 0.01, "rot_tol_rad": 0.12, "max_steps_per_segment": 120, "gripper_steps": 15,
+               "empty_grasp_width_m": 0.004,
+               # a segment ends early when the tool stops getting closer (a part reached its stop, or contact)
+               "stall_window_steps": 10, "stall_min_progress_m": 0.003, "stall_min_progress_rad": 0.03}
+
+WAYPOINT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "purpose": {"type": "string"},
+        "position_m": {"type": "array", "items": {"type": "number"}},
+        "approach": {"type": "array", "items": {"type": "number"}},
+        "closing_axis": {"type": "array", "items": {"type": "number"}},
+        "gripper_after_arrival": {"type": "string", "enum": ["open", "closed"]},
+    },
+    "required": ["name", "purpose", "position_m", "approach", "closing_axis", "gripper_after_arrival"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class Waypoint:
+    name: str
+    position_m: List[float]
+    approach: List[float]
+    closing_axis: List[float]
+    gripper_after_arrival: str = "open"
+    purpose: str = ""
+    R: Optional[np.ndarray] = field(default=None, repr=False)
+
+
+def validate_program(raw: List[Dict[str, Any]], R_nominal: np.ndarray, workspace: Dict[str, List[float]],
+                     reach: Optional[Dict], max_waypoints: int) -> Tuple[List[Waypoint], List[str]]:
+    """Turn the agent's JSON waypoints into Waypoint objects. Returns (waypoints, problems); problems are written
+    for the agent to read and fix. Nothing is executed when there are problems."""
+    wps, problems = [], []
+    if not raw:
+        return [], ["the program has no waypoints"]
+    if len(raw) > max_waypoints:
+        problems.append(f"{len(raw)} waypoints; at most {max_waypoints} are allowed")
+    for i, w in enumerate(raw[:max_waypoints]):
+        tag = f"waypoint {i} ({w.get('name', '')})"
+        try:
+            p = np.asarray(w["position_m"], float)
+            a = np.asarray(w["approach"], float)
+            c = np.asarray(w["closing_axis"], float)
+        except (KeyError, TypeError, ValueError):
+            problems.append(f"{tag}: position_m, approach and closing_axis must be arrays of 3 numbers")
+            continue
+        if p.shape != (3,) or a.shape != (3,) or c.shape != (3,) or not np.isfinite(np.r_[p, a, c]).all():
+            problems.append(f"{tag}: position_m, approach and closing_axis must be arrays of 3 finite numbers")
+            continue
+        if np.linalg.norm(a) < 1e-6 or np.linalg.norm(c) < 1e-6:
+            problems.append(f"{tag}: approach and closing_axis must be non-zero")
+            continue
+        a = a / np.linalg.norm(a)
+        try:
+            R = grasp_frame(a, c, R_nominal)
+        except ValueError:
+            problems.append(f"{tag}: closing_axis is parallel to approach; it must have a component across it")
+            continue
+        for k, ax in enumerate("xyz"):
+            lo, hi = workspace[ax]
+            if not lo <= p[k] <= hi:
+                problems.append(f"{tag}: {ax}={p[k]:.3f} is outside the workspace [{lo}, {hi}]")
+        m = reach_margin(p, a, reach)
+        if m < 0:
+            problems.append(f"{tag}: beyond comfortable reach by {-m:.3f} m with this approach direction; move it "
+                            f"closer to the robot or lean the approach so the wrist is nearer the base")
+        wps.append(Waypoint(str(w.get("name", f"wp{i}")), p.tolist(), a.tolist(), c.tolist(),
+                            w.get("gripper_after_arrival", "open"), str(w.get("purpose", "")), R))
+    return wps, problems
+
+
+def _error(robot: RobotBackend, T: np.ndarray) -> Tuple[float, float]:
+    cur = robot.tcp_T_base()
+    return (float(np.linalg.norm(cur[:3, 3] - T[:3, 3])),
+            float(Rotation.from_matrix(T[:3, :3] @ cur[:3, :3].T).magnitude()))
+
+
+def _move(ex: Execution, name: str, T: np.ndarray, closed: bool) -> Tuple[bool, int, bool]:
+    """Servo to T in short windows and stop when the error no longer shrinks. Returns (reached, steps, stalled)."""
+    P, robot = ex.P, ex.robot
+    ex.segments += 1
+    ex.event(name, "phase_start", target=T[:3, 3].tolist())
+    steps, ok, stalled = 0, False, False
+    e_pos, e_rot = _error(robot, T)
+    while steps < P["max_steps_per_segment"] and not robot.budget_exhausted():
+        ok, n = robot.servo_to(T, P["pos_tol_m"], P["rot_tol_rad"],
+                               min(P["stall_window_steps"], P["max_steps_per_segment"] - steps), closed)
+        steps += n
+        if ok:
+            break
+        p, r = _error(robot, T)
+        if e_pos - p < P["stall_min_progress_m"] and e_rot - r < P["stall_min_progress_rad"]:
+            stalled = True
+            break
+        e_pos, e_rot = p, r
+    reached = robot.tcp_T_base()
+    ex.traj.append({"phase": name, "target": T[:3, 3].tolist(), "reached": reached[:3, 3].tolist(), "steps": steps,
+                    "ok": ok, "gripper_closed": closed, "stalled": stalled})
+    ex.event(name, "phase_end", reached=ok, steps=steps, stalled=stalled)
+    return ok, steps, stalled
+
+
+def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = False,
+                params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
+    """Execute waypoints in order. A waypoint that is not reached (contact, joint stop) is recorded and execution
+    continues: pushing against a stop is a legitimate way to finish a motion. Returns (log, execution, closed)."""
+    ex = Execution(robot, dict(EXEC_PARAMS, **(params or {})))
+    closed, log = start_closed, []
+    for w in wps:
+        if robot.budget_exhausted():
+            log.append({"name": w.name, "skipped": "step budget exhausted"})
+            continue
+        T = make_T(w.R, w.position_m)
+        ok, steps, stalled = _move(ex, w.name, T, closed)
+        cur = robot.tcp_T_base()
+        entry: Dict[str, Any] = {"name": w.name, "reached": bool(ok), "steps": steps, "stopped_by_resistance": stalled,
+                                 "tool_position_m": cur[:3, 3].round(3).tolist(),
+                                 "position_error_m": round(float(np.linalg.norm(cur[:3, 3] - T[:3, 3])), 3),
+                                 "gripper_during_move": "closed" if closed else "open"}
+        want = w.gripper_after_arrival == "closed"
+        if want != closed:
+            width = ex.grip(w.name, want)
+            closed = want
+            entry["gripper_now"] = "closed" if closed else "open"
+            entry["finger_gap_after_m"] = round(float(width), 3)
+            if closed:
+                entry["something_between_fingers"] = bool(width > ex.P["empty_grasp_width_m"])
+        log.append(entry)
+    return log, ex, closed

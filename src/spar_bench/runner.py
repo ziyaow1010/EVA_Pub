@@ -64,8 +64,13 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
     recorder = EpisodeRecorder(os.path.join(out_root, ep_id))
     annotations = annotations if annotations is not None else load_annotations(cfg)
     prompts = annotations.get(f"{key}:{init_state}") if annotations else None
-    agent = SparAgent(cfg, robot, planner=planner or make_planner(cfg.agent.planner),
-                      locator=OracleLocator(oracle) if oracle_needed else None, recorder=recorder)
+    planner = planner or make_planner(cfg.agent.planner)
+    if cfg.open_agent.get("enabled"):
+        from spar.open import OpenAgent
+        agent = OpenAgent(cfg, robot, planner, recorder=recorder)
+    else:
+        agent = SparAgent(cfg, robot, planner=planner, locator=OracleLocator(oracle) if oracle_needed else None,
+                          recorder=recorder)
     trace = agent.run(sim.instruction, task_id=key, prompts=prompts)
 
     # official success: LIBERO's own BDDL goal predicate on simulator state, read after the agent has finished

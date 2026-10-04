@@ -1,0 +1,114 @@
+"""Measurements the open agent can ask for: what is in 3D at a pixel it marked.
+
+The agent never guesses metric values from the image. It marks pixels; this module returns measured geometry in the
+robot base frame (position, surface normal, local shape, and the object standing there if there is one), and the
+agent computes its waypoints from those numbers.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, Optional
+
+import numpy as np
+
+from spar.geometry import apply_T, invert_T, project
+from spar.perception.grounding import min_area_rect_axes
+from spar.perception.scene import _base_points_image, estimate_table_z, point_depth_component
+from spar.types import Observation
+
+
+def _r(v, n=3):
+    return [round(float(x), n) for x in np.asarray(v).ravel()]
+
+
+def measure_point(obs: Observation, uv, table_z: float, camera: str = "side", patch_radius_m: float = 0.05) -> Dict[str, Any]:
+    """Geometry at one marked pixel (camera pixels). Keys: xyz_m, normal, local_shape, object (optional), error."""
+    cam = obs.cameras[camera]
+    pb = _base_points_image(cam)
+    h, w = pb.shape[:2]
+    u, v = int(round(uv[0])), int(round(uv[1]))
+    if not (0 <= u < w and 0 <= v < h):
+        return {"error": "point outside the image"}
+    win = pb[max(v - 2, 0):v + 3, max(u - 2, 0):u + 3].reshape(-1, 3)
+    win = win[np.isfinite(win).all(1)]
+    if len(win) == 0:
+        return {"error": "no valid depth at this pixel"}
+    xyz = np.median(win, axis=0)
+    out: Dict[str, Any] = {"xyz_m": _r(xyz), "height_above_table_m": round(float(xyz[2] - table_z), 3)}
+
+    pts = pb.reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(1)]
+    near = pts[np.linalg.norm(pts - xyz, axis=1) < 0.02]
+    if len(near) >= 12:  # surface normal from a plane fit, pointing toward the camera
+        c = near - near.mean(0)
+        n = np.linalg.svd(c, full_matrices=False)[2][2]
+        if n @ (cam.T_base_camera[:3, 3] - xyz) < 0:
+            n = -n
+        out["surface_normal"] = _r(n, 2)
+    patch = pts[np.linalg.norm(pts - xyz, axis=1) < patch_radius_m]
+    if len(patch) >= 20:  # principal directions of the visible surface around the point
+        c = patch - patch.mean(0)
+        _, s, vt = np.linalg.svd(c, full_matrices=False)
+        ext = [float(np.percentile(c @ vt[i], 98) - np.percentile(c @ vt[i], 2)) for i in range(3)]
+        out["local_shape"] = {"radius_m": patch_radius_m, "points": int(len(patch)),
+                              "longest_direction": _r(vt[0], 2), "extent_along_it_m": round(ext[0], 3),
+                              "second_direction": _r(vt[1], 2), "extent_along_second_m": round(ext[1], 3),
+                              "thickness_m": round(ext[2], 3)}
+
+    mask, _ = point_depth_component(obs, (u, v), table_z=table_z, camera_id=camera)
+    if mask is not None and 30 <= mask.sum() <= 0.2 * h * w:  # a free-standing thing on the support, not a fixture
+        op = pb[mask]
+        op = op[np.isfinite(op).all(1)]
+        if len(op) >= 30:
+            top = float(np.percentile(op[:, 2], 95))
+            band = op[op[:, 2] > top - max(0.008, 0.25 * (top - table_z))]
+            xy = band[:, :2] if len(band) >= 10 else op[:, :2]
+            lo, hi = np.percentile(xy, 5, 0), np.percentile(xy, 95, 0)
+            obj = {"visible_points": int(len(op)), "top_z_m": round(top, 3),
+                   "height_above_table_m": round(top - table_z, 3), "top_centre_xy_m": _r((lo + hi) / 2),
+                   "bounds_min_m": _r(np.percentile(op, 2, 0)), "bounds_max_m": _r(np.percentile(op, 98, 0))}
+            rect = min_area_rect_axes(op[:, :2])
+            if rect is not None:
+                c0 = (lo + hi) / 2
+                for name, ax in (("narrow", rect[0]), ("wide", rect[1])):
+                    pr = (op[:, :2] - c0) @ ax
+                    obj[f"{name}_axis_xy"] = _r(ax, 2)
+                    obj[f"{name}_width_m"] = round(float(np.percentile(pr, 98) - np.percentile(pr, 2)), 3)
+            out["object"] = obj
+    return out
+
+
+def scene_summary(obs: Observation, robot_cfg, home_T: np.ndarray, camera: str = "side") -> Dict[str, Any]:
+    """Facts about the frame, the robot and the camera that the agent needs to reason in base coordinates."""
+    cam = obs.cameras[camera]
+    table_z = estimate_table_z(obs)
+    K = cam.rgb_intrinsics
+    T_cb = invert_T(cam.T_base_camera)
+    p0 = np.array([0.5, 0.0, table_z])
+    o = project(apply_T(T_cb, p0[None]), K)[0]
+    axes = {}
+    for name, d in (("+x", [1, 0, 0]), ("+y", [0, 1, 0]), ("+z", [0, 0, 1])):
+        e = project(apply_T(T_cb, (p0 + 0.2 * np.array(d, float))[None]), K)[0] - o
+        e = e / (np.linalg.norm(e) + 1e-9)
+        horiz = "right" if e[0] > 0 else "left"
+        vert = "down" if e[1] > 0 else "up"
+        axes[name] = f"mostly {horiz if abs(e[0]) > abs(e[1]) else vert} in the image (image direction [{e[0]:.2f}, {e[1]:.2f}])"
+    occ = robot_cfg.gripper_occupancy
+    return {
+        "table_z_m": round(float(table_z), 3),
+        "base_frame": "origin at the robot base; +x forward away from the robot, +y to the robot's left, +z up; metres",
+        "axes_in_image": axes,
+        "camera_position_m": _r(cam.T_base_camera[:3, 3]),
+        "tool_start_position_m": _r(home_T[:3, 3]),
+        "workspace_bounds_m": robot_cfg.workspace_bounds_m,
+        "gripper": {"type": "parallel jaw", "max_opening_m": robot_cfg.gripper_max_width_m,
+                    "tool_point": "midway between the two fingertip pads",
+                    "fingers_extend_below_tool_point_m": occ.finger_bottom_below_tcp_m,
+                    "palm_starts_above_tool_point_m": occ.hand_bottom_above_tcp_m,
+                    "palm_half_length_along_closing_axis_m": occ.hand_half_length_along_closing_m,
+                    "palm_half_width_m": occ.hand_half_width_m},
+        "comfortable_reach": robot_cfg.reach or None,
+    }
+
+
+def table_height(obs: Observation) -> Optional[float]:
+    return estimate_table_z(obs)

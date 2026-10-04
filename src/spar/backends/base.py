@@ -30,6 +30,10 @@ class RobotBackend(abc.ABC):
         """True once the episode's time/step budget is used up; skills stop moving and the agent stops retrying."""
         return False
 
+    def steps_left(self) -> Optional[int]:
+        """Control steps left in the episode's budget, or None when there is no budget."""
+        return None
+
     @abc.abstractmethod
     def now(self) -> float:
         """Backend clock (sensor timestamps use this clock)."""

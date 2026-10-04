@@ -177,6 +177,9 @@ class SparConfig:
     skills: Dict[str, Dict[str, Any]] = field(default_factory=lambda: {"pick_place": dict(DEFAULT_PICK_PLACE)})
     robot: RobotConfig = field(default_factory=RobotConfig)
     benchmark: Dict[str, Any] = field(default_factory=dict)  # opaque, read by the benchmark harness only
+    # Open-vocabulary agent (spar.open). {"enabled": true} runs it instead of the pick-and-place agent; other keys
+    # override spar.open.agent.DEFAULTS. Empty for the pick-and-place method, and then not part of its hash.
+    open_agent: Dict[str, Any] = field(default_factory=dict)
     source_path: Optional[str] = None
 
     # -- construction -----------------------------------------------------------------------------------
@@ -224,6 +227,8 @@ class SparConfig:
     def hash(self) -> str:
         d = self.as_dict()
         d.pop("source_path", None)
+        if not d.get("open_agent"):
+            d.pop("open_agent", None)
         return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     def grounding_params(self) -> Dict[str, Any]:

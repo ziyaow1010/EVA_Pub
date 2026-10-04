@@ -1,0 +1,19 @@
+# Open-vocabulary agent (spar.open) on LIBERO-GOAL: no task-specific skill; Claude marks the points it needs,
+# gets their measured 3D geometry and writes the waypoint program itself. Uses the Claude Code account quota
+# (2 calls per round plus 1 review call).
+method_id: spar_open_claude_code
+agent:
+  planner:
+    kind: claude_code
+    model: opus
+    cli_path: /beacon-homes/ziyaow/.local/bin/claude-2.1.283
+    local_work_dir: /tmp/cc_ziyaow/agent_io   # must be a local disk: the CLI hangs with an NFS working directory
+open_agent:
+  enabled: true
+  max_rounds: 3
+skills_config: configs/skills/pick_place.yaml
+robot_config: configs/robot/libero_panda.yaml
+benchmark:
+  libero:
+    suite: libero_goal
+    max_steps: 300   # standard LIBERO evaluation budget for this suite (control steps after settling)
