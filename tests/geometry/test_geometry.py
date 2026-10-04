@@ -98,3 +98,17 @@ def test_rim_grasp_offset_keeps_object_centre_over_the_target():
     place.region = {"center_xy_m": [0.6, 0.2], "rim_z_m": 0.02}
     p = release_pose(place, [1, 0, 0, 0], 0.04, 0.03, grasp_offset_xy_m=(0.07, 0.0))
     assert np.allclose(p.position_m, [0.67, 0.2, 0.09])  # TCP sits on the rim; the bowl centre is over the plate
+
+
+def test_grasp_orientation_is_vertical_even_when_the_start_pose_is_tilted():
+    from spar.geometry import level_tool, tool_tilt_deg
+    R_down = np.diag([1.0, -1.0, -1.0])
+    for tilt_deg, axis in ((0.0, "x"), (4.0, "y"), (25.0, "x"), (40.0, "y")):
+        R_start = Rotation.from_euler(axis, np.deg2rad(tilt_deg)).as_matrix() @ R_down
+        assert abs(tool_tilt_deg(R_start) - tilt_deg) < 1e-6
+        closing = R_start[:, 1]
+        R, d = yaw_align(R_start, closing, np.array([1.0, 0.0]))
+        assert tool_tilt_deg(R) < 1e-6  # approach axis straight down
+        c = R[:, 1]
+        assert abs(c[2]) < 1e-9 and abs(abs(c[0]) - 1.0) < 1e-6  # closing axis horizontal and along the target
+        assert tool_tilt_deg(level_tool(R_start)[0]) < 1e-6

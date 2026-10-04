@@ -179,8 +179,26 @@ class GeometricGrounder:
                 cands.append((abs(off), axis))
             else:
                 rejected_clearance += 1
+        # Prefer vertical faces: if the object is narrower at the top of the finger band than at the bottom
+        # along one axis (sloped faces, e.g. a gable-top carton), fingers closing along that axis sit on slopes
+        # and the object slips. Compare the taper of both axes and close along the less tapered one.
+        band = pts[pts[:, 2] >= band_lo]
+        taper_minor = taper_major = 0.0
+        if len(band) >= 30:
+            z_mid = (band_lo + top_z) / 2
+            up, low = band[band[:, 2] >= z_mid][:, :2], band[band[:, 2] < z_mid][:, :2]
+
+            def ext(xy_, axis):
+                pr = (xy_ - center_xy) @ axis
+                return float(np.percentile(pr, 98) - np.percentile(pr, 2))
+            if len(up) >= 10 and len(low) >= 10:
+                taper_minor = ext(low, minor) - ext(up, minor)
+                taper_major = ext(low, major) - ext(up, major)
+        res.quality_features.update({"taper_minor_m": taper_minor, "taper_major_m": taper_major})
+        prefer_major = taper_minor - taper_major > p.get("taper_preference_m", 0.008)
         if clearance_ok(major, major_extent):
-            cands.append((np.pi / 2, major))
+            cands.append((-1.0 if prefer_major else np.pi / 2, major))
+        res.quality_features["closing_on_vertical_faces_preferred"] = float(prefer_major)
         res.quality_features["grasp_rejected_by_clearance"] = float(rejected_clearance)
         occ = self.p.get("gripper_occupancy")
         chosen, n_coll = None, {}
@@ -361,10 +379,14 @@ def _gripper_collisions(scene_pts: np.ndarray, center_xy: np.ndarray, closing_xy
 
 
 def yaw_align(R_tcp: np.ndarray, closing_axis: np.ndarray, target_axis_xy: np.ndarray):
-    """Rotate the current TCP orientation about base z by the smallest angle that aligns the finger
-    closing axis with target_axis_xy (closing axis is symmetric, so angles are taken mod pi)."""
+    """Top-down grasp orientation: first level the tool so its approach axis points straight down (the start
+    pose may be tilted), then rotate about base z by the smallest angle that aligns the finger closing axis with
+    target_axis_xy (the closing axis is symmetric, so angles are taken mod pi)."""
     from scipy.spatial.transform import Rotation
-    a = np.arctan2(closing_axis[1], closing_axis[0])
+    from spar.geometry import level_tool
+    R_level, R_fix = level_tool(R_tcp)
+    ca = R_fix @ np.asarray(closing_axis, float)
+    a = np.arctan2(ca[1], ca[0])
     b = np.arctan2(target_axis_xy[1], target_axis_xy[0])
     d = (b - a + np.pi / 2) % np.pi - np.pi / 2
-    return Rotation.from_euler("z", d).as_matrix() @ R_tcp, float(d)
+    return Rotation.from_euler("z", d).as_matrix() @ R_level, float(d)

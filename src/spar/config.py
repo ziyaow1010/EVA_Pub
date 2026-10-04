@@ -127,6 +127,7 @@ class PerceptionConfig:
     center_sigma_view_m: float = 0.010  # side-view centre error along the view direction (P0 measurement)
     center_sigma_lateral_m: float = 0.003
     min_finger_clearance_m: float = 0.003
+    taper_preference_m: float = 0.008  # close along the axis whose width tapers less over the finger band
 
 
 @dataclass

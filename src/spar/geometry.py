@@ -55,6 +55,24 @@ def top_down_quat_xyzw(yaw_rad: float = 0.0) -> np.ndarray:
     return R_to_quat_xyzw(R_yaw @ R_down)
 
 
+def level_tool(R_tcp: np.ndarray):
+    """Smallest rotation that makes the tool approach axis (tool z) point straight down (-z of the base).
+    Returns (R_fix @ R_tcp, R_fix). The robot's start pose is not assumed to be vertical."""
+    z = R_tcp[:, 2]
+    target = np.array([0.0, 0.0, -1.0])
+    v = np.cross(z, target)
+    s, c = float(np.linalg.norm(v)), float(np.dot(z, target))
+    if s < 1e-9:
+        R_fix = np.eye(3) if c > 0 else Rotation.from_rotvec(np.pi * R_tcp[:, 0]).as_matrix()
+    else:
+        R_fix = Rotation.from_rotvec(v / s * np.arctan2(s, c)).as_matrix()
+    return R_fix @ R_tcp, R_fix
+
+
+def tool_tilt_deg(R_tcp: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip(-R_tcp[2, 2], -1.0, 1.0))))
+
+
 def rotation_angle_between(qa, qb) -> float:
     Ra, Rb = Rotation.from_quat(qa), Rotation.from_quat(qb)
     return float((Ra.inv() * Rb).magnitude())

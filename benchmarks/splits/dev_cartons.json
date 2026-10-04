@@ -1,0 +1,208 @@
+{
+ "split": "dev_cartons",
+ "config": "configs/experiments/libero_object_oracle.yaml",
+ "order_seed": 0,
+ "note": "Gable-top cartons (official libero_object task 7 milk, task 9 orange juice), initial states 13-32: development check for grasp-axis choice. Oracle masks; no model calls.",
+ "episodes": [
+  {
+   "task_id": 7,
+   "init_state": 13,
+   "seed": 13
+  },
+  {
+   "task_id": 7,
+   "init_state": 14,
+   "seed": 14
+  },
+  {
+   "task_id": 7,
+   "init_state": 15,
+   "seed": 15
+  },
+  {
+   "task_id": 7,
+   "init_state": 16,
+   "seed": 16
+  },
+  {
+   "task_id": 7,
+   "init_state": 17,
+   "seed": 17
+  },
+  {
+   "task_id": 7,
+   "init_state": 18,
+   "seed": 18
+  },
+  {
+   "task_id": 7,
+   "init_state": 19,
+   "seed": 19
+  },
+  {
+   "task_id": 7,
+   "init_state": 20,
+   "seed": 20
+  },
+  {
+   "task_id": 7,
+   "init_state": 21,
+   "seed": 21
+  },
+  {
+   "task_id": 7,
+   "init_state": 22,
+   "seed": 22
+  },
+  {
+   "task_id": 7,
+   "init_state": 23,
+   "seed": 23
+  },
+  {
+   "task_id": 7,
+   "init_state": 24,
+   "seed": 24
+  },
+  {
+   "task_id": 7,
+   "init_state": 25,
+   "seed": 25
+  },
+  {
+   "task_id": 7,
+   "init_state": 26,
+   "seed": 26
+  },
+  {
+   "task_id": 7,
+   "init_state": 27,
+   "seed": 27
+  },
+  {
+   "task_id": 7,
+   "init_state": 28,
+   "seed": 28
+  },
+  {
+   "task_id": 7,
+   "init_state": 29,
+   "seed": 29
+  },
+  {
+   "task_id": 7,
+   "init_state": 30,
+   "seed": 30
+  },
+  {
+   "task_id": 7,
+   "init_state": 31,
+   "seed": 31
+  },
+  {
+   "task_id": 7,
+   "init_state": 32,
+   "seed": 32
+  },
+  {
+   "task_id": 9,
+   "init_state": 13,
+   "seed": 13
+  },
+  {
+   "task_id": 9,
+   "init_state": 14,
+   "seed": 14
+  },
+  {
+   "task_id": 9,
+   "init_state": 15,
+   "seed": 15
+  },
+  {
+   "task_id": 9,
+   "init_state": 16,
+   "seed": 16
+  },
+  {
+   "task_id": 9,
+   "init_state": 17,
+   "seed": 17
+  },
+  {
+   "task_id": 9,
+   "init_state": 18,
+   "seed": 18
+  },
+  {
+   "task_id": 9,
+   "init_state": 19,
+   "seed": 19
+  },
+  {
+   "task_id": 9,
+   "init_state": 20,
+   "seed": 20
+  },
+  {
+   "task_id": 9,
+   "init_state": 21,
+   "seed": 21
+  },
+  {
+   "task_id": 9,
+   "init_state": 22,
+   "seed": 22
+  },
+  {
+   "task_id": 9,
+   "init_state": 23,
+   "seed": 23
+  },
+  {
+   "task_id": 9,
+   "init_state": 24,
+   "seed": 24
+  },
+  {
+   "task_id": 9,
+   "init_state": 25,
+   "seed": 25
+  },
+  {
+   "task_id": 9,
+   "init_state": 26,
+   "seed": 26
+  },
+  {
+   "task_id": 9,
+   "init_state": 27,
+   "seed": 27
+  },
+  {
+   "task_id": 9,
+   "init_state": 28,
+   "seed": 28
+  },
+  {
+   "task_id": 9,
+   "init_state": 29,
+   "seed": 29
+  },
+  {
+   "task_id": 9,
+   "init_state": 30,
+   "seed": 30
+  },
+  {
+   "task_id": 9,
+   "init_state": 31,
+   "seed": 31
+  },
+  {
+   "task_id": 9,
+   "init_state": 32,
+   "seed": 32
+  }
+ ]
+}
