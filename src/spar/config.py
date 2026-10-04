@@ -3,9 +3,6 @@
 An experiment YAML has the sections `agent`, `perception`, `skills`, `robot` and an opaque `benchmark` section
 (read only by the benchmark harness). `robot` and `skills` may be given inline or as file references (`robot_config:`,
 `skills_config:`). Unknown keys are errors, so a misplaced setting cannot be silently ignored.
-
-Hardware values that are not yet known are written literally as "UNKNOWN"; `unknown_fields()` lists them and a
-real-robot backend must refuse to move while any safety-relevant field is UNKNOWN.
 """
 from __future__ import annotations
 
@@ -14,11 +11,10 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, get_type_hints
 
 import yaml
 
-UNKNOWN = "UNKNOWN"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -29,20 +25,14 @@ class ConfigError(ValueError):
 def _build(cls, data: Optional[Dict[str, Any]], where: str):
     """Construct dataclass `cls` from a dict, recursing into nested dataclasses; reject unknown keys."""
     data = dict(data or {})
-    fields = {f.name: f for f in dataclasses.fields(cls)}
-    unknown = sorted(set(data) - set(fields))
+    types = get_type_hints(cls)
+    unknown = sorted(set(data) - set(types))
     if unknown:
-        raise ConfigError(f"{where}: unknown keys {unknown}; allowed: {sorted(fields)}")
-    kwargs = {}
-    for name, f in fields.items():
-        if name not in data:
-            continue
-        v = data[name]
-        ftype = f.type if not isinstance(f.type, str) else _TYPES.get(f.type)
-        if ftype is not None and dataclasses.is_dataclass(ftype) and isinstance(v, dict):
-            v = _build(ftype, v, f"{where}.{name}")
-        kwargs[name] = v
-    return cls(**kwargs)
+        raise ConfigError(f"{where}: unknown keys {unknown}; allowed: {sorted(types)}")
+    for name, v in data.items():
+        if dataclasses.is_dataclass(types[name]) and isinstance(v, dict):
+            data[name] = _build(types[name], v, f"{where}.{name}")
+    return cls(**data)
 
 
 @dataclass
@@ -114,7 +104,6 @@ class ClosedLoopConfig:
 class AgentConfig:
     planner: PlannerConfig = field(default_factory=PlannerConfig)
     targeting: TargetingConfig = field(default_factory=TargetingConfig)
-    self_check: bool = False
     closed_loop: ClosedLoopConfig = field(default_factory=ClosedLoopConfig)
     active_perception: ActivePerceptionConfig = field(default_factory=ActivePerceptionConfig)
     recovery: RecoveryConfig = field(default_factory=RecoveryConfig)
@@ -199,16 +188,16 @@ class SparConfig:
 
     @classmethod
     def from_yaml(cls, path) -> "SparConfig":
-        p = _resolve(path)
+        p = resolve_path(path)
         d = yaml.safe_load(p.read_text()) or {}
         if "robot_config" in d:
             if "robot" in d:
                 raise ConfigError(f"{p}: give either robot or robot_config, not both")
-            d["robot"] = yaml.safe_load(_resolve(d.pop("robot_config")).read_text())
+            d["robot"] = yaml.safe_load(resolve_path(d.pop("robot_config")).read_text())
         if "skills_config" in d:
             if "skills" in d:
                 raise ConfigError(f"{p}: give either skills or skills_config, not both")
-            d["skills"] = yaml.safe_load(_resolve(d.pop("skills_config")).read_text())
+            d["skills"] = yaml.safe_load(resolve_path(d.pop("skills_config")).read_text())
         d["source_path"] = str(p)
         return cls.from_dict(d, where=str(p))
 
@@ -247,29 +236,7 @@ class SparConfig:
         return d
 
 
-_TYPES = {"PlannerConfig": PlannerConfig, "TargetingConfig": TargetingConfig,
-          "ActivePerceptionConfig": ActivePerceptionConfig, "RecoveryConfig": RecoveryConfig,
-          "ClosedLoopConfig": ClosedLoopConfig, "AgentConfig": AgentConfig, "PerceptionConfig": PerceptionConfig,
-          "GripperOccupancy": GripperOccupancy, "RobotConfig": RobotConfig}
-
-
-def _resolve(path) -> Path:
+def resolve_path(path) -> Path:
+    """Relative paths in configs and manifests are relative to the repository root."""
     p = Path(path)
     return p if p.is_absolute() else REPO_ROOT / p
-
-
-def load_yaml(path) -> Dict[str, Any]:
-    return yaml.safe_load(_resolve(path).read_text())
-
-
-def unknown_fields(cfg: Any, prefix: str = "") -> List[str]:
-    out: List[str] = []
-    if isinstance(cfg, dict):
-        for k, v in cfg.items():
-            out += unknown_fields(v, f"{prefix}.{k}" if prefix else str(k))
-    elif isinstance(cfg, list):
-        for i, v in enumerate(cfg):
-            out += unknown_fields(v, f"{prefix}[{i}]")
-    elif cfg == UNKNOWN:
-        out.append(prefix)
-    return out

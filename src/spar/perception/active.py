@@ -48,13 +48,6 @@ def occluded_fraction(mask_rgb: np.ndarray, obs: Observation, jump_m: float = 0.
     return float(occl.sum() / boundary.sum())
 
 
-def observation_pose(target_xyz: np.ndarray, T_tcp_now: np.ndarray, height_above_top_m: float) -> np.ndarray:
-    """TCP pose above the target, keeping the current (downward) orientation."""
-    T = T_tcp_now.copy()
-    T[:3, 3] = [target_xyz[0], target_xyz[1], target_xyz[2] + height_above_top_m]
-    return T
-
-
 def wrist_seed_pixel(obs: Observation, target_xyz: np.ndarray) -> Optional[Tuple[float, float]]:
     cam = obs.cameras.get("wrist")
     if cam is None or cam.depth_m is None:

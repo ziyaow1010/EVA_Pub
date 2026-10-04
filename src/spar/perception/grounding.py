@@ -26,9 +26,7 @@ class GeometricGrounder:
     Poses depend only on scene geometry, the gripper model and the robot's nominal tool orientation and reach
     (all from the robot config) - never on where the arm currently is."""
 
-    def __init__(self, segmenter: Segmenter, segmenter_source: str, params: Dict, now: Callable[[], float],
-                 closing_axis_fn: Optional[Callable] = None, tcp_R_fn: Optional[Callable] = None):
-        # closing_axis_fn / tcp_R_fn are accepted for backwards compatibility and ignored
+    def __init__(self, segmenter: Segmenter, segmenter_source: str, params: Dict, now: Callable[[], float]):
         self.segment = segmenter
         self.source = segmenter_source
         self.p = params
@@ -65,13 +63,14 @@ class GeometricGrounder:
         res.region = {"points_base_summary": {"n": int(len(pts)), "min": pts.min(0).tolist(),
                                                "max": pts.max(0).tolist()},
                       "table_z_m": table_z}
+        res.quality_score_uncalibrated = float(np.clip(q["valid_depth_ratio"], 0, 1))
         if req.geometry_type == GeometryType.GRASP_POSE:
-            strategy = (req.skill_requirements.extra or {}).get("grasp_strategy", "top_down_center")
+            extra = req.skill_requirements.extra
+            strategy = extra.get("grasp_strategy", "top_down_center")
             res.quality_features["grasp_strategy_rim"] = float(strategy == "top_down_rim")
             res.evidence_refs["grasp_strategy"] = strategy
             if strategy == "top_down_rim":
-                return self._rim_grasp(res, pts, table_z, scene_pts, cam,
-                                       (req.skill_requirements.extra or {}).get("grasp_point_px"))
+                return self._rim_grasp(res, pts, table_z, scene_pts, cam, extra.get("grasp_point_px"))
             return self._grasp_pose(res, pts, table_z, scene_pts)
         if req.geometry_type == GeometryType.SUPPORT_REGION:
             return self._support_region(res, pts, table_z)
@@ -82,6 +81,16 @@ class GeometricGrounder:
     def _fail(res: GroundingResult, status: GroundingStatus, msg: str) -> GroundingResult:
         res.status, res.message = status, msg
         return res
+
+    def _collision_free(self, res: GroundingResult, key: str, scene_pts, R: np.ndarray, tcp, table_z: float) -> bool:
+        """Check one grasp candidate against the observed scene; hit counts and blocking points go to res.region."""
+        occ = self.p.get("gripper_occupancy")
+        det: Dict = {}
+        hits = gripper_collisions(scene_pts, R, tcp, table_z, occ, det) if (occ and scene_pts is not None) else 0
+        res.region["grasp_candidate_collisions"][key] = hits
+        if det:
+            res.region.setdefault("blocking_obstacles", {})[key] = det
+        return hits < (occ.get("collision_point_threshold", 3) if occ else 1)
 
     def _object_points(self, mask_rgb: np.ndarray, cam: CameraFrame):
         p = self.p
@@ -120,10 +129,7 @@ class GeometricGrounder:
     def _grasp_pose(self, res: GroundingResult, pts: np.ndarray, table_z: Optional[float],
                     scene_pts: Optional[np.ndarray] = None) -> GroundingResult:
         p = self.p
-        top_z = float(np.percentile(pts[:, 2], 95))
-        if table_z is None or top_z - table_z < 0.005:
-            table_z = float(np.percentile(pts[:, 2], 2))
-        height = top_z - table_z
+        top_z, table_z, height = object_heights(pts, table_z)
         # Use only a thin band at the top surface: side faces visible to an oblique camera bias the
         # centre toward the camera (P0 measurement: +8.9 mm along the viewing direction).
         band = max(p.get("top_band_min_m", 0.008), p.get("top_band_frac", 0.25) * height)
@@ -134,27 +140,18 @@ class GeometricGrounder:
         xy = upper[:, :2]
         lo, hi = np.percentile(xy, 5, axis=0), np.percentile(xy, 95, axis=0)
         center_xy = (lo + hi) / 2
-        # principal axes of the visible footprint: close the fingers across the minor axis
-        cov = np.cov((xy - xy.mean(0)).T)
-        evals, evecs = np.linalg.eigh(cov)
-        minor = evecs[:, 0]
         # Widths must be measured where the fingers close (grasp band), not only at the top surface:
         # gable-top cartons and bottles are narrower at the top than at the grasp height.
-        band_lo = tcp_z_nominal(top_z, table_z, height, p) - p.get("grasp_band_below_tcp_m", 0.01)
+        tcp_z = tcp_z_nominal(top_z, table_z, height, p)
+        band_lo = tcp_z - p.get("grasp_band_below_tcp_m", 0.01)
         gxy = pts[pts[:, 2] >= band_lo][:, :2]
         gxy = gxy if len(gxy) >= 10 else xy
-
-        # Face-aligned axes from the minimum-area rectangle of the grasp-band footprint. PCA axes are arbitrary
-        # for square footprints, which makes the fingers close across a box's diagonal.
-        rect = min_area_rect_axes(gxy)
-        if rect is not None:
-            minor, major_axis = rect
-            evecs = np.stack([minor, major_axis], axis=1)
-
-        def extent(axis):
-            pr = (gxy - center_xy) @ axis
-            return float(np.percentile(pr, 98) - np.percentile(pr, 2))
-        minor_extent, major_extent = extent(minor), extent(evecs[:, 1])
+        # Closing axes: face-aligned, from the minimum-area rectangle of the grasp-band footprint; principal
+        # axes of the top surface as fallback (they are arbitrary for square footprints, which would make the
+        # fingers close across a box's diagonal).
+        evals, evecs = np.linalg.eigh(np.cov((xy - xy.mean(0)).T))
+        minor, major = min_area_rect_axes(gxy) or (evecs[:, 0], evecs[:, 1])
+        minor_extent, major_extent = extent(gxy, center_xy, minor), extent(gxy, center_xy, major)
         res.quality_features.update({"top_z_m": top_z, "table_z_m": table_z, "height_m": height,
                                      "minor_extent_m": minor_extent, "major_extent_m": major_extent,
                                      "elongation": float(np.sqrt(evals[1] / max(evals[0], 1e-12)))})
@@ -162,10 +159,7 @@ class GeometricGrounder:
         if minor_extent > max_w - p.get("width_margin_m", 0.005):
             return self._fail(res, GroundingStatus.UNSUPPORTED,
                               f"visible minor extent {minor_extent:.3f}m exceeds gripper width {max_w:.3f}m")
-        tcp_z = tcp_z_nominal(top_z, table_z, height, p)
-        # orientation: tool z down; closing axis (from robot kinematics) aligned with the object's minor axis
-        # candidate closing directions: minor axis (+/- small offsets), major axis if it fits the opening
-        major = evecs[:, 1]
+        # Candidate closing directions: the minor axis (+/- small offsets), the major axis if it fits the opening.
         # Per-side finger clearance must exceed the expected centre error along the closing axis.
         # Error model from P0 (scripts/calibrate): larger along the camera's horizontal viewing direction.
         view = np.asarray(self.p.get("view_dir_xy", [-1.0, 0.0]), float)
@@ -188,18 +182,14 @@ class GeometricGrounder:
         # Prefer vertical faces: if the object is narrower at the top of the finger band than at the bottom
         # along one axis (sloped faces, e.g. a gable-top carton), fingers closing along that axis sit on slopes
         # and the object slips. Compare the taper of both axes and close along the less tapered one.
-        band = pts[pts[:, 2] >= band_lo]
+        band_pts = pts[pts[:, 2] >= band_lo]
         taper_minor = taper_major = 0.0
-        if len(band) >= 30:
+        if len(band_pts) >= 30:
             z_mid = (band_lo + top_z) / 2
-            up, low = band[band[:, 2] >= z_mid][:, :2], band[band[:, 2] < z_mid][:, :2]
-
-            def ext(xy_, axis):
-                pr = (xy_ - center_xy) @ axis
-                return float(np.percentile(pr, 98) - np.percentile(pr, 2))
+            up, low = band_pts[band_pts[:, 2] >= z_mid][:, :2], band_pts[band_pts[:, 2] < z_mid][:, :2]
             if len(up) >= 10 and len(low) >= 10:
-                taper_minor = ext(low, minor) - ext(up, minor)
-                taper_major = ext(low, major) - ext(up, major)
+                taper_minor = extent(low, center_xy, minor) - extent(up, center_xy, minor)
+                taper_major = extent(low, center_xy, major) - extent(up, center_xy, major)
         res.quality_features.update({"taper_minor_m": taper_minor, "taper_major_m": taper_major})
         prefer_major = taper_minor - taper_major > p.get("taper_preference_m", 0.008)
         if clearance_ok(major, major_extent):
@@ -207,19 +197,20 @@ class GeometricGrounder:
         res.quality_features["closing_on_vertical_faces_preferred"] = float(prefer_major)
         res.quality_features["grasp_rejected_by_clearance"] = float(rejected_clearance)
         occ = self.p.get("gripper_occupancy")
-        requested = (res.request.skill_requirements.extra or {}).get("approach") or "top_down"
+        requested = res.request.skill_requirements.extra.get("approach") or "top_down"
         tilts = [25.0, 35.0, 15.0, 0.0] if requested == "angled_toward_robot" else [0.0, 20.0, 35.0]
         radial = center_xy / (np.linalg.norm(center_xy) + 1e-9)
         tangential = np.array([-radial[1], radial[0]])
         clear = p.get("approach_clearance_m", 0.10)
-        chosen, n_coll, reach_log = None, {}, {}
+        chosen, reach_log = None, {}
+        n_coll = res.region["grasp_candidate_collisions"] = {}
         for tilt in tilts:
             approach = tilted_approach(radial, np.deg2rad(tilt))
             if tilt == 0.0:
                 axes = [a for _, a in sorted(cands, key=lambda c: c[0])]
             else:
                 # tilted: keep both fingers at the same height by closing across the tilt plane
-                axes = [tangential] if clearance_ok(tangential, extent(tangential)) else []
+                axes = [tangential] if clearance_ok(tangential, extent(gxy, center_xy, tangential)) else []
             # fingers must clear the support surface when the tool is tilted
             z_t = max(tcp_z, table_z + p.get("finger_table_clearance_m", 0.01)
                       + (occ["finger_half_width_m"] * np.sin(np.deg2rad(tilt)) if occ else 0.0))
@@ -231,19 +222,13 @@ class GeometricGrounder:
                 continue
             for axis in axes:
                 R = grasp_frame(approach, axis, self.R_nominal)
-                det: Dict = {}
-                hits = gripper_collisions(scene_pts, R, tcp, table_z, occ, det) if (occ and scene_pts is not None) else 0
                 key = f"tilt{tilt:.0f}_axis{np.rad2deg(np.arctan2(axis[1], axis[0])):.0f}deg"
-                n_coll[key] = hits
-                if det:
-                    res.region.setdefault("blocking_obstacles", {})[key] = det
-                if hits < (occ.get("collision_point_threshold", 3) if occ else 1):
+                if self._collision_free(res, key, scene_pts, R, tcp, table_z):
                     chosen = (R, tcp, tilt, margin)
                     break
             if chosen is not None:
                 break
         res.quality_features["grasp_candidates"] = float(len(cands))
-        res.region["grasp_candidate_collisions"] = n_coll
         res.region["approach"] = {"requested": requested, "reach_margin_m_by_tilt": reach_log}
         if chosen is None:
             why = "unreachable for every approach tilt" if not n_coll else "no collision-free grasp"
@@ -256,7 +241,6 @@ class GeometricGrounder:
         res.pose = Pose(position_m=[float(tcp[0]), float(tcp[1]), float(tcp[2])],
                         quaternion_xyzw=R_to_quat_xyzw(R).tolist())
         res.region["object_bottom_below_tcp_m"] = float(tcp[2] - table_z)
-        res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
         return res
 
     def _rim_grasp(self, res: GroundingResult, pts: np.ndarray, table_z: Optional[float],
@@ -265,11 +249,7 @@ class GeometricGrounder:
         outside. Candidates are rim points around the circle fitted to the rim, ordered by distance to the
         planner's grasp point (default: the side nearest the robot), filtered by observed collisions."""
         p = self.p
-        occ = p.get("gripper_occupancy")
-        top_z = float(np.percentile(pts[:, 2], 95))
-        if table_z is None or top_z - table_z < 0.005:
-            table_z = float(np.percentile(pts[:, 2], 2))
-        height = top_z - table_z
+        top_z, table_z, height = object_heights(pts, table_z)
         band = max(p.get("top_band_min_m", 0.008), 0.2 * height)
         rim = pts[pts[:, 2] > top_z - band]
         if len(rim) < 20:
@@ -288,10 +268,7 @@ class GeometricGrounder:
         if want is None:
             want = centre - radius * centre / (np.linalg.norm(centre) + 1e-9)
         ang = np.arctan2(rim[:, 1] - centre[1], rim[:, 0] - centre[0])
-        grasp_depth = min(p.get("rim_grasp_depth_m", 0.02), 0.6 * height)
-        if occ:
-            grasp_depth = min(grasp_depth, occ["hand_bottom_above_tcp_m"] - occ.get("hand_top_clearance_margin_m", 0.0))
-        tcp_z = max(top_z - grasp_depth, table_z + p.get("finger_table_clearance_m", 0.01))
+        tcp_z = tcp_z_nominal(top_z, table_z, height, p, depth_key="rim_grasp_depth_m", default_depth=0.02)
         cands = []
         for a in np.deg2rad(np.arange(-180, 180, 15)):
             near = np.abs((ang - a + np.pi) % (2 * np.pi) - np.pi) < np.deg2rad(10)
@@ -300,32 +277,24 @@ class GeometricGrounder:
             q = np.median(rim[near, :2], axis=0)
             cands.append((float(np.linalg.norm(q - want)), q))
         res.quality_features["grasp_candidates"] = float(len(cands))
-        n_coll, chosen = {}, None
+        chosen = None
+        n_coll = res.region["grasp_candidate_collisions"] = {}
         for _, q in sorted(cands, key=lambda c: c[0]):
             r = (q - centre) / (np.linalg.norm(q - centre) + 1e-9)
-            det: Dict = {}
-            Rq = grasp_frame([0.0, 0.0, -1.0], r, self.R_nominal)
-            hits = gripper_collisions(scene_pts, Rq, np.array([q[0], q[1], tcp_z]), table_z, occ, det) \
-                if (occ and scene_pts is not None) else 0
+            R = grasp_frame([0.0, 0.0, -1.0], r, self.R_nominal)
             key = f"{np.rad2deg(np.arctan2(r[1], r[0])):.0f}deg"
-            n_coll[key] = hits
-            if det:
-                res.region.setdefault("blocking_obstacles", {})[key] = det
-            if hits < (occ.get("collision_point_threshold", 3) if occ else 1):
-                chosen = (q, r)
+            if self._collision_free(res, key, scene_pts, R, np.array([q[0], q[1], tcp_z]), table_z):
+                chosen = (q, R)
                 break
-        res.region["grasp_candidate_collisions"] = n_coll
         if chosen is None:
             return self._fail(res, GroundingStatus.UNSUPPORTED,
                               f"no collision-free rim grasp among {len(cands)} candidates: {n_coll}")
-        q, r = chosen
-        R = grasp_frame([0.0, 0.0, -1.0], r, self.R_nominal)
+        q, R = chosen
         res.quality_features["approach_tilt_deg"] = 0.0
         res.pose = Pose(position_m=[float(q[0]), float(q[1]), float(tcp_z)], quaternion_xyzw=R_to_quat_xyzw(R).tolist())
         res.region["object_bottom_below_tcp_m"] = float(tcp_z - table_z)
         res.region["grasp_offset_xy_m"] = (q - centre).tolist()  # TCP relative to the object's centre
         res.region["object_centre_xy_m"] = centre.tolist()
-        res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
         return res
 
     def _support_region(self, res: GroundingResult, pts: np.ndarray, table_z: Optional[float]) -> GroundingResult:
@@ -339,7 +308,6 @@ class GeometricGrounder:
         res.quality_features.update({"rim_z_m": rim_z, "opening_x_m": float(hi[0] - lo[0]),
                                      "opening_y_m": float(hi[1] - lo[1])})
         res.pose = Pose(position_m=[float(center[0]), float(center[1]), rim_z], quaternion_xyzw=[0, 0, 0, 1.0])
-        res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
         return res
 
 
@@ -377,8 +345,26 @@ def min_area_rect_axes(xy: np.ndarray):
     return None if best is None else best[1]
 
 
-def tcp_z_nominal(top_z: float, table_z: float, height: float, p: Dict) -> float:
-    grasp_depth = min(p.get("grasp_depth_m", 0.03), 0.6 * height)
+def object_heights(pts: np.ndarray, table_z: Optional[float]):
+    """(top, support, height) of an object. The support height measured around the object is replaced by the
+    object's own lowest points when it is missing or not below the top."""
+    top_z = float(np.percentile(pts[:, 2], 95))
+    if table_z is None or top_z - table_z < 0.005:
+        table_z = float(np.percentile(pts[:, 2], 2))
+    return top_z, table_z, top_z - table_z
+
+
+def extent(xy: np.ndarray, center_xy: np.ndarray, axis: np.ndarray) -> float:
+    """Robust (2-98 percentile) width of 2D points along a direction."""
+    pr = (xy - center_xy) @ axis
+    return float(np.percentile(pr, 98) - np.percentile(pr, 2))
+
+
+def tcp_z_nominal(top_z: float, table_z: float, height: float, p: Dict, depth_key: str = "grasp_depth_m",
+                  default_depth: float = 0.03) -> float:
+    """TCP height for a grasp from above: a grasp depth below the top, with the hand above the object's top
+    and the fingers above the support surface."""
+    grasp_depth = min(p.get(depth_key, default_depth), 0.6 * height)
     occ = p.get("gripper_occupancy")
     if occ:  # the hand must stay above the target's top (measured hand bottom minus a margin)
         grasp_depth = min(grasp_depth, occ["hand_bottom_above_tcp_m"] - occ.get("hand_top_clearance_margin_m", 0.0))

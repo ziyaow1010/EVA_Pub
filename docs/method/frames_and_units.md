@@ -5,7 +5,7 @@
   (`[::-1]`) into the standard top-left layout before intrinsics are applied. Depth is converted to metres with
   `robosuite.utils.camera_utils.get_real_depth_map`, and its z-depth is registered to the RGB optical frame.
 - Masks live in RGB pixels. They are resampled to the depth grid through intrinsics, never by naive pixel scaling.
-- TCP: robosuite `grip_site`, the point between the fingertip pads. The finger closing axis is measured from finger body positions.
+- TCP: robosuite `grip_site`, the point between the fingertip pads. Tool frame: z = approach direction, y = finger closing axis.
 - `pick` pose: the TCP at grasp. Its height is top − grasp_depth, kept above the support surface plus a clearance.
   Its yaw is the smallest rotation that puts the closing axis across the object's visible minor axis.
 - `place` pose: the TCP at release. Height = container rim + (held object bottom below TCP) + release clearance.

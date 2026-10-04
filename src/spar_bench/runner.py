@@ -8,15 +8,12 @@ import json
 import logging
 import os
 import time
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from spar import SparAgent, SparConfig
-from spar.config import REPO_ROOT
+from spar.config import resolve_path
 from spar.planning import make_planner
 from spar.trace import EpisodeRecorder, code_version
-from spar.types import to_jsonable
-from spar_bench.evaluation import evaluate_libero
 
 log = logging.getLogger("spar_bench")
 
@@ -25,8 +22,11 @@ def load_annotations(cfg: SparConfig) -> Dict[str, Any]:
     f = cfg.agent.targeting.annotations_file
     if cfg.agent.targeting.source != "annotations" or not f:
         return {}
-    p = Path(f) if Path(f).is_absolute() else REPO_ROOT / f
-    return json.loads(p.read_text())
+    return json.loads(resolve_path(f).read_text())
+
+
+def episode_id(suite: str, task_id: int, init_state: int, seed: int) -> str:
+    return f"{suite}_t{task_id:02d}_i{init_state:03d}_s{seed}"
 
 
 def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_root: str,
@@ -60,7 +60,7 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
     sim.reset(seed)
     setup_s = time.monotonic() - t0
 
-    ep_id = f"{spec.suite}_t{task_id:02d}_i{init_state:03d}_s{seed}"
+    ep_id = episode_id(spec.suite, task_id, init_state, seed)
     recorder = EpisodeRecorder(os.path.join(out_root, ep_id))
     annotations = annotations if annotations is not None else load_annotations(cfg)
     prompts = annotations.get(f"{key}:{init_state}") if annotations else None
@@ -68,7 +68,8 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
                       locator=OracleLocator(oracle) if oracle_needed else None, recorder=recorder)
     trace = agent.run(sim.instruction, task_id=key, prompts=prompts)
 
-    ev = evaluate_libero(evaluator)  # after the agent has finished
+    # official success: LIBERO's own BDDL goal predicate on simulator state, read after the agent has finished
+    ev = {"success": evaluator.success(), "evaluator": "libero_bddl_check_success", **evaluator.task_info()}
     claimed = trace.get("claimed_success")
     rec: Dict[str, Any] = {
         "episode_id": ep_id, "method_id": cfg.method_id, "task_id": key, "task_name": sim.task_name,

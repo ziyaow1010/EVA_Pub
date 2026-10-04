@@ -1,10 +1,6 @@
-"""Aggregate episode.json files into a report.
-
-python -m spar_bench.analysis --runs outputs/runs/dev --output outputs/report
-"""
+"""Aggregate episode.json files into a report (`spar report --runs outputs/runs/dev --output outputs/report`)."""
 from __future__ import annotations
 
-import argparse
 import collections
 import json
 from pathlib import Path
@@ -87,7 +83,7 @@ def report(runs: str, output: str) -> dict:
                   f"{summary[m]['agent_latency_s_per_episode']:.1f}s, attempts {summary[m]['attempts_per_episode']:.2f}, "
                   f"wrist looks {summary[m]['active_looks_per_episode']:.2f}; total agent cost "
                   f"${summary[m]['agent_cost_usd_total']:.2f}",
-                  f"- mean timings (s): " + ", ".join(f"{kk}={float(np.mean(v)):.2f}" for kk, v in tim.items()),
+                  "- mean timings (s): " + ", ".join(f"{kk}={float(np.mean(v)):.2f}" for kk, v in tim.items()),
                   "", "| task | success |", "|---|---|"]
         lines += [f"| {t} | {s}/{c} |" for t, (s, c) in sorted(per_task.items())]
         lines.append("")
@@ -96,14 +92,3 @@ def report(runs: str, output: str) -> dict:
     print("\n".join(lines))
     return summary
 
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--runs", required=True)
-    ap.add_argument("--output", required=True)
-    a = ap.parse_args()
-    report(a.runs, a.output)
-
-
-if __name__ == "__main__":
-    main()

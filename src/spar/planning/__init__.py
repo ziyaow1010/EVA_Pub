@@ -1,18 +1,21 @@
 """Task-level planners: instruction + side image -> SemanticPlan (object queries with 2D prompts, typed skill calls).
 
 Planners never output metric coordinates; geometry comes from perception.
-- RulePlanner        : regex over the instruction (ablation A1, offline tests)
-- ClaudeAPIPlanner   : Claude through the Anthropic API
-- ClaudeCodePlanner  : Claude through the local Claude Code CLI (no API key needed)
-Model-backed planners also implement verify(): a self-check of the segmented targets before acting.
+- RulePlanner          : regex over the instruction (ablations, offline tests)
+- ClaudeAPIPlanner     : Claude through the Anthropic API
+- ClaudeCodePlanner    : Claude through the local Claude Code CLI (no API key needed)
+- OpenAICompatPlanner  : any OpenAI-compatible endpoint (e.g. an open VLM served by vLLM)
+The three model-backed planners share prompt, schema and validation (`VLMPlanner`) and differ only in transport.
 """
 from __future__ import annotations
 
-from typing import Optional, Protocol
+from typing import Protocol
 
 from spar.config import PlannerConfig
-from spar.planning.claude import ClaudeAPIPlanner, ClaudeCodePlanner, plan_from_json
+from spar.planning.claude import ClaudeAPIPlanner, ClaudeCodePlanner
+from spar.planning.openai_compat import OpenAICompatPlanner
 from spar.planning.rule import RulePlanner
+from spar.planning.vlm import VLMPlanner, plan_from_json
 from spar.types import SemanticPlan
 
 
@@ -29,7 +32,6 @@ def make_planner(cfg: PlannerConfig, client=None) -> Planner:
     if cfg.kind == "rule":
         return RulePlanner()
     if cfg.kind == "openai_compat":
-        from spar.planning.openai_compat import OpenAICompatPlanner
         return OpenAICompatPlanner(base_url=cfg.base_url, model=cfg.model, coord_space=cfg.coord_space,
                                    max_tokens=cfg.max_tokens, temperature=cfg.temperature, timeout_s=cfg.timeout_s,
                                    api_key_env=cfg.api_key_env, structured_output=cfg.structured_output)
@@ -39,9 +41,5 @@ def make_planner(cfg: PlannerConfig, client=None) -> Planner:
                              timeout_s=cfg.timeout_s)
 
 
-def supports_verify(planner) -> bool:
-    return callable(getattr(planner, "verify", None))
-
-
-__all__ = ["Planner", "make_planner", "supports_verify", "RulePlanner", "ClaudeAPIPlanner", "ClaudeCodePlanner",
-           "plan_from_json"]
+__all__ = ["Planner", "make_planner", "plan_from_json", "RulePlanner", "VLMPlanner", "ClaudeAPIPlanner",
+           "ClaudeCodePlanner", "OpenAICompatPlanner"]

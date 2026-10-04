@@ -1,6 +1,6 @@
 """Typed interfaces shared by agent, grounding, skills, execution and logging.
 
-Conventions (see docs/method/frames.md):
+Conventions (see docs/method/frames_and_units.md):
 - units: metres, seconds, radians
 - robot base frame id: "base"
 - quaternions: xyzw
@@ -35,29 +35,22 @@ class GroundingStatus(str, enum.Enum):
 class GeometryType(str, enum.Enum):
     GRASP_POSE = "grasp_pose"
     SUPPORT_REGION = "support_region"
-    CONTACT_POINT = "contact_point"
-    AXIS = "axis"
-    SURFACE_NORMAL = "surface_normal"
 
 
 class ExecutionStatus(str, enum.Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     REJECTED = "rejected"  # command validation refused to execute
-    TIMEOUT = "timeout"
 
 
 class ErrorCode(str, enum.Enum):
     NONE = "none"
     EMPTY_GRASP = "empty_grasp"
     OBJECT_DROPPED = "object_dropped"
-    COLLISION = "collision"
     UNREACHABLE = "unreachable"
     OUT_OF_WORKSPACE = "out_of_workspace"
     STALE_OBSERVATION = "stale_observation"
     INVALID_COMMAND = "invalid_command"
-    TIMEOUT = "timeout"
-    BACKEND_ERROR = "backend_error"
 
 
 @dataclass
@@ -66,10 +59,6 @@ class Pose:
     position_m: List[float]
     quaternion_xyzw: List[float]
     frame: str = "base"
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {"frame": self.frame, "position_m": list(map(float, self.position_m)),
-                "quaternion_xyzw": list(map(float, self.quaternion_xyzw))}
 
 
 @dataclass
@@ -118,9 +107,6 @@ class Observation:
     cameras: Dict[str, CameraFrame]
     robot: RobotState
 
-    def primary(self, camera_id: str = "side") -> CameraFrame:
-        return self.cameras[camera_id]
-
 
 @dataclass
 class ObjectQuery:
@@ -137,7 +123,7 @@ class SkillCall:
     semantic_targets: Dict[str, str]  # slot -> object_id, e.g. {"pick": "obj1", "place": "obj2"}
     relation_constraints: List[str] = field(default_factory=list)
     termination: str = ""
-    grasp_strategy: str = "top_down_center"  # chosen by the planner; see spar.planning.claude.GRASP_STRATEGIES
+    grasp_strategy: str = "top_down_center"  # chosen by the planner; see spar.planning.vlm.GRASP_STRATEGIES
     grasp_point_px: Optional[List[float]] = None  # where to take hold, in side-camera pixels
     grasp_reason: str = ""
     placement: str = "inside"  # "inside" a container | "on_top" of a support
@@ -162,9 +148,6 @@ class SemanticPlan:
 @dataclass
 class SkillRequirements:
     gripper_max_width_m: float
-    object_size_m: Optional[List[float]] = None
-    position_tolerance_m: Optional[float] = None
-    angle_tolerance_rad: Optional[float] = None
     extra: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -174,7 +157,6 @@ class GroundingRequest:
     geometry_type: GeometryType
     skill_requirements: SkillRequirements
     object_id: str = ""
-    point_hint_px: Optional[List[float]] = None
     view_preference: List[str] = field(default_factory=lambda: ["side"])
     max_observation_age_s: float = 2.0
 
@@ -183,18 +165,15 @@ class GroundingRequest:
 class GroundingResult:
     status: GroundingStatus
     request: GroundingRequest
-    frame_id: str = "base"
     timestamp: Optional[float] = None
     calibration_id: str = ""
     observation_id: str = ""
     camera_id: str = ""
     pose: Optional[Pose] = None
     region: Optional[Dict[str, Any]] = None  # support_region: polygon / plane parameters in base frame
-    object_mask_ref: Optional[str] = None
     quality_features: Dict[str, float] = field(default_factory=dict)
     # Uncalibrated quality score in [0,1]; NOT a probability (no calibration data yet).
     quality_score_uncalibrated: Optional[float] = None
-    uncertainty: Dict[str, Any] = field(default_factory=lambda: {"calibrated": False})
     evidence_refs: Dict[str, str] = field(default_factory=dict)
     message: str = ""
 
@@ -235,10 +214,8 @@ class ExecutionResult:
     measured_duration_s: float  # wall clock, monotonic
     backend_motion_time_s: float  # time reported by the backend clock (simulated or real)
     local_retry_count: int
-    trajectory_ref: Optional[str]
     skill_segment_count: int  # all segments the skill generated internally
     reason_to_replan: Optional[str] = None
-    needs_agent: bool = False
 
 
 @dataclass

@@ -23,8 +23,6 @@ LIBERO_DUMMY_ACTION = [0, 0, 0, 0, 0, 0, -1]  # standard LIBERO eval: wait steps
 PP_OFFSET_PX = (-0.5, -1.0)  # principal-point calibration, see _camera_frame
 
 
-
-
 class LiberoSimHandle(Protocol):
     """What the backend needs from the simulator wrapper (implemented by the benchmark harness)."""
     raw_obs: Dict[str, Any]
@@ -70,16 +68,6 @@ class LiberoBackend(RobotBackend):
     def gripper_width_m(self) -> float:
         q = self._s.raw_obs["robot0_gripper_qpos"]
         return float(q[0] - q[1])
-
-    def gripper_closing_axis_base(self) -> np.ndarray:
-        sim = self._s.sim
-        names = [sim.model.body_id2name(i) for i in range(sim.model.nbody)]
-        left = [n for n in names if n and n.endswith("leftfinger")]
-        right = [n for n in names if n and n.endswith("rightfinger")]
-        pl = sim.data.body_xpos[sim.model.body_name2id(left[0])]
-        pr = sim.data.body_xpos[sim.model.body_name2id(right[0])]
-        v = self.T_base_world()[:3, :3] @ (pl - pr)
-        return v / np.linalg.norm(v)
 
     # -- sensing ---------------------------------------------------------------------------
     def _camera_frame(self, cam: str) -> CameraFrame:

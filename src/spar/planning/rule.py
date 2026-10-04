@@ -1,8 +1,5 @@
-"""Rule-based planner (ablation A1 / offline smoke tests). Produces a SemanticPlan (object queries + typed skill calls), never absolute XYZ.
-
-- RuleBasedAgent : ablation A1 / offline smoke tests (regex over the instruction).
-- VLM agents      : see spar.planning.claude (requires a provider API key).
-"""
+"""Rule-based planner (ablations, offline tests): regex over the instruction -> SemanticPlan without 2D prompts.
+Targets then come from annotations or an injected locator."""
 from __future__ import annotations
 
 import re
@@ -18,7 +15,7 @@ _PICK_PLACE = [
 
 class RulePlanner:
     agent_id = "rule_based_parser_v1"
-    model_version = "n/a"
+    model = "n/a"
 
     def plan(self, task_id: str, instruction: str, observation=None, history=None) -> SemanticPlan:
         t0 = time.monotonic()
@@ -33,7 +30,7 @@ class RulePlanner:
                                     ObjectQuery("obj2", dst, "place_target")],
                     ordered_skill_calls=[SkillCall("pick_place", {"pick": "obj1", "place": "obj2"},
                                                    ["obj1 inside obj2"], "obj1 resting in obj2")],
-                    agent_id=self.agent_id, model_version=self.model_version,
+                    agent_id=self.agent_id, model_version=self.model,
                     usage={"agent_calls": 1, "latency_s": time.monotonic() - t0, "tokens_in": 0, "tokens_out": 0})
         return SemanticPlan(task_id=task_id, instruction=instruction, object_queries=[], ordered_skill_calls=[],
                             status="unsupported", rationale="instruction does not match pick-and-place patterns",

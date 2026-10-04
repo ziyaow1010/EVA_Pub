@@ -10,25 +10,19 @@ import logging
 import random
 import time
 import traceback
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from spar import SparConfig
-from spar.config import REPO_ROOT
+from spar.config import resolve_path
 from spar.planning import make_planner
-from spar_bench.runner import load_annotations, run_episode
+from spar_bench.runner import episode_id, load_annotations, run_episode
 
 log = logging.getLogger("spar_bench.suite")
 
 
-def _abs(p) -> Path:
-    p = Path(p)
-    return p if p.is_absolute() else REPO_ROOT / p
-
-
 def run_suite(manifest: str, out: str, config: Optional[str] = None, limit: Optional[int] = None,
               resume: bool = True, task_ids=None) -> Dict[str, Any]:
-    man = json.loads(_abs(manifest).read_text())
+    man = json.loads(resolve_path(manifest).read_text())
     cfg = SparConfig.from_yaml(config or man["config"])
     eps = [e for e in man["episodes"] if task_ids is None or e["task_id"] in set(task_ids)]
     # Seeded random order, grouped by task so one simulator serves consecutive episodes (bounded memory).
@@ -37,14 +31,14 @@ def run_suite(manifest: str, out: str, config: Optional[str] = None, limit: Opti
     task_order = list(dict.fromkeys(e["task_id"] for e in eps))
     eps = [e for t in task_order for e in eps if e["task_id"] == t]
     eps = eps[:limit] if limit else eps
-    out_dir = _abs(out)
+    out_dir = resolve_path(out)
     planner = make_planner(cfg.agent.planner)
     annotations = load_annotations(cfg)
     cache: Dict[Any, Any] = {}
     n_ok = n_done = 0
+    suite_name = cfg.benchmark.get("libero", {}).get("suite", "libero_object")
     for i, e in enumerate(eps):
-        suite_name = cfg.benchmark.get("libero", {}).get("suite", "libero_object")
-        ep_id = f"{suite_name}_t{e['task_id']:02d}_i{e['init_state']:03d}_s{e['seed']}"
+        ep_id = episode_id(suite_name, e["task_id"], e["init_state"], e["seed"])
         existing = out_dir / ep_id / "episode.json"
         if resume and existing.exists():
             rec = json.loads(existing.read_text())

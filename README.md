@@ -7,14 +7,13 @@ contract (a few key poses) with closed-loop control. It uses zero task demonstra
 ```
 instruction + side RGB-D
    │  plan (1 model call): objects, 2D point/box prompts, typed skill calls — never XYZ
-   │  self-check (1 model call): re-choose each target among crops of all listed objects
    ▼
  attempt loop (up to 3)
    ground: prompt → depth-region mask → base-frame grasp pose / container opening
    look:   if the side view is unreliable (tall or occluded object), move the wrist camera above the target and re-ground
    relocate: if every grasp is blocked, move the blocking object to a free table spot
    execute: pick_place skill — 2 agent-level key poses; ~9 internal segments, all logged
-   verify:  sensor self-check → on failure: go home, re-observe, re-seed the target, retry
+   verify:  3D before/after check from the cameras → on failure: go home, re-observe, re-seed the target, retry
 ```
 
 ## Install
@@ -31,7 +30,8 @@ LIBERO needs its own Python 3.8 environment (robosuite 1.4.0, mujoco 2.3.7); see
 ```bash
 spar check-config --config configs/experiments/libero_object_claude_code.yaml
 spar run    --config configs/experiments/libero_object_claude_code.yaml --task-id 0 --init-state 0
-spar suite  --manifest benchmarks/splits/dev_claude_code_full.json --out outputs/runs/dev   # resumes if interrupted
+spar suite  --manifest benchmarks/splits/dev_libero_object.json --config configs/experiments/libero_object_claude_code.yaml \
+            --out outputs/runs/dev                                                           # resumes if interrupted
 spar report --runs outputs/runs/dev --output outputs/report
 spar skills                                                                                  # skill contracts
 ```
@@ -62,7 +62,7 @@ Unknown config keys are errors. Credentials come from the environment, never fro
 | path | contents |
 |---|---|
 | `src/spar/agent` | `SparAgent` (episode controller), target locators |
-| `src/spar/planning` | `RulePlanner`, `ClaudeAPIPlanner`, `ClaudeCodePlanner`; plan and self-check schemas |
+| `src/spar/planning` | shared prompt and plan schema (`VLMPlanner`); backends: Claude API, Claude Code CLI, any OpenAI-compatible server (vLLM); `RulePlanner` |
 | `src/spar/perception` | geometric grounding, class-agnostic depth segmentation, active perception |
 | `src/spar/skills` | `Skill` base class and registry: `pick_place`, `pick`, `place`, `look`, `go_home`, `move_to` |
 | `src/spar/backends` | `RobotBackend` interface, LIBERO driver |
@@ -81,6 +81,5 @@ $LIBERO_PY -m pytest -m libero tests/integration        # end-to-end LIBERO epis
 ## Status
 
 Validated on LIBERO-Object pick-and-place only. Skills for contact and articulated tasks (push, press, pull, rotate)
-are not implemented; they will be added with the LIBERO-Goal tasks that need them. Results so far are on a
-development split whose failures were used to fix the code, so they are not held-out numbers; see
-`docs/results.md`. Docs: `docs/architecture.md`, `docs/adding_a_skill.md`, `docs/method/frames_and_units.md`.
+are not implemented; they will be added with the LIBERO-Goal tasks that need them. Results (held-out
+LIBERO-Object, LIBERO-PRO, LIBERO-plus) and their caveats are in `docs/results.md`. Docs: `docs/architecture.md`, `docs/adding_a_skill.md`, `docs/method/frames_and_units.md`.

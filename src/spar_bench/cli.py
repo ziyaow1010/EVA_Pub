@@ -41,8 +41,7 @@ def _cmd_report(a):
 def _cmd_check_config(a):
     from spar import SparConfig
     cfg = SparConfig.from_yaml(a.config)
-    print(json.dumps({"ok": True, "method_id": cfg.method_id, "hash": cfg.hash(),
-                      "planner": cfg.agent.planner.kind, "targeting": cfg.agent.targeting.source}, indent=2))
+    print(json.dumps({"ok": True, "hash": cfg.hash(), "resolved": cfg.as_dict()}, indent=2))
     return 0
 
 
@@ -76,7 +75,7 @@ def main(argv=None) -> int:
     p.add_argument("--runs", required=True)
     p.add_argument("--output", required=True)
     p.set_defaults(fn=_cmd_report)
-    c = sub.add_parser("check-config", help="validate an experiment config")
+    c = sub.add_parser("check-config", help="validate an experiment config and print its resolved values")
     c.add_argument("--config", required=True)
     c.set_defaults(fn=_cmd_check_config)
     k = sub.add_parser("skills", help="list registered skills and their contracts")

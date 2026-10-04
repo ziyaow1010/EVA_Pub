@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
-from spar.planning.claude import _AskPlanner
+from spar.planning.vlm import VLMPlanner
 
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 
@@ -51,7 +51,7 @@ def extract_json(text: str) -> Optional[Dict]:
     return None
 
 
-class OpenAICompatPlanner(_AskPlanner):
+class OpenAICompatPlanner(VLMPlanner):
     agent_id = "openai_compat_planner_v1"
 
     def __init__(self, base_url: str, model: str, coord_space: str = "pixel", max_tokens: int = 8192,

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Tuple
 
 from spar.backends.base import RobotBackend
 from spar.geometry import pose_to_T
-from spar.skills.base import ContractError, Execution, Skill, at_height, offset_z
+from spar.skills.base import ContractError, Execution, Skill, at_height
 from spar.types import (ErrorCode, ExecutionResult, ExecutionStatus, GeometryType, GroundingResult, Pose,
                         SparseSkillCommand)
 
@@ -47,10 +47,10 @@ def _run_pick(ex: Execution, T_pick, lift_z: float, retry_budget: int):
     pre = T_pick.copy()  # back off along the approach axis (tool z); vertical grasps: straight up
     pre[:3, 3] = T_pick[:3, 3] - T_pick[:3, 2] * P["approach_clearance_m"]
     if not ex.move("pre_grasp", pre, False):
-        return ex.result(ExecutionStatus.FAILED, ErrorCode.UNREACHABLE, "pre_grasp not reached", True)
+        return ex.result(ExecutionStatus.FAILED, ErrorCode.UNREACHABLE, "pre_grasp not reached")
     for attempt in range(retry_budget + 1):
         if not ex.move("descend", T_pick, False):
-            return ex.result(ExecutionStatus.FAILED, ErrorCode.UNREACHABLE, "grasp pose not reached", True)
+            return ex.result(ExecutionStatus.FAILED, ErrorCode.UNREACHABLE, "grasp pose not reached")
         w = ex.grip("close", True)
         if w > P["empty_grasp_width_m"]:
             ex.event("grasp_check", "check", holding=True, width_m=w)
@@ -64,7 +64,7 @@ def _run_pick(ex: Execution, T_pick, lift_z: float, retry_budget: int):
             continue
         ex.grip("open", False)
         ex.move("retreat", pre, False)
-        return ex.result(ExecutionStatus.FAILED, ErrorCode.EMPTY_GRASP, "gripper closed on nothing", True)
+        return ex.result(ExecutionStatus.FAILED, ErrorCode.EMPTY_GRASP, "gripper closed on nothing")
     ex.move("lift", at_height(T_pick, lift_z), True)
     return None
 
@@ -75,7 +75,7 @@ def _run_place(ex: Execution, T_place, transport_z: float):
     ex.move("transport", carry, True)
     if not ex.holding():
         ex.event("transport", "error", reason="object_dropped")
-        return ex.result(ExecutionStatus.FAILED, ErrorCode.OBJECT_DROPPED, "lost object during transport", True)
+        return ex.result(ExecutionStatus.FAILED, ErrorCode.OBJECT_DROPPED, "lost object during transport")
     if not ex.move("lower", T_place, True):
         ex.event("lower", "error", reason="release pose not reached; releasing at reached pose")
     ex.grip("release", False)
@@ -87,7 +87,7 @@ def _fresh(cmd: SparseSkillCommand, robot: RobotBackend, max_obs_age_s: float, e
     age = robot.now() - cmd.observation_timestamp
     if age > max_obs_age_s:
         ex.event("precheck", "error", reason="stale_observation", age_s=age)
-        return ex.result(ExecutionStatus.REJECTED, ErrorCode.STALE_OBSERVATION, "observation too old", True)
+        return ex.result(ExecutionStatus.REJECTED, ErrorCode.STALE_OBSERVATION, "observation too old")
     return None
 
 
@@ -187,7 +187,7 @@ class PlaceSkill(Skill):
         if stale:
             return stale
         if not ex.holding():
-            return ex.result(ExecutionStatus.REJECTED, ErrorCode.INVALID_COMMAND, "nothing in the gripper", True)
+            return ex.result(ExecutionStatus.REJECTED, ErrorCode.INVALID_COMMAND, "nothing in the gripper")
         T_place = pose_to_T(cmd.key_poses["place"])
         transport_z = max(robot.tcp_T_base()[2, 3], T_place[2, 3] + cmd.parameters["transport_clearance_m"])
         return _run_place(ex, T_place, transport_z) or ex.result(ExecutionStatus.SUCCEEDED, ErrorCode.NONE)

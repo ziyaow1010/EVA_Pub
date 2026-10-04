@@ -5,16 +5,14 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from spar.config import REPO_ROOT
 from spar.types import to_jsonable
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def code_version() -> Dict[str, Any]:
@@ -88,5 +86,3 @@ class NullRecorder:
     def finish(self, record: Dict[str, Any]) -> Optional[str]:
         return None
 
-
-EpisodeLogger = EpisodeRecorder  # backwards-compatible name

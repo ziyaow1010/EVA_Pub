@@ -182,7 +182,8 @@ Sources:
 | 1024 px view of the same camera | 30/30 | 0 |
 
 Decision made on this development data, before any held-out run: the planner uses the 1024 px view and the
-self-check is off in the main configuration (it is kept as an ablation).
+self-check is off in the main configuration. (The self-check code was removed afterwards; it was last present
+at commit `da30c97`.)
 
 ## Verifier v2 (2026-10-04)
 

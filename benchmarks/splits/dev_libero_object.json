@@ -2,7 +2,7 @@
  "split": "dev",
  "config": "configs/experiments/libero_object_oracle.yaml",
  "order_seed": 0,
- "note": "Dev split: LIBERO-Object tasks 0-9, init states 0-2 (30 resets). Init states >=25 reserved for held-out eval.",
+ "note": "Dev split: LIBERO-Object tasks 0-9, init states 0-2 (30 resets). The config here is the oracle ablation; run any method on the same scenes with `spar suite --config <experiment yaml>`.",
  "episodes": [
   {
    "task_id": 0,

@@ -45,16 +45,6 @@ def T_to_pose(T: np.ndarray, frame: str = "base") -> Pose:
     return Pose(position_m=T[:3, 3].tolist(), quaternion_xyzw=R_to_quat_xyzw(T[:3, :3]).tolist(), frame=frame)
 
 
-def top_down_quat_xyzw(yaw_rad: float = 0.0) -> np.ndarray:
-    """TCP orientation pointing straight down (tool z = -base z), rotated by yaw about base z.
-
-    Tool frame convention: z = approach direction, y = finger closing axis.
-    """
-    R_down = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1.0]])
-    R_yaw = Rotation.from_euler("z", yaw_rad).as_matrix()
-    return R_to_quat_xyzw(R_yaw @ R_down)
-
-
 def level_tool(R_tcp: np.ndarray):
     """Smallest rotation that makes the tool approach axis (tool z) point straight down (-z of the base).
     Returns (R_fix @ R_tcp, R_fix). The robot's start pose is not assumed to be vertical."""
@@ -105,11 +95,6 @@ def tilted_approach(radial_xy, tilt_rad: float) -> np.ndarray:
 
 def tool_tilt_deg(R_tcp: np.ndarray) -> float:
     return float(np.degrees(np.arccos(np.clip(-R_tcp[2, 2], -1.0, 1.0))))
-
-
-def rotation_angle_between(qa, qb) -> float:
-    Ra, Rb = Rotation.from_quat(qa), Rotation.from_quat(qb)
-    return float((Ra.inv() * Rb).magnitude())
 
 
 # ---------------------------------------------------------------- camera

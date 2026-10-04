@@ -9,7 +9,7 @@
 2. Register it in `src/spar/skills/__init__.py` (`SKILL_REGISTRY`).
 3. If it needs new geometry (an axis, a contact point, a surface normal), add that `GeometryType` branch to
    `spar.perception.grounding.GeometricGrounder.ground` and return quality features with it.
-4. Describe it to the planner in `spar.planning.claude.SKILLS_DOC` and extend `PLAN_SCHEMA` if it has new slots.
+4. Describe it to the planner in `spar.planning.vlm.SKILLS_DOC` and extend `PLAN_SCHEMA` if it has new slots.
 5. Add parameters under `skills.<name>` in the experiment config.
 6. Tests: a contract test (bad grounding is never executed, workspace limits) and a LIBERO integration test on a
    task that needs the skill.

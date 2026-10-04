@@ -111,20 +111,13 @@ class Execution:
     def holding(self) -> bool:
         return self.robot.gripper_width_m() > self.P["empty_grasp_width_m"]
 
-    def result(self, status: ExecutionStatus, code: ErrorCode, reason: Optional[str] = None,
-               needs_agent: bool = False) -> Tuple[ExecutionResult, List[Dict[str, Any]]]:
+    def result(self, status: ExecutionStatus, code: ErrorCode,
+               reason: Optional[str] = None) -> Tuple[ExecutionResult, List[Dict[str, Any]]]:
         return ExecutionResult(status=status, terminal_error_code=code,
                                achieved_tcp_pose=T_to_pose(self.robot.tcp_T_base()), events=self.events,
                                measured_duration_s=time.monotonic() - self.t0,
                                backend_motion_time_s=self.robot.now() - self.b0, local_retry_count=self.retries,
-                               trajectory_ref=None, skill_segment_count=self.segments, reason_to_replan=reason,
-                               needs_agent=needs_agent), self.traj
-
-
-def offset_z(T: np.ndarray, dz: float) -> np.ndarray:
-    T = T.copy()
-    T[2, 3] += dz
-    return T
+                               skill_segment_count=self.segments, reason_to_replan=reason), self.traj
 
 
 def at_height(T: np.ndarray, z: float) -> np.ndarray:

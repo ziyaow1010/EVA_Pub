@@ -1,56 +1,17 @@
 # SPAR with an open VLM served locally by vLLM: Qwen/Qwen3-VL-8B-Thinking (no API, no usage quota).
 # SPAR_VLM_URL is set by scripts/slurm/job_vlm.sbatch (e.g. http://127.0.0.1:8000/v1).
+# Settings not listed here (perception, closed loop, active perception, recovery) are the defaults in
+# src/spar/config.py; `spar check-config --config <this file>` prints the resolved values.
 method_id: spar_qwen3vl_8b_thinking
 agent:
   planner:
     kind: openai_compat
     model: Qwen/Qwen3-VL-8B-Thinking
     base_url: ${SPAR_VLM_URL}
-    coord_space: norm1000
-    max_tokens: 8192
-    temperature: 0.0
-    timeout_s: 600
-    view_px: 1024
-    structured_output: true
-  targeting:
-    source: planner
-  self_check: false
-  closed_loop:
-    max_attempts: 3
-  active_perception:
-    mode: on_demand
-    tall_object_m: 0.08
-    occluded_boundary_frac: 0.15
-    height_above_top_m: 0.2
-    center_sigma_m: 0.004
-  recovery:
-    relocate_obstacle: true
-perception:
-  view_preference:
-  - side
-  max_observation_age_s: 2.0
-  mask_erosion_px: 1
-  ring_px: 6
-  min_points: 20
-  grasp_depth_m: 0.03
-  grasp_band_below_tcp_m: 0.01
-  finger_table_clearance_m: 0.01
-  width_margin_m: 0.005
-  top_band_min_m: 0.008
-  top_band_frac: 0.25
-  obstacle_exclusion_px: 3
-  view_dir_xy:
-  - -1.0
-  - 0.0
-  center_sigma_view_m: 0.01
-  center_sigma_lateral_m: 0.003
-  min_finger_clearance_m: 0.003
+    coord_space: norm1000   # the Qwen-VL family answers on a 0-1000 grid
 skills_config: configs/skills/pick_place.yaml
 robot_config: configs/robot/libero_panda.yaml
 benchmark:
   libero:
     suite: libero_object
-    camera: agentview
-    image_size: 256
-    settle_steps: 10
-    max_steps: 280
+    max_steps: 280   # standard LIBERO evaluation budget for this suite (control steps after settling)

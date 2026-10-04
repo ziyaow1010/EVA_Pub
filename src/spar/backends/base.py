@@ -46,10 +46,6 @@ class RobotBackend(abc.ABC):
     def gripper_width_m(self) -> float: ...
 
     @abc.abstractmethod
-    def gripper_closing_axis_base(self) -> np.ndarray:
-        """Unit vector (base frame) along which the fingers close, from robot kinematics."""
-
-    @abc.abstractmethod
     def servo_to(self, T_base_tcp_target: np.ndarray, pos_tol_m: float, rot_tol_rad: float,
                  max_steps: int, gripper_closed: bool) -> Tuple[bool, int]:
         """Closed-loop move of the TCP to the target. Returns (reached, control_steps)."""

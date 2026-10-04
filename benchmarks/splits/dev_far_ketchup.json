@@ -1,0 +1,58 @@
+{
+ "split": "dev_far_ketchup",
+ "config": "configs/experiments/liberopro_object_swap_oracle.yaml",
+ "order_seed": 0,
+ "note": "LIBERO-PRO swap ketchup (task 5), initial states 10-19: development check for reach-limited grasps. Not test states (test used 0-4). Oracle masks.",
+ "episodes": [
+  {
+   "task_id": 5,
+   "init_state": 10,
+   "seed": 10
+  },
+  {
+   "task_id": 5,
+   "init_state": 11,
+   "seed": 11
+  },
+  {
+   "task_id": 5,
+   "init_state": 12,
+   "seed": 12
+  },
+  {
+   "task_id": 5,
+   "init_state": 13,
+   "seed": 13
+  },
+  {
+   "task_id": 5,
+   "init_state": 14,
+   "seed": 14
+  },
+  {
+   "task_id": 5,
+   "init_state": 15,
+   "seed": 15
+  },
+  {
+   "task_id": 5,
+   "init_state": 16,
+   "seed": 16
+  },
+  {
+   "task_id": 5,
+   "init_state": 17,
+   "seed": 17
+  },
+  {
+   "task_id": 5,
+   "init_state": 18,
+   "seed": 18
+  },
+  {
+   "task_id": 5,
+   "init_state": 19,
+   "seed": 19
+  }
+ ]
+}

@@ -3,13 +3,11 @@
 ## Control flow (`spar.agent.SparAgent.run`)
 1. **Observe** the scene (side RGB-D, wrist RGB-D, robot state) and remember the start pose as home.
 2. **Plan** — one planner call returns a `SemanticPlan`: every object it sees (id, description, role, point,
-   box) and typed skill calls. Plans containing metric fields are rejected. The planner gets the image upscaled 3x
-   and its pixel answers are mapped back to camera pixels.
+   box) and typed skill calls. Plans containing metric fields are rejected. The planner gets a 1024 px render
+   of the side view and its image coordinates are mapped back to camera pixels.
 3. **Locate** — `PromptLocator` turns a point into the above-support depth region containing it, and a box into
    the union of depth regions mostly inside it (a basket's walls and liner are separate regions).
-4. **Self-check** (model planners) — the planner sees zoomed crops of all objects it listed and re-chooses the
-   object for each role. If it picks a different listed object, the agent switches to that object's prompts.
-5. **Attempt loop** (`agent.closed_loop.max_attempts`):
+4. **Attempt loop**5. **Attempt loop** (`agent.closed_loop.max_attempts`):
    - **Ground** both targets from the side view (`GeometricGrounder`): grasp pose with collision-checked and
      clearance-checked yaw candidates; container centre and rim height.
    - **Look** (`agent.active_perception`) when the object is tall, occluded, or ungraspable from the side view:
@@ -29,9 +27,11 @@
 - A different target source is injected through the `TargetLocator` protocol (`SparAgent(locator=...)`).
 
 ## Planners
-All planners implement `plan(task_id, instruction, observation) -> SemanticPlan`. Model planners also implement
-`verify(...)`. `ClaudeAPIPlanner` uses the Anthropic SDK; `ClaudeCodePlanner` calls the Claude Code CLI in headless
-mode with `--json-schema`, passing images as files. The CLI must run with a local-disk working directory.
+All planners implement `plan(task_id, instruction, observation) -> SemanticPlan`. Model planners share the prompt,
+the output schema and its validation (`spar.planning.vlm.VLMPlanner`) and differ only in how they reach the model:
+`ClaudeAPIPlanner` uses the Anthropic SDK; `ClaudeCodePlanner` calls the Claude Code CLI in headless mode with
+`--json-schema`, passing images as files (it must run with a local-disk working directory); `OpenAICompatPlanner`
+posts to any OpenAI-compatible endpoint, e.g. an open VLM served by vLLM (`scripts/slurm/job_vlm.sbatch`).
 
 ## Cost accounting
 `trace["usage"]` accumulates every model call (count, latency, tokens, cost) and the number of wrist looks.

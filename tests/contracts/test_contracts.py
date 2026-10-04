@@ -55,7 +55,7 @@ def test_rule_agent_emits_no_coordinates():
 
 
 def test_vlm_plan_validation_rejects_metric_fields_and_bad_refs():
-    from spar.planning.claude import plan_from_json
+    from spar.planning import plan_from_json
     good = {"status": "ok", "rationale": "", "objects": [
         {"object_id": "a", "description": "red soup can", "role": "pick_target", "point_px": [120, 110]},
         {"object_id": "b", "description": "wicker basket", "role": "place_target", "point_px": [400, 999]}],
@@ -103,39 +103,6 @@ def test_claude_agent_request_shape_and_parsing_with_fake_client():
     assert seen["output_config"]["format"]["type"] == "json_schema"
     assert seen["messages"][0]["content"][0]["type"] == "image"
     assert p.usage["tokens_in"] == 1000
-
-
-def test_agent_self_check_is_discriminative_over_all_plan_objects():
-    import json
-    import types
-    import numpy as np
-    from spar.planning.claude import ClaudeAPIPlanner, verify_targets
-    from spar.types import CameraFrame, CameraStatus, ObjectQuery, Observation, Pose, RobotState
-    reply = {"targets": [{"object_id": "a", "chosen_object_id": "c", "mask_ok": False,
-                          "reason": "the selected bottle is the bbq sauce; ketchup is object c"},
-                         {"object_id": "b", "chosen_object_id": "b", "mask_ok": True, "reason": "basket"}]}
-    seen = {}
-
-    class FakeMessages:
-        def create(self, **kw):
-            seen.update(kw)
-            return types.SimpleNamespace(stop_reason="end_turn", model=kw["model"],
-                                         usage=types.SimpleNamespace(input_tokens=3000, output_tokens=150),
-                                         content=[types.SimpleNamespace(type="text", text=json.dumps(reply))])
-    agent = ClaudeAPIPlanner(client=types.SimpleNamespace(beta=types.SimpleNamespace(messages=FakeMessages())))
-    rgb = np.zeros((256, 256, 3), np.uint8)
-    m1 = np.zeros((256, 256), bool); m1[130:160, 90:105] = True
-    m2 = np.zeros((256, 256), bool); m2[105:160, 180:235] = True
-    cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=rgb)
-    obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
-    a = ObjectQuery("a", "ketchup", "pick_target", [95, 146])
-    b = ObjectQuery("b", "basket", "place_target", [208, 133], [178, 105, 240, 163])
-    c = ObjectQuery("c", "red bottle", "distractor", [65, 117])
-    out = verify_targets(agent, obs, [a, b], [m1, m2], [a, b, c])
-    imgs = [x for x in seen["messages"][0]["content"] if x["type"] == "image"]
-    assert len(imgs) == 4  # overlay + crops of all three plan objects
-    t = {x["object_id"]: x for x in out["targets"]}
-    assert t["a"]["chosen_object_id"] == "c" and not t["a"]["is_correct"] and t["b"]["is_correct"]
 
 
 def test_planner_upscales_the_view_and_maps_points_back():
@@ -246,7 +213,6 @@ def test_verifier_uses_3d_evidence_not_a_stale_pixel():
         # trivial camera: identity extrinsics, one pixel per point (the verifier only needs base-frame points)
         n = len(pts)
         K = CameraIntrinsics(fx=1.0, fy=1.0, cx=0.0, cy=0.0, width=n, height=1)
-        z = pts[:, 2]
         T = np.eye(4)
         # back-projection gives ((u-cx)/fx*z, 0, z); choose a camera frame where that reproduces the points
         depth = np.ones((1, n), np.float32)
@@ -279,7 +245,6 @@ def test_verifier_uses_3d_evidence_not_a_stale_pixel():
 
 
 def test_libero_plus_instruction_tags_are_stripped_but_words_are_kept():
-    import re
     import pathlib
     src = (pathlib.Path(__file__).resolve().parents[2] / "src" / "spar_bench" / "libero" / "env.py").read_text()
     ns = {}

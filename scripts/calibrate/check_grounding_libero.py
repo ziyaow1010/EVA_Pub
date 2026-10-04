@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 from spar_bench.libero import LiberoTaskSpec, make_libero_environment  # noqa: E402
 from spar.geometry import apply_T  # noqa: E402
 from spar.perception.grounding import GeometricGrounder  # noqa: E402
-from spar.types import GeometryType, GroundingRequest, GroundingStatus, SkillRequirements  # noqa: E402
+from spar.types import GeometryType, GroundingRequest, SkillRequirements  # noqa: E402
 
 
 def rng(s):
@@ -42,8 +42,7 @@ def main():
             shared.reset(seed=i)
             obs = robot.observe()
             g = GeometricGrounder(lambda req, c, o: oracle.segment(req.target_query, c), oracle.source,
-                                  {"grasp_depth_m": 0.03}, robot.now, robot.gripper_closing_axis_base,
-                                  lambda: robot.tcp_T_base()[:3, :3])
+                                  {"grasp_depth_m": 0.03}, robot.now)
             sim = shared.sim
             Tbw = robot.T_base_world()
             for inst in oracle.instance_names():

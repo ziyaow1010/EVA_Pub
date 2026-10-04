@@ -1,8 +1,5 @@
-"""Recovery for 'no collision-free grasp': relocate the blocking object, class-agnostically.
-
-Everything here uses sensor data only. The blocking object is the connected above-table depth region that
-contains the blocking points reported by grounding. No object identity is needed.
-"""
+"""Class-agnostic scene analysis from depth: support height, above-support depth regions selected by a point, a
+box or blocking points, and free table space. Sensor data only; no object identity is needed."""
 from __future__ import annotations
 
 from typing import Dict, Optional, Tuple
@@ -10,7 +7,7 @@ from typing import Dict, Optional, Tuple
 import numpy as np
 from scipy import ndimage
 
-from spar.geometry import apply_T, backproject, invert_T, project
+from spar.geometry import apply_T, backproject, resample_mask
 from spar.types import (GeometryType, GroundingRequest, GroundingResult, GroundingStatus, Observation, Pose,
                                  SkillRequirements)
 
@@ -26,20 +23,23 @@ def _base_points_image(cam):
     return pb
 
 
+def _depth_components(cam, table_z: float, min_height_m: float, depth_edge_m: float, exclude=None):
+    """Label connected above-support regions, cut along depth discontinuities so that objects overlapping in the
+    image (one behind another) separate. Returns (labels, above-support mask, per-pixel base points)."""
+    pb = _base_points_image(cam)
+    above = np.nan_to_num(pb[..., 2], nan=-1) > table_z + min_height_m
+    z = np.nan_to_num(cam.depth_m, nan=0.0)
+    seed = above & (ndimage.maximum_filter(z, size=3) - ndimage.minimum_filter(z, size=3) < depth_edge_m)
+    if exclude is not None:
+        seed &= ~ndimage.binary_dilation(exclude, iterations=2)
+    return ndimage.label(seed)[0], above, pb
+
+
 def blocking_object_mask(obs: Observation, blocking: Dict, table_z: float, exclude_mask: Optional[np.ndarray],
                          min_height_m: float = 0.01, depth_edge_m: float = 0.015) -> Tuple[Optional[np.ndarray], Dict]:
     """Mask (depth/RGB grid; same resolution in LIBERO) of the above-table region containing the blocking centroid."""
-    cam = obs.cameras["side"]
-    pb = _base_points_image(cam)
-    above = np.nan_to_num(pb[..., 2], nan=-1) > table_z + min_height_m
-    # cut along depth discontinuities so objects overlapping in the image (one behind another) separate
-    z = np.nan_to_num(cam.depth_m, nan=0.0)
-    local_range = ndimage.maximum_filter(z, size=3) - ndimage.minimum_filter(z, size=3)
-    above &= local_range < depth_edge_m
-    if exclude_mask is not None:
-        above &= ~ndimage.binary_dilation(exclude_mask, iterations=2)
-    lab, n = ndimage.label(above)
-    if n == 0:
+    lab, above, pb = _depth_components(obs.cameras["side"], table_z, min_height_m, depth_edge_m, exclude_mask)
+    if lab.max() == 0:
         return None, {"error": "no above-table regions"}
     c = np.asarray(blocking["centroid_m"])
     d = np.linalg.norm(np.nan_to_num(pb, nan=1e3) - c, axis=-1)
@@ -47,7 +47,7 @@ def blocking_object_mask(obs: Observation, blocking: Dict, table_z: float, exclu
     v, u = np.unravel_index(np.argmin(d), d.shape)
     if not np.isfinite(d[v, u]) or d[v, u] > 0.05:
         return None, {"error": "blocking centroid not on a visible above-table region"}
-    mask = ndimage.binary_dilation(lab == lab[v, u], iterations=1) & (np.nan_to_num(pb[..., 2], nan=-1) > table_z + min_height_m)
+    mask = ndimage.binary_dilation(lab == lab[v, u], iterations=1) & above
     return mask, {"component_px": int(mask.sum()), "seed_px": [int(u), int(v)], "seed_dist_m": float(d[v, u])}
 
 
@@ -103,15 +103,9 @@ def estimate_table_z(obs: Observation) -> float:
 def point_depth_component(obs: Observation, uv, table_z: Optional[float] = None, min_height_m: float = 0.01,
                           depth_edge_m: float = 0.015, camera_id: str = "side") -> Tuple[Optional[np.ndarray], Dict]:
     """Class-agnostic segmentation from a pointed pixel: the above-support depth region containing it."""
-    cam = obs.cameras[camera_id]
     if table_z is None:
         table_z = estimate_table_z(obs)
-    pb = _base_points_image(cam)
-    height = np.nan_to_num(pb[..., 2], nan=-1)
-    above = height > table_z + min_height_m
-    z = np.nan_to_num(cam.depth_m, nan=0.0)
-    local_range = ndimage.maximum_filter(z, size=3) - ndimage.minimum_filter(z, size=3)
-    lab, n = ndimage.label(above & (local_range < depth_edge_m))
+    lab, above, _ = _depth_components(obs.cameras[camera_id], table_z, min_height_m, depth_edge_m)
     u, v = int(round(uv[0])), int(round(uv[1]))
     # snap to the nearest labelled pixel within 4 px (points can land on an edge pixel)
     win = lab[max(v - 4, 0):v + 5, max(u - 4, 0):u + 5]
@@ -119,7 +113,7 @@ def point_depth_component(obs: Observation, uv, table_z: Optional[float] = None,
         return None, {"error": f"point {uv} is not on an above-support region", "table_z_m": table_z}
     vals, counts = np.unique(win[win > 0], return_counts=True)
     comp = vals[np.argmax(counts)]
-    mask = ndimage.binary_dilation(lab == comp, iterations=1) & (height > table_z + min_height_m)
+    mask = ndimage.binary_dilation(lab == comp, iterations=1) & above
     return mask, {"component_px": int(mask.sum()), "table_z_m": table_z}
 
 
@@ -127,15 +121,9 @@ def box_depth_components(obs: Observation, box, table_z: Optional[float] = None,
                          depth_edge_m: float = 0.015, min_inside_frac: float = 0.7) -> Tuple[Optional[np.ndarray], Dict]:
     """Class-agnostic segmentation of a container/support from a box: the union of above-support depth components
     that lie mostly inside the box (front wall, liner and back wall of a basket are separate components)."""
-    cam = obs.cameras["side"]
     if table_z is None:
         table_z = estimate_table_z(obs)
-    pb = _base_points_image(cam)
-    height = np.nan_to_num(pb[..., 2], nan=-1)
-    above = height > table_z + min_height_m
-    z = np.nan_to_num(cam.depth_m, nan=0.0)
-    local_range = ndimage.maximum_filter(z, size=3) - ndimage.minimum_filter(z, size=3)
-    lab, n = ndimage.label(above & (local_range < depth_edge_m))
+    lab, above, _ = _depth_components(obs.cameras["side"], table_z, min_height_m, depth_edge_m)
     u0, v0, u1, v1 = [int(round(x)) for x in box]
     inbox = np.zeros_like(above)
     inbox[max(v0, 0):v1 + 1, max(u0, 0):u1 + 1] = True
@@ -154,6 +142,5 @@ def box_depth_components(obs: Observation, box, table_z: Optional[float] = None,
 
 def backproject_mask(cam, mask: np.ndarray) -> np.ndarray:
     """Camera-frame points of a mask given in RGB pixels (resampled to the depth grid, valid depth only)."""
-    from spar.geometry import resample_mask
     m = resample_mask(mask, cam.rgb_intrinsics, cam.depth_intrinsics) & cam.validity_mask
     return backproject(cam.depth_m, cam.depth_intrinsics, m)[0]

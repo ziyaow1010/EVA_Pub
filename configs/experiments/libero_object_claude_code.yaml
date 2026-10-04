@@ -1,52 +1,17 @@
-# Main method without an API key: Claude through the local Claude Code CLI plans, points at targets,
-# self-checks the masks and re-plans on retries. Uses the user's Claude Code account quota.
+# Main method without an API key: Claude through the local Claude Code CLI plans and points at the targets.
+# Uses the user's Claude Code account quota.
+# Settings not listed here (perception, closed loop, active perception, recovery) are the defaults in
+# src/spar/config.py; `spar check-config --config <this file>` prints the resolved values.
 method_id: spar_claude_code
 agent:
   planner:
     kind: claude_code
     model: opus
     cli_path: /beacon-homes/ziyaow/.local/bin/claude-2.1.283
-    local_work_dir: /tmp/cc_ziyaow/agent_io
-    timeout_s: 600
-  targeting:
-    source: planner
-  self_check: false   # dev split, 1024 px view: 0 switches in 30 scenes; at 256 px it broke 2 and fixed 1
-  closed_loop:
-    max_attempts: 3
-  active_perception:
-    mode: on_demand
-    tall_object_m: 0.08
-    occluded_boundary_frac: 0.15
-    height_above_top_m: 0.2
-    center_sigma_m: 0.004
-  recovery:
-    relocate_obstacle: true
-perception:
-  view_preference:
-  - side
-  max_observation_age_s: 2.0
-  mask_erosion_px: 1
-  ring_px: 6
-  min_points: 20
-  grasp_depth_m: 0.03
-  grasp_band_below_tcp_m: 0.01
-  finger_table_clearance_m: 0.01
-  width_margin_m: 0.005
-  top_band_min_m: 0.008
-  top_band_frac: 0.25
-  obstacle_exclusion_px: 3
-  view_dir_xy:
-  - -1.0
-  - 0.0
-  center_sigma_view_m: 0.01
-  center_sigma_lateral_m: 0.003
-  min_finger_clearance_m: 0.003
+    local_work_dir: /tmp/cc_ziyaow/agent_io   # must be a local disk: the CLI hangs with an NFS working directory
 skills_config: configs/skills/pick_place.yaml
 robot_config: configs/robot/libero_panda.yaml
 benchmark:
   libero:
     suite: libero_object
-    camera: agentview
-    image_size: 256
-    settle_steps: 10
     max_steps: 280   # standard LIBERO evaluation budget for this suite (control steps after settling)

@@ -1,9 +1,9 @@
 """SparAgent: the SPAR episode controller.
 
-    plan (1 model call) -> locate targets (2D prompt -> depth mask) -> [self-check (1 model call)]
+    plan (1 model call) -> locate targets (2D prompt -> depth mask)
     -> attempt loop:
          ground (side RGB-D) -> [look closer with the wrist camera] -> [relocate a blocking object]
-         -> compile the sparse skill contract -> execute -> sensor self-check
+         -> compile the sparse skill contract -> execute -> verify from sensors
          -> on a recoverable failure: go home, re-observe, re-seed the target, retry
 
 The agent only uses legal inputs (RGB-D, calibration, robot state, the instruction). Success as judged by a
@@ -20,17 +20,16 @@ import numpy as np
 from spar.agent.targets import PromptLocator, TargetLocator, prompts_from_plan
 from spar.backends.base import RobotBackend
 from spar.config import SparConfig
-from spar.geometry import T_to_pose, apply_T, invert_T, project, quat_xyzw_to_R
+from spar.geometry import T_to_pose, apply_T, invert_T, project, quat_xyzw_to_R, tool_tilt_deg
 from spar.perception.active import needs_closer_look, wrist_seed_pixel
 from spar.perception.grounding import GeometricGrounder
 from spar.perception.scene import (backproject_mask, blocking_object_mask, estimate_table_z, free_table_spot,
                                    point_depth_component, table_place_grounding)
-from spar.planning import Planner, make_planner, supports_verify
+from spar.planning import Planner, VLMPlanner, make_planner
 from spar.skills import ContractError, get_skill
-from spar.skills.motion import LookSkill, _cmd as motion_cmd
+from spar.skills.motion import LookSkill, motion_command
 from spar.trace import NullRecorder
-from spar.types import (GeometryType, GroundingRequest, GroundingResult, GroundingStatus, Observation,
-                        SkillRequirements, to_jsonable)
+from spar.types import GeometryType, GroundingRequest, GroundingStatus, Observation, SkillRequirements, to_jsonable
 from spar.verification import verify_pick_place
 
 log = logging.getLogger("spar.agent")
@@ -69,17 +68,14 @@ class SparAgent:
         self.cfg = config
         self.robot = robot
         self.planner = planner or make_planner(config.agent.planner)
-        if hasattr(self.planner, "plan") and not getattr(self.planner, "gripper_description", None):
+        if isinstance(self.planner, VLMPlanner):  # tell the model what the robot can physically do
             w_cm = 100 * config.robot.gripper_max_width_m
             d_cm = 100 * min(config.perception.grasp_depth_m, config.robot.gripper_occupancy.hand_bottom_above_tcp_m)
-            try:
-                if config.robot.reach:
-                    self.planner.reach_cm = int(round(100 * config.robot.reach["max_wrist_distance_m"]))
-                self.planner.gripper_description = (
-                    f"a parallel-jaw gripper that approaches from above; maximum opening {w_cm:.0f} cm; the "
-                    f"fingers reach about {d_cm:.0f} cm below the grasp point")
-            except AttributeError:
-                pass
+            self.planner.gripper_description = (
+                f"a parallel-jaw gripper that approaches from above; maximum opening {w_cm:.0f} cm; the "
+                f"fingers reach about {d_cm:.0f} cm below the grasp point")
+            if config.robot.reach:
+                self.planner.reach_cm = int(round(100 * config.robot.reach["max_wrist_distance_m"]))
         self._locator_override = locator
         self.rec = recorder or NullRecorder()
         self.pick_place = get_skill("pick_place")
@@ -99,7 +95,7 @@ class SparAgent:
         obs = self._observe_for_planner()
         self.T_home = self.robot.tcp_T_base()
         # diagnostic: how far the tool axis is from pointing straight down at the start
-        tr["home_tilt_deg"] = float(np.degrees(np.arccos(np.clip(-self.T_home[2, 2], -1.0, 1.0))))
+        tr["home_tilt_deg"] = tool_tilt_deg(self.T_home[:3, :3])
         tr["home_tcp_xyz"] = self.T_home[:3, 3].round(4).tolist()
         tr["observations"]["initial"] = self.rec.save_observation(obs, "initial")
 
@@ -123,11 +119,10 @@ class SparAgent:
         locator = self._make_locator(plan, pick_id, place_id, prompts, tr)
         if locator is None:
             return self._done(tr, t_start, False, "segmentation_error", "no target prompts")
-        self.slot_of = {pick_id: "pick", place_id: "place"}
+        slot_of = {pick_id: "pick", place_id: "place"}
         self.queries = {"pick": q[pick_id], "place": q[place_id]}
-        grounder = self._grounder(lambda req, cam_id, o: locator.locate(self.slot_of[req.object_id],
-                                                                         q[req.object_id], o, cam_id),
-                                  locator.source)
+        grounder = self._grounder(lambda req, cam_id, o: locator.locate(slot_of[req.object_id], q[req.object_id],
+                                                                         o, cam_id), locator.source)
         p = self.cfg.perception
         req_of = lambda oid, gt: GroundingRequest(  # noqa: E731
             q[oid].description, gt, SkillRequirements(gripper_max_width_m=self.cfg.robot.gripper_max_width_m),
@@ -139,9 +134,6 @@ class SparAgent:
         tr["grasp_decision"] = {"strategy": call.grasp_strategy, "grasp_point_px": call.grasp_point_px,
                                 "reason": call.grasp_reason, "placement": call.placement,
                                 "approach": call.approach, "approach_reason": call.approach_reason}
-
-        if self.cfg.agent.self_check and supports_verify(self.planner) and isinstance(locator, PromptLocator):
-            self._self_check(plan, locator, reqs, obs, tr)
 
         failure, last_pick_xyz, claimed = "verification_error_or_unknown", None, False
         for attempt in range(self.cfg.agent.closed_loop.max_attempts):
@@ -171,8 +163,8 @@ class SparAgent:
     def _observe_for_planner(self) -> Observation:
         """Observation plus, when the backend offers it, a high-resolution side RGB for the planner."""
         obs = self.robot.observe()
-        px = int(getattr(self.cfg.agent.planner, "view_px", 0) or 0)
-        if px > 0 and self.cfg.agent.planner.kind != "rule":
+        px = self.cfg.agent.planner.view_px
+        if px > 0 and isinstance(self.planner, VLMPlanner):
             try:
                 obs.cameras["side"].rgb_hires = self.robot.capture_highres("side", px)
             except Exception as e:
@@ -215,56 +207,9 @@ class SparAgent:
         params = dict(self.cfg.grounding_params(), **overrides)
         return GeometricGrounder(seg_fn, source, params, self.robot.now)
 
-    def _execute(self, skill_name, cmd):
-        return get_skill(skill_name).execute(cmd, self.robot, self.cfg.perception.max_observation_age_s)
-
     def _go_home(self):
-        cmd = motion_cmd("go_home", T_to_pose(self.T_home), {"max_steps_per_segment": 150}, self.robot.now())
+        cmd = motion_command("go_home", T_to_pose(self.T_home), {"max_steps_per_segment": 150}, self.robot.now())
         return self.go_home.execute(cmd, self.robot, np.inf)
-
-    # --------------------------------------------------------------------------------------------- self-check
-    def _self_check(self, plan, locator: PromptLocator, reqs, obs, tr):
-        t = time.monotonic()
-        objs = [self.queries["pick"], self.queries["place"]]
-        masks = [locator.locate("pick", objs[0], obs)[0], locator.locate("place", objs[1], obs)[0]]
-        try:
-            chk = self.planner.verify(obs, objs, masks, plan.object_queries)
-        except Exception as e:  # advisory: never converts an error into success
-            log.warning("self-check failed: %r", e)
-            chk = {"targets": [], "error": repr(e)}
-        tr["timing_s"]["self_check"] = time.monotonic() - t
-        tr["agent_self_check"] = {k: v for k, v in chk.items() if k != "usage"}
-        self._add_usage(tr, chk.get("usage", {"agent_calls": 1}))
-        decisions = []
-        byid = {o.object_id: o for o in plan.object_queries}
-        for tgt in chk.get("targets", []):
-            slot = self.slot_of.get(tgt.get("object_id"))
-            if not slot:
-                continue
-            chosen = tgt.get("chosen_object_id")
-            if chosen and chosen != tgt["object_id"] and chosen in byid and byid[chosen].point_hint_px:
-                # the model re-chose a different plan object for this role: switch to it (its point and box)
-                new = byid[chosen]
-                locator.set_point(slot, new.point_hint_px)
-                if slot == "place" and new.bbox_hint_px:
-                    locator.prompts["place_bbox"] = list(new.bbox_hint_px)
-                self.queries[slot] = new
-                self.slot_of = {k: v for k, v in self.slot_of.items() if v != slot}
-                self.slot_of[chosen] = slot
-                reqs[slot].object_id, reqs[slot].target_query = chosen, new.description
-                decisions.append({"object_id": tgt["object_id"], "switched_to": chosen})
-            elif tgt.get("corrected_point_px"):  # free-form correction (older verify format)
-                cp = np.array(tgt["corrected_point_px"], float)
-                clash = [o.object_id for o in plan.object_queries if o.object_id != tgt["object_id"]
-                         and o.point_hint_px and np.linalg.norm(cp - np.array(o.point_hint_px, float)) < 10.0]
-                if clash:
-                    decisions.append({"object_id": tgt["object_id"], "accepted": False, "clashes_with": clash})
-                else:
-                    locator.set_point(slot, cp)
-                    decisions.append({"object_id": tgt["object_id"], "accepted": True})
-            elif tgt.get("mask_ok") is False:
-                decisions.append({"object_id": tgt["object_id"], "mask_flagged": True})
-        tr["agent_self_check"]["decisions"] = decisions
 
     # ------------------------------------------------------------------------------------------------ retries
     def _reseed(self, obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz) -> bool:
@@ -272,7 +217,7 @@ class SparAgent:
         estimate (and the drop location) into the new image and check the height."""
         if not isinstance(locator, PromptLocator):
             return True  # non-prompt locators recompute masks from the new observation
-        if supports_verify(self.planner):
+        if isinstance(self.planner, VLMPlanner):
             p2 = self.planner.plan(task_id, instruction, obs)
             self._add_usage(tr, p2.usage or {"agent_calls": 1})
             byid = {o.object_id: o for o in p2.object_queries}
@@ -307,7 +252,7 @@ class SparAgent:
 
     # ----------------------------------------------------------------------------------------------- attempt
     def _attempt(self, grounder, locator, reqs, obs, att, tr, attempt) -> Tuple[str, Optional[str], Optional[bool]]:
-        """One perceive -> look -> relocate -> compile -> execute -> self-check cycle.
+        """One perceive -> look -> relocate -> compile -> execute -> verify cycle.
         Returns (outcome in {success_claimed, retry, final}, failure_category, claimed_success)."""
         tag = f"a{attempt}"
         timing = tr["timing_s"]
@@ -341,7 +286,7 @@ class SparAgent:
             att["outcome"], att["failure_detail"] = "contract_rejected", str(e)
             return "final", FAILURE_FROM_EXEC.get(e.code.value, "manipulation_pose_error"), False
         att["command"] = to_jsonable(cmd)
-        result, traj = self._execute("pick_place", cmd)
+        result, traj = self.pick_place.execute(cmd, self.robot, self.cfg.perception.max_observation_age_s)
         timing[f"execution_wall_{tag}"] = result.measured_duration_s
         att["execution"] = to_jsonable(result)
         att["execution"]["events"] = self.rec.write_events(result.events, tag)
@@ -382,7 +327,7 @@ class SparAgent:
         target = np.array([cxy[0], cxy[1], top])
         look_pose = LookSkill.observation_pose(target, quat_xyzw_to_R(self.cfg.robot.nominal_tool_quat_xyzw),
                                                apc.height_above_top_m)
-        res, _ = self.look.execute(motion_cmd("look", look_pose, {}, self.robot.now()), self.robot, np.inf)
+        res, _ = self.look.execute(motion_command("look", look_pose, {}, self.robot.now()), self.robot, np.inf)
         obs_w = self.robot.observe()
         seed = wrist_seed_pixel(obs_w, target)
         ap: Dict[str, Any] = {"reasons": reasons, "look_reached": res.status.value == "succeeded",
@@ -445,7 +390,7 @@ class SparAgent:
                 try:
                     rcmd = self.pick_place.compile({"pick": g_obs, "place": table_place_grounding(spot, table_z, obs_s)},
                                                    self.cfg.skills["pick_place"], self.cfg.robot.workspace_bounds_m)
-                    rres, rtraj = self._execute("pick_place", rcmd)
+                    rres, rtraj = self.pick_place.execute(rcmd, self.robot, self.cfg.perception.max_observation_age_s)
                     rr["execution"] = {"status": rres.status.value, "error": rres.terminal_error_code.value,
                                        "segments": rres.skill_segment_count, "sim_time_s": rres.backend_motion_time_s}
                     rr["trajectory"] = rtraj

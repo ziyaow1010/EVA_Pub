@@ -15,14 +15,10 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from spar.backends.libero import LIBERO_DUMMY_ACTION, LiberoBackend
+from spar.config import REPO_ROOT, resolve_path
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 # LIBERO calls input() on first import unless a config exists; point it at the repo-local config.
-os.environ.setdefault("LIBERO_CONFIG_PATH", os.path.join(REPO_ROOT, ".libero"))
-
-
-def _abs(path: str) -> str:
-    return path if os.path.isabs(path) else os.path.join(REPO_ROOT, path)
+os.environ.setdefault("LIBERO_CONFIG_PATH", str(REPO_ROOT / ".libero"))
 
 
 @dataclass
@@ -84,13 +80,13 @@ class LiberoSim:
             import glob
             import torch
             from libero.libero.envs.bddl_utils import get_problem_info
-            files = sorted(glob.glob(os.path.join(_abs(spec.bddl_dir), "*.bddl")))
+            files = sorted(glob.glob(str(resolve_path(spec.bddl_dir) / "*.bddl")))
             if not 0 <= spec.task_id < len(files):
                 raise IndexError(f"task {spec.task_id} not in custom suite {spec.bddl_dir} ({len(files)} tasks)")
             bddl = files[spec.task_id]
             self.task_name = os.path.splitext(os.path.basename(bddl))[0]
             self.instruction = get_problem_info(bddl)["language_instruction"]
-            init_path = os.path.join(_abs(spec.init_dir or spec.bddl_dir), self.task_name + ".pruned_init")
+            init_path = str(resolve_path(spec.init_dir or spec.bddl_dir) / (self.task_name + ".pruned_init"))
             self.init_states = torch.load(init_path)
         else:
             suite = benchmark.get_benchmark_dict()[spec.suite]()
