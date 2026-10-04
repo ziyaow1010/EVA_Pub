@@ -280,3 +280,26 @@ standard step budget (300 for Goal, 520 for LIBERO-10). The prompt contains gene
 - Cost per episode with Claude Opus through the Claude Code CLI: 3-7 model calls, 0.33-2.55 USD, 1-15 min of model
   time. v1 changes made after reading the failures, none task-specific: segments stop when the tool makes no more
   progress; arrival tolerance 10 mm -> 4 mm (grasps were systematically a few millimetres high).
+
+### Open agent v3 (same day): one step call per round, free object table, per-waypoint precision / abort / must-hold
+
+One episode per task again; Goal on initial state 2, LIBERO-10 on initial state 1 (both new for the agent).
+
+| run | result | calls per episode | cost per episode |
+|---|---|---|---|
+| v3, 5 Goal tasks (rack, push plate, stove, middle drawer, top drawer + bowl) | 2/5 | 4.6 | 0.85 USD |
+| v3, 5 LIBERO-10 tasks (book, mug + pudding, microwave, stove + moka pot, bowl in bottom drawer) | 3/5 | 3.2 | 0.54 USD |
+| v3b (reach check relaxed to the measured limit; "open/close" means to the end stop), the 3 failed Goal tasks | 1/3 | 6.3 | 1.18 USD |
+
+- New successes: mug into the microwave and close it (1 round), wine bottle on the rack (laid along the slope),
+  top drawer + bowl (v3b). Episodes that go well take 3 calls and 0.4-0.5 USD.
+- Still failing on this initial state: open the middle drawer (the grip on the round handle bar slipped during the
+  pull in three rounds; the same task succeeded on initial states 0 and 1 with v1) and push the plate (the plate
+  lies next to the cabinet here; the palm hit the drawer handles in every attempt).
+- Agent verdict vs LIBERO: three false claims of success in v3. Middle drawer pulled 12 cm (LIBERO wants it
+  nearly fully open; addressed by the end-stop rule in v3b). Pudding "to the right of the plate": LIBERO's goal
+  region is a fixed 10 cm square on the camera side of the plate, not image-right; the agent put it 13 cm to the
+  image-right. Book in the "back compartment": not diagnosed. No rule was added for the last two: that would
+  put benchmark-specific answers into the prompt.
+- With one episode per task and different initial states per version, these numbers do not show whether v3 is
+  better than v1; they show which mechanisms work and where the remaining failures are.
