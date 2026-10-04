@@ -18,7 +18,7 @@ from spar.geometry import grasp_frame, make_T
 from spar.perception.grounding import reach_margin
 from spar.skills.base import Execution
 
-EXEC_PARAMS = {"pos_tol_m": 0.01, "rot_tol_rad": 0.12, "max_steps_per_segment": 120, "gripper_steps": 15,
+EXEC_PARAMS = {"pos_tol_m": 0.004, "rot_tol_rad": 0.08, "max_steps_per_segment": 120, "gripper_steps": 15,
                "empty_grasp_width_m": 0.004,
                # a segment ends early when the tool stops getting closer (a part reached its stop, or contact)
                "stall_window_steps": 10, "stall_min_progress_m": 0.003, "stall_min_progress_rad": 0.03}

@@ -171,7 +171,8 @@ class OpenAgent:
             tr["rounds"].append(rnd)
             look = self._look(instruction, view, prev, rnd, tr)
             if look is None:
-                return self._done(tr, t0, False, "relation_or_planning_error", "the look call failed")
+                # no answer from the model (quota, timeout, transport): not a judgement about the task
+                return self._done(tr, t0, None, "infrastructure_failure", "the look call failed")
             if look["task_done"]:
                 return self._done(tr, t0, True, None)
             if look["status"] == "impossible":
@@ -183,7 +184,10 @@ class OpenAgent:
             measured = self._measure(obs, look, view, rnd)
             program = self._act(instruction, obs, view, look, measured, rnd, tr)
             if program is None:
-                return self._done(tr, t0, False, "relation_or_planning_error", rnd.get("program_problems", "no program"))
+                infra = rnd.get("program_problems") == "the act call failed"
+                return self._done(tr, t0, None if infra else False,
+                                  "infrastructure_failure" if infra else "relation_or_planning_error",
+                                  rnd.get("program_problems", "no program"))
             exec_log, ex, closed = run_program(self.robot, program)
             rnd["execution"] = exec_log
             rnd["events"] = self.rec.write_events(ex.events, f"round{n}")

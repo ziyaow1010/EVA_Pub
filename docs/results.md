@@ -256,3 +256,27 @@ Numbers measured before this freeze, on older code, and not re-run: LIBERO-Objec
 `heldout-object-v1`), LIBERO-PRO position swap 45/50, LIBERO-plus robot initial states 85/100. Checks run on the
 frozen code use simulator or annotation targets and no model calls (tables above); the planner's own choice of
 approach direction has not been exercised with Claude.
+
+## Open-vocabulary agent (spar.open): first trials (2026-10-04)
+
+No task-specific skill: Claude marks the pixels it wants measured, receives their 3D geometry, and writes the waypoint
+program itself (`configs/experiments/libero_goal_open_claude_code.yaml`, `libero_10_open_claude_code.yaml`). One
+episode per task, so these are feasibility checks, not success rates. Success is LIBERO's own check within the
+standard step budget (300 for Goal, 520 for LIBERO-10). The prompt contains general manipulation guidance only.
+
+| suite | version | result | notes |
+|---|---|---|---|
+| LIBERO-Goal, 10 tasks, initial state 1 | v1 (arrival tolerance 10 mm) | 7/10 | failed: push the plate, turn on the stove, wine bottle on the rack |
+| LIBERO-Goal, the 3 failed tasks again | v2 (tolerance 4 mm) | 2/3 | push the plate and turn on the stove now succeed; wine bottle on the rack fails again |
+| LIBERO-10, 10 tasks, initial state 0 | v2 | 7/10 | failed: book into the caddy, mug on plate + pudding right of the plate, mug into the microwave + close it |
+
+- LIBERO-10: three of the seven successes (the three two-object basket tasks) come from a batch that hit the Claude
+  session limit; in those episodes the program had finished and LIBERO reported success, but the agent's own
+  review call failed, so they have no claimed result. That batch is kept in `open_v2_long_quota_killed`.
+- The agent's own verdict disagreed with LIBERO twice, both times claiming success: wine bottle on the rack (twice,
+  also over the step budget) and mug on plate + pudding right of the plate.
+- Failures that were not misjudged ran out of steps after a first attempt that half worked (book dropped next to
+  the caddy; microwave door pushed only part of the way).
+- Cost per episode with Claude Opus through the Claude Code CLI: 3-7 model calls, 0.33-2.55 USD, 1-15 min of model
+  time. v1 changes made after reading the failures, none task-specific: segments stop when the tool makes no more
+  progress; arrival tolerance 10 mm -> 4 mm (grasps were systematically a few millimetres high).
