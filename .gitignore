@@ -1,5 +1,5 @@
 outputs/
 __pycache__/
 *.pyc
-third_party/
-.libero/
+third_party
+.libero
