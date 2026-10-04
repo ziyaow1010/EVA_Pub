@@ -18,6 +18,7 @@ from spar.geometry import grasp_frame, make_T
 from spar.perception.grounding import reach_margin
 from spar.skills.base import Execution
 
+REACH_SLACK_M = 0.05
 # arrival tolerance (position m, rotation rad) by the precision the agent asks for
 PRECISION = {"fine": (0.004, 0.08), "coarse": (0.02, 0.2)}
 EXEC_PARAMS = {"max_steps_per_segment": 120, "gripper_steps": 15,
@@ -91,9 +92,11 @@ def validate_program(raw: List[Dict[str, Any]], R_nominal: np.ndarray, workspace
             lo, hi = workspace[ax]
             if not lo <= p[k] <= hi:
                 problems.append(f"{tag}: {ax}={p[k]:.3f} is outside the workspace [{lo}, {hi}]")
-        m = reach_margin(p, a, reach)
+        # The configured reach is the comfortable one; the arm still gets about 5 cm further (measured). Reject
+        # only what is beyond that: a rejection costs a model call, a slightly stretched pose costs nothing.
+        m = reach_margin(p, a, reach) + REACH_SLACK_M
         if m < 0:
-            problems.append(f"{tag}: beyond comfortable reach by {-m:.3f} m with this approach direction; move it "
+            problems.append(f"{tag}: out of reach by {-m:.3f} m with this approach direction; move it "
                             f"closer to the robot or lean the approach so the wrist is nearer the base")
         wps.append(Waypoint(str(w.get("name", f"wp{i}")), p.tolist(), a.tolist(), c.tolist(),
                             w.get("gripper_after_arrival", "open"),

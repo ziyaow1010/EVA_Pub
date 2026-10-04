@@ -124,8 +124,8 @@ def test_program_validation_reports_problems_the_agent_can_fix():
     w = {"name": "a", "purpose": "", "position_m": [0.5, 0, 0.1], "approach": [0, 0, -1], "closing_axis": [0, 1, 0],
          "gripper_after_arrival": "open"}
     assert validate_program([w], R, ws, reach, 5)[1] == []
-    bad = [dict(w, closing_axis=[0, 0, 1]), dict(w, position_m=[1.5, 0, 0.1]), dict(w, position_m=[0.9, 0, 0.1])]
+    bad = [dict(w, closing_axis=[0, 0, 1]), dict(w, position_m=[1.5, 0, 0.1]), dict(w, position_m=[0.95, 0, 0.1])]
     probs = validate_program(bad, R, ws, reach, 5)[1]
     assert any("parallel" in p for p in probs) and any("workspace" in p for p in probs) and any("reach" in p for p in probs)
-    lean = dict(w, position_m=[0.76, 0, 0.12], approach=[0.34, 0, -0.94])
+    lean = dict(w, position_m=[0.82, 0, 0.12], approach=[0.34, 0, -0.94])
     assert validate_program([lean], R, ws, reach, 5)[1] == []  # leaning the wrist back restores reach
