@@ -1,0 +1,258 @@
+{
+ "split": "liberopro_object_swap_v1",
+ "config": "configs/experiments/liberopro_object_swap_claude_code.yaml",
+ "order_seed": 0,
+ "note": "LIBERO-PRO position perturbation (libero_object_swap): tasks 0-9 (bddl files in sorted order) x initial states 0-4. Test only: no tuning on this suite.",
+ "episodes": [
+  {
+   "task_id": 0,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 0,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 0,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 0,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 0,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 1,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 1,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 1,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 1,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 1,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 2,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 2,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 2,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 2,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 2,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 3,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 3,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 3,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 3,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 3,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 4,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 4,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 4,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 4,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 4,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 5,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 5,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 5,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 5,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 5,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 6,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 6,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 6,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 6,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 6,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 7,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 7,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 7,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 7,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 7,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 8,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 8,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 8,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 8,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 8,
+   "init_state": 4,
+   "seed": 4
+  },
+  {
+   "task_id": 9,
+   "init_state": 0,
+   "seed": 0
+  },
+  {
+   "task_id": 9,
+   "init_state": 1,
+   "seed": 1
+  },
+  {
+   "task_id": 9,
+   "init_state": 2,
+   "seed": 2
+  },
+  {
+   "task_id": 9,
+   "init_state": 3,
+   "seed": 3
+  },
+  {
+   "task_id": 9,
+   "init_state": 4,
+   "seed": 4
+  }
+ ]
+}

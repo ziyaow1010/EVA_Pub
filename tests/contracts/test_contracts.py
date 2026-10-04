@@ -233,3 +233,46 @@ def test_planner_uses_native_hires_view_and_maps_points_back():
     assert p.ordered_skill_calls[0].grasp_point_px == [64, 122]
     assert p.ordered_skill_calls[0].grasp_strategy == "top_down_center"
     assert p.task_understanding["goal_state"] == ""
+
+
+def test_verifier_uses_3d_evidence_not_a_stale_pixel():
+    """After a successful placement a neighbour may stand where the object's old pixel was; the verifier must
+    still claim success (pick site empty in 3D, container gained points)."""
+    from spar.types import (CameraFrame, CameraIntrinsics, CameraStatus, ExecutionResult, ExecutionStatus,
+                            Observation, RobotState)
+    from spar.verification import verify_pick_place
+
+    def obs_from_points(pts):
+        # trivial camera: identity extrinsics, one pixel per point (the verifier only needs base-frame points)
+        n = len(pts)
+        K = CameraIntrinsics(fx=1.0, fy=1.0, cx=0.0, cy=0.0, width=n, height=1)
+        z = pts[:, 2]
+        T = np.eye(4)
+        # back-projection gives ((u-cx)/fx*z, 0, z); choose a camera frame where that reproduces the points
+        depth = np.ones((1, n), np.float32)
+        cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((1, n, 3), np.uint8), rgb_intrinsics=K,
+                          depth_m=depth, depth_intrinsics=K, validity_mask=np.ones((1, n), bool), T_base_camera=T)
+        o = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
+        o._pts = pts
+        return o
+
+    import spar.verification as V
+    orig = V._side_points
+    V._side_points = lambda o: o._pts
+    try:
+        rng = np.random.RandomState(0)
+        obj = np.c_[rng.uniform(0.49, 0.51, 80), rng.uniform(-0.21, -0.19, 80), rng.uniform(0.012, 0.05, 80)]
+        in_basket = np.c_[rng.uniform(0.58, 0.64, 80), rng.uniform(0.23, 0.29, 80), rng.uniform(0.03, 0.07, 80)]
+        table = np.c_[rng.uniform(0.3, 0.8, 500), rng.uniform(-0.4, 0.4, 500), np.zeros(500)]
+        region = {"aabb_xy_m": [[0.54, 0.19], [0.68, 0.33]], "rim_z_m": 0.14, "inner_floor_z_est_m": 0.01}
+        ok = ExecutionResult(ExecutionStatus.SUCCEEDED, ErrorCode.NONE, None, [], 1.0, 1.0, 0, None, 9)
+        before = obs_from_points(np.vstack([table, obj]))
+        placed = obs_from_points(np.vstack([table, in_basket]))
+        still = obs_from_points(np.vstack([table, obj]))
+        gone = obs_from_points(table)
+        args = dict(pick_xyz=[0.50, -0.20, 0.05], pick_height_m=0.05, table_z=0.0, place_region=region, result=ok)
+        assert verify_pick_place(before, placed, **args).success_claimed is True
+        assert verify_pick_place(before, still, **args).success_claimed is False
+        assert verify_pick_place(before, gone, **args).success_claimed is None
+    finally:
+        V._side_points = orig

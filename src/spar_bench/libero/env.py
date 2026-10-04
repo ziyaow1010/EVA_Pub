@@ -21,6 +21,10 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", 
 os.environ.setdefault("LIBERO_CONFIG_PATH", os.path.join(REPO_ROOT, ".libero"))
 
 
+def _abs(path: str) -> str:
+    return path if os.path.isabs(path) else os.path.join(REPO_ROOT, path)
+
+
 @dataclass
 class LiberoTaskSpec:
     suite: str  # e.g. "libero_object"
@@ -29,6 +33,10 @@ class LiberoTaskSpec:
     camera: str = "agentview"
     image_size: int = 256
     settle_steps: int = 10  # standard LIBERO eval waits ~10 steps for objects to settle
+    # Custom suite (e.g. LIBERO-PRO perturbations): directories of .bddl files and matching .pruned_init files.
+    # Tasks are the bddl files in sorted order; `suite` is then only a label.
+    bddl_dir: Optional[str] = None
+    init_dir: Optional[str] = None
 
 
 class LiberoSim:
@@ -39,18 +47,31 @@ class LiberoSim:
         from libero.libero.envs import OffScreenRenderEnv, SegmentationRenderEnv
 
         self.spec = spec
-        suite = benchmark.get_benchmark_dict()[spec.suite]()
-        task = suite.get_task(spec.task_id)
-        self.task_name = task.name
-        self.instruction = task.language
-        bddl = os.path.join(get_libero_path("bddl_files"), task.problem_folder, task.bddl_file)
+        if spec.bddl_dir:
+            import glob
+            import torch
+            from libero.libero.envs.bddl_utils import get_problem_info
+            files = sorted(glob.glob(os.path.join(_abs(spec.bddl_dir), "*.bddl")))
+            if not 0 <= spec.task_id < len(files):
+                raise IndexError(f"task {spec.task_id} not in custom suite {spec.bddl_dir} ({len(files)} tasks)")
+            bddl = files[spec.task_id]
+            self.task_name = os.path.splitext(os.path.basename(bddl))[0]
+            self.instruction = get_problem_info(bddl)["language_instruction"]
+            init_path = os.path.join(_abs(spec.init_dir or spec.bddl_dir), self.task_name + ".pruned_init")
+            self.init_states = torch.load(init_path)
+        else:
+            suite = benchmark.get_benchmark_dict()[spec.suite]()
+            task = suite.get_task(spec.task_id)
+            self.task_name = task.name
+            self.instruction = task.language
+            bddl = os.path.join(get_libero_path("bddl_files"), task.problem_folder, task.bddl_file)
+            self.init_states = suite.get_task_init_states(spec.task_id)
         kwargs = dict(bddl_file_name=bddl, camera_heights=spec.image_size, camera_widths=spec.image_size,
                       camera_names=[spec.camera, "robot0_eye_in_hand"], camera_depths=True)
         if with_segmentation:
             self.env = SegmentationRenderEnv(camera_segmentations="instance", **kwargs)
         else:
             self.env = OffScreenRenderEnv(**kwargs)
-        self.init_states = suite.get_task_init_states(spec.task_id)
         self.raw_obs: Dict[str, np.ndarray] = {}
         self.steps = 0
 

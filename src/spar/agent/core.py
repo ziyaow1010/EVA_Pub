@@ -340,7 +340,8 @@ class SparAgent:
 
         obs_after = self.robot.observe()
         att["observation_after"] = self.rec.save_observation(obs_after, f"after_{tag}")
-        v = verify_pick_place(grounder, reqs["pick"], g["place"].region, obs_after, result)
+        v = verify_pick_place(obs, obs_after, att["pick_xyz"], att.get("pick_height_m"),
+                              gp.quality_features.get("table_z_m", 0.0), g["place"].region, result)
         att["verification"] = to_jsonable(v)
         att["overlay_after"] = self.rec.save_overlay(obs_after.cameras["side"].rgb, {}, {}, f"after_{tag}")
         code = result.terminal_error_code.value

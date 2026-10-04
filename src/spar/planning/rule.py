@@ -11,7 +11,7 @@ import time
 from spar.types import ObjectQuery, SemanticPlan, SkillCall
 
 _PICK_PLACE = [
-    re.compile(r"pick up the (?P<obj>.+?) and (?:place|put) it (?:in|into|on|onto) the (?P<dst>.+?)\.?$", re.I),
+    re.compile(r"pick (?:up )?the (?P<obj>.+?) and (?:place|put) it (?:in|into|on|onto) the (?P<dst>.+?)\.?$", re.I),
     re.compile(r"(?:put|place|move) the (?P<obj>.+?) (?:in|into|on|onto|inside) the (?P<dst>.+?)\.?$", re.I),
 ]
 

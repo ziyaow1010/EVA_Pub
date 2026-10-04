@@ -109,3 +109,11 @@ Sources:
 
 Decision made on this development data, before any held-out run: the planner uses the 1024 px view and the
 self-check is off in the main configuration (it is kept as an ablation).
+
+## Verifier v2 (2026-10-04)
+
+The verifier now compares 3D evidence before and after the skill (pick site emptied; container gained points)
+instead of re-grounding a stale 2D prompt. Development scenes, annotation config (no model calls), 30 episodes:
+success 29/30 as before; verifier vs evaluator: 21 agree, 8 unverified (flat boxes hidden behind the basket wall),
+0 false negatives (v1: 10 on the pudding task), 1 false positive. The false positive is t08 i0, where the
+annotation points at the wrong object: the verifier confirms that something was placed, not which object.
