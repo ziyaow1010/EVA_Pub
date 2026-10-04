@@ -47,17 +47,28 @@ def _build(cls, data: Optional[Dict[str, Any]], where: str):
 
 @dataclass
 class PlannerConfig:
-    kind: str = "rule"  # rule | claude_api | claude_code
+    kind: str = "rule"  # rule | claude_api | claude_code | openai_compat
     model: str = "claude-opus-5"  # exact model id (API) or CLI model alias
     effort: str = "medium"
     cli_path: Optional[str] = None  # claude_code: path to the Claude Code CLI binary
     local_work_dir: str = "/tmp/spar_agent_io"  # claude_code: must be local disk (the CLI hangs on NFS cwd)
     timeout_s: float = 600.0
     view_px: int = 1024  # resolution of the RGB view given to the planner (0 = use the geometry image upscaled)
+    # openai_compat: any OpenAI-compatible endpoint (e.g. vLLM). ${VARS} in base_url are expanded at run time.
+    base_url: Optional[str] = None
+    coord_space: str = "pixel"  # pixel | norm1000 (Qwen-VL family answers on a 0-1000 grid)
+    max_tokens: int = 8192
+    temperature: float = 0.0
+    api_key_env: Optional[str] = None
+    structured_output: bool = True
 
     def validate(self):
-        if self.kind not in ("rule", "claude_api", "claude_code"):
-            raise ConfigError(f"agent.planner.kind must be rule|claude_api|claude_code, got {self.kind!r}")
+        if self.kind not in ("rule", "claude_api", "claude_code", "openai_compat"):
+            raise ConfigError(f"agent.planner.kind must be rule|claude_api|claude_code|openai_compat, got {self.kind!r}")
+        if self.kind == "openai_compat" and not self.base_url:
+            raise ConfigError("agent.planner.base_url is required for kind=openai_compat")
+        if self.coord_space not in ("pixel", "norm1000"):
+            raise ConfigError(f"agent.planner.coord_space must be pixel|norm1000, got {self.coord_space!r}")
         if self.kind == "claude_code" and not self.cli_path:
             raise ConfigError("agent.planner.cli_path is required for kind=claude_code")
 

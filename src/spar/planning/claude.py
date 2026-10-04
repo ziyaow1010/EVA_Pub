@@ -92,7 +92,8 @@ PLAN_SCHEMA = {
 SYSTEM = (
     "You are the task-level planner of a robot manipulation system. You see one image from a fixed side camera "
     "and a task instruction. The robot has {gripper}. A separate 3D module measures geometry from depth, so give "
-    "no metric coordinates; you give pixels in this image (width {w}, height {h}; origin top-left).\n\n"
+    "no metric coordinates; you give image coordinates [u, v] with u to the right and v downward from the "
+    "top-left corner, on a grid {w} wide and {h} high that spans the whole image.\n\n"
     "Work through the task before choosing actions, and record it in task_understanding:\n"
     "- goal_state: what the scene must look like when the task is done.\n"
     "- constraints: what must hold while doing it (which object, relations in the instruction such as "
@@ -254,12 +255,19 @@ class _AskPlanner:
         raise NotImplementedError
 
     view_upscale: int = 3  # LIBERO images are 256 px; labels are a few pixels wide without upscaling
+    # "pixel": the model answers in pixels of the image it is shown. "norm1000": it answers on a 0-1000 grid on
+    # both axes regardless of image size (the native grounding format of the Qwen-VL family).
+    coord_space: str = "pixel"
 
     def plan(self, task_id: str, instruction: str, observation, history=None) -> SemanticPlan:
         cam = observation.cameras["side"]
         h, w = cam.rgb.shape[:2]
         img, k = _planner_view(cam, self.view_upscale)
         vh, vw = img.shape[:2]
+        kx = ky = k
+        if self.coord_space == "norm1000":
+            vw, vh = 1000, 1000  # answers are on a 0-1000 grid; map back with the camera size
+            kx, ky = 1000.0 / w, 1000.0 / h
         system = SYSTEM.format(w=vw, h=vh, skills=json.dumps(SKILLS_DOC), grasps=json.dumps(GRASP_STRATEGIES),
                                approaches=json.dumps(APPROACHES), reach_cm=getattr(self, "reach_cm", None) or 75,
                                gripper=getattr(self, "gripper_description", None) or DEFAULT_GRIPPER)
@@ -271,14 +279,16 @@ class _AskPlanner:
         usage["view_px"] = [vw, vh]
         usage["view_is_native_hires"] = cam.rgb_hires is not None
         plan = plan_from_json(task_id, instruction, data, vw, vh, self.agent_id, self.model, usage)
+        usage["coord_space"] = self.coord_space
         for o in plan.object_queries:  # back to camera pixels
             if o.point_hint_px:
-                o.point_hint_px = [o.point_hint_px[0] / k, o.point_hint_px[1] / k]
+                o.point_hint_px = [o.point_hint_px[0] / kx, o.point_hint_px[1] / ky]
             if o.bbox_hint_px:
-                o.bbox_hint_px = [v / k for v in o.bbox_hint_px]
+                b = o.bbox_hint_px
+                o.bbox_hint_px = [b[0] / kx, b[1] / ky, b[2] / kx, b[3] / ky]
         for c in plan.ordered_skill_calls:
             if c.grasp_point_px:
-                c.grasp_point_px = [c.grasp_point_px[0] / k, c.grasp_point_px[1] / k]
+                c.grasp_point_px = [c.grasp_point_px[0] / kx, c.grasp_point_px[1] / ky]
         return plan
 
     def verify(self, observation, objects: List[ObjectQuery], masks: List[np.ndarray],

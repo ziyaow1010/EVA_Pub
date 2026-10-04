@@ -162,7 +162,7 @@ def test_planner_upscales_the_view_and_maps_points_back():
     cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((256, 256, 3), np.uint8))
     obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
     p = agent.plan("t", "pick up the can and place it in the basket", obs)
-    assert "width 768" in FakeMessages.kw["system"]
+    assert "768 wide and 768 high" in FakeMessages.kw["system"]
     assert p.object_queries[0].point_hint_px == [98, 148]
     assert p.object_queries[1].bbox_hint_px == [178, 105, 240, 163]
 
@@ -228,7 +228,7 @@ def test_planner_uses_native_hires_view_and_maps_points_back():
                       rgb_hires=np.zeros((1024, 1024, 3), np.uint8))
     obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
     p = agent.plan("t", "pick up the can and place it in the basket", obs)
-    assert "width 1024" in FakeMessages.kw["system"] and p.usage["view_is_native_hires"]
+    assert "1024 wide and 1024 high" in FakeMessages.kw["system"] and p.usage["view_is_native_hires"]
     assert p.object_queries[0].point_hint_px == [64, 122]
     assert p.ordered_skill_calls[0].grasp_point_px == [64, 122]
     assert p.ordered_skill_calls[0].grasp_strategy == "top_down_center"
@@ -290,3 +290,43 @@ def test_libero_plus_instruction_tags_are_stripped_but_words_are_kept():
     assert c("pick up the black bowl on the table and place it on the plate") == \
         "pick up the black bowl on the table and place it on the plate"
     assert c("turn on the light view 0 -15 100 0 0 initstate 0 noise 12") == "turn on the light"
+
+
+def test_openai_compat_planner_norm1000_coords_and_thinking_output():
+    import io
+    import json
+    import numpy as np
+    from spar.planning.openai_compat import OpenAICompatPlanner, extract_json
+    from spar.types import CameraFrame, CameraStatus, Observation, Pose, RobotState
+    assert extract_json('<think>the can is {left}</think>\n```json\n{"a": {"b": "}"}}\n```') == {"a": {"b": "}"}}
+    assert extract_json("no json here") is None
+    plan = {"task_understanding": {"goal_state": "", "constraints": [], "target_object_analysis": "", "steps": []},
+            "status": "ok", "rationale": "", "objects": [
+        {"object_id": "a", "description": "can", "role": "pick_target", "point_px": [250, 476], "bbox_px": [215, 430, 293, 527]},
+        {"object_id": "b", "description": "basket", "role": "place_target", "point_px": [801, 527], "bbox_px": [688, 410, 922, 645]}],
+        "skill_calls": [{"skill_name": "pick_place", "pick": "a", "place": "b", "grasp_strategy": "top_down_center",
+                         "grasp_point_px": [250, 476], "grasp_reason": "", "approach": "top_down", "approach_reason": "",
+                         "placement": "inside", "relation_constraints": [], "termination": ""}]}
+    seen = []
+
+    class Resp(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def opener(req, timeout=None):
+        body = json.loads(req.data.decode())
+        seen.append(body)
+        text = "<think>look at the labels first</think>\n" + json.dumps(plan)
+        return Resp(json.dumps({"choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+                                "usage": {"prompt_tokens": 1500, "completion_tokens": 700}}).encode())
+    pl = OpenAICompatPlanner("http://127.0.0.1:1/v1", "Qwen/Qwen3-VL-8B-Thinking", coord_space="norm1000", opener=opener)
+    cam = CameraFrame("side", CameraStatus.AVAILABLE, 0.0, rgb=np.zeros((256, 256, 3), np.uint8),
+                      rgb_hires=np.zeros((1024, 1024, 3), np.uint8))
+    obs = Observation("o", 0.0, {"side": cam}, RobotState(0.0, None, Pose([0, 0, 0], [0, 0, 0, 1]), 0.08, False))
+    p = pl.plan("t", "pick up the can and place it in the basket", obs)
+    assert p.status == "ok" and p.usage["coord_space"] == "norm1000" and p.usage["tokens_out"] == 700
+    assert np.allclose(p.object_queries[0].point_hint_px, [64.0, 121.856])  # 250/1000*256, 476/1000*256
+    assert np.allclose(p.object_queries[1].bbox_hint_px, [176.128, 104.96, 236.032, 165.12])
+    assert "1000 wide and 1000 high" in seen[0]["messages"][0]["content"]
+    assert seen[0]["response_format"]["type"] == "json_schema"
+    assert seen[0]["messages"][1]["content"][0]["image_url"]["url"].startswith("data:image/png;base64,")
