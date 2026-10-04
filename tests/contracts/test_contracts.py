@@ -276,3 +276,17 @@ def test_verifier_uses_3d_evidence_not_a_stale_pixel():
         assert verify_pick_place(before, gone, **args).success_claimed is None
     finally:
         V._side_points = orig
+
+
+def test_libero_plus_instruction_tags_are_stripped_but_words_are_kept():
+    import re
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[2] / "src" / "spar_bench" / "libero" / "env.py").read_text()
+    ns = {}
+    exec(src[src.index("def clean_instruction"):src.index("class LiberoSim:")], ns)  # no simulator imports needed
+    c = ns["clean_instruction"]
+    assert c("pick up the alphabet soup and place it in the basket view 0 0 100 0 0 initstate 11") == \
+        "pick up the alphabet soup and place it in the basket"
+    assert c("pick up the black bowl on the table and place it on the plate") == \
+        "pick up the black bowl on the table and place it on the plate"
+    assert c("turn on the light view 0 -15 100 0 0 initstate 0 noise 12") == "turn on the light"

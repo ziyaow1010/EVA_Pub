@@ -40,10 +40,42 @@ class LiberoTaskSpec:
     max_steps: Optional[int] = None  # control-step budget after settling (standard LIBERO-Object eval: 280)
 
 
+def _install_optional_stubs() -> None:
+    """LIBERO-plus imports ImageMagick (wand) and scikit-image for its sensor-noise perturbation only. Stub them
+    when they are not installed so the other perturbation families can be built."""
+    import sys
+    import types
+    try:
+        import wand.api  # noqa: F401
+        import skimage.filters  # noqa: F401
+        return
+    except Exception:
+        pass
+    for name in ("wand", "wand.api", "wand.image", "skimage", "skimage.filters"):
+        sys.modules.setdefault(name, types.ModuleType(name))
+
+    class _Lib:
+        def __getattr__(self, k):
+            return types.SimpleNamespace(argtypes=None)
+    sys.modules["wand.api"].library = _Lib()
+    sys.modules["wand.image"].Image = type("Image", (), {})
+    sys.modules["skimage.filters"].gaussian = lambda *a, **k: None
+
+
+def clean_instruction(text: str) -> str:
+    """LIBERO-plus derives task.language from the task name and leaves perturbation tags in it
+    ('... in the basket view 0 0 100 0 0 initstate 11'). The agent gets the task instruction without tags."""
+    import re
+    # tags are always followed by numbers; ordinary words such as "table" or "light" are left alone
+    return re.sub(r"\s+(view|initstate|noise|table|tb|light|add|level)(\s+-?\d+)+(\s+(view|initstate|noise|table|tb|"
+                  r"light|add|level)(\s+-?\d+)+)*\s*$", "", text).strip()
+
+
 class LiberoSim:
     """Holds the LIBERO env and its last raw observation. Harness-side only."""
 
     def __init__(self, spec: LiberoTaskSpec, with_segmentation: bool):
+        _install_optional_stubs()
         from libero.libero import benchmark, get_libero_path
         from libero.libero.envs import OffScreenRenderEnv, SegmentationRenderEnv
 
@@ -64,7 +96,8 @@ class LiberoSim:
             suite = benchmark.get_benchmark_dict()[spec.suite]()
             task = suite.get_task(spec.task_id)
             self.task_name = task.name
-            self.instruction = task.language
+            self.instruction_raw = task.language
+            self.instruction = clean_instruction(task.language)
             bddl = os.path.join(get_libero_path("bddl_files"), task.problem_folder, task.bddl_file)
             self.init_states = suite.get_task_init_states(spec.task_id)
         kwargs = dict(bddl_file_name=bddl, camera_heights=spec.image_size, camera_widths=spec.image_size,

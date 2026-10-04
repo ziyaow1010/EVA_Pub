@@ -72,6 +72,7 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
     claimed = trace.get("claimed_success")
     rec: Dict[str, Any] = {
         "episode_id": ep_id, "method_id": cfg.method_id, "task_id": key, "task_name": sim.task_name,
+        "instruction_raw": getattr(sim, "instruction_raw", None), "benchmark_variant": lc.get("variant", "libero"),
         "split": split, "seed": seed, "init_state_id": init_state, "config_hash": cfg.hash(),
         "config_path": cfg.source_path, "code": code_version(),
         "targeting_source": cfg.agent.targeting.source,
