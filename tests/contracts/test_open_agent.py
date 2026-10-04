@@ -60,30 +60,31 @@ class FakeRobot(RobotBackend):
 
 
 class ScriptedModel(VLMPlanner):
+    """Call 1 asks for one measurement, call 2 writes the program from the object table, call 3 reviews."""
     agent_id, model = "scripted", "none"
 
     def __init__(self):
         self.calls = []
 
     def _ask(self, system, images_b64, text, schema):
+        import json
         self.calls.append((len(images_b64), text))
-        if "waypoints" in schema["properties"]:
-            import json
-            m = json.loads(text.split("Measured geometry of your marked points:\n")[1])
-            x, y = m["cube"]["object"]["top_centre_xy_m"]
-            z = m["cube"]["object"]["top_z_m"]
-            down, across = [0, 0, -1], [0, 1, 0]
-            wp = lambda n, p, g: {"name": n, "purpose": n, "position_m": p, "approach": down, "closing_axis": across,  # noqa: E731
-                                  "gripper_after_arrival": g}
-            return {"reasoning": "from the cube's measured top centre", "expected_result": "cube lifted",
-                    "waypoints": [wp("above", [x, y, z + 0.08], "open"), wp("grip", [x, y, z - 0.02], "closed"),
-                                  wp("lift", [x, y, z + 0.15], "closed")]}, {"agent_calls": 1}
-        done = len(self.calls) > 1
-        tu = {"goal_state": "cube in the air", "what_must_move_and_how": "cube, lifted", "strategy": "grip from above",
-              "risks": []}
-        # the cube's top centre projects near the image centre
-        return {"task_done": done, "assessment": "", "task_understanding": tu, "status": "ok",
-                "keypoints": [] if done else [{"id": "cube", "what": "the cube", "why_needed": "grip", "point": [63 * 3, 60 * 3]}]}, {"agent_calls": 1}
+        n = len(self.calls)
+        ans = {"assessment": "", "task_done": n == 3, "success_criteria": ["cube in the air"], "strategy": "grip from above",
+               "measure": [], "calculation": "", "waypoints": [], "status": "ok"}
+        if n == 1:
+            ans["measure"] = [{"id": "top", "what": "cube top", "point": [63 * 3, 60 * 3]}]  # near the image centre
+        if n == 2:
+            objs = json.loads(text.split("Object table (numbered on the image):\n")[1].split("\n\n")[0])
+            assert len(objs) == 1 and "Measured points" in text
+            x, y = objs[0]["top_centre_xy_m"]
+            z = objs[0]["top_z_m"]
+            wp = lambda name, p, g, **k: dict({"name": name, "position_m": p, "approach": [0, 0, -1],  # noqa: E731
+                                              "closing_axis": [0, 1, 0], "gripper_after_arrival": g, "precision": "fine",
+                                              "if_blocked": "continue", "must_hold": False}, **k)
+            ans["waypoints"] = [wp("above", [x, y, z + 0.08], "open", precision="coarse"),
+                                wp("grip", [x, y, z - 0.02], "closed", must_hold=True), wp("lift", [x, y, z + 0.15], "closed")]
+        return ans, {"agent_calls": 1}
 
 
 def test_open_agent_measures_marked_points_and_runs_the_models_program():
@@ -91,13 +92,29 @@ def test_open_agent_measures_marked_points_and_runs_the_models_program():
     robot, model = FakeRobot(), ScriptedModel()
     tr = OpenAgent(cfg, robot, model).run("lift the cube")
     assert tr["claimed_success"] is True and tr["n_attempts"] == 1 and tr["usage"]["agent_calls"] == 3
-    m = tr["rounds"][0]["measurements"]["cube"]
-    assert abs(m["object"]["top_z_m"] - 0.06) < 0.005 and np.allclose(m["object"]["top_centre_xy_m"], [0.5, 0.0], atol=0.01)
-    assert abs(m["surface_normal"][2]) > 0.95
+    rnd = tr["rounds"][0]
+    obj = rnd["objects"][0]
+    assert abs(obj["top_z_m"] - 0.06) < 0.005 and np.allclose(obj["top_centre_xy_m"], [0.5, 0.0], atol=0.01)
+    m = rnd["measurements"]["top"]
+    assert abs(m["surface_normal"][2]) > 0.95 and abs(m["xyz_m"][2] - 0.06) < 0.005
     grip = robot.moves[1]
     assert np.allclose(grip[0], [0.5, 0.0, 0.04], atol=0.012) and robot.grips == [True]
     assert robot.moves[2][1] is True and robot.moves[3][1] is True  # lifted and returned home still holding
     assert model.calls[2][0] == 2  # the review call sees the image before and after
+
+
+def test_program_aborts_when_the_agent_said_a_block_or_an_empty_grasp_means_failure():
+    from spar.open.program import run_program
+    R = np.diag([1.0, -1.0, -1.0])
+    ws = {"x": [0.2, 1.0], "y": [-0.6, 0.6], "z": [-0.1, 0.8]}
+    w = {"name": "a", "position_m": [0.5, 0, 0.1], "approach": [0, 0, -1], "closing_axis": [0, 1, 0],
+         "gripper_after_arrival": "closed", "precision": "fine", "if_blocked": "abort", "must_hold": True}
+    wps, problems = validate_program([w, dict(w, name="b", gripper_after_arrival="open")], R, ws, None, 5)
+    assert not problems
+    robot = FakeRobot()
+    robot.gripper_width_m = lambda: 0.001  # the fingers close on nothing
+    exec_log, _, closed = run_program(robot, wps)
+    assert "aborted" in exec_log[1]["skipped"] and closed and len(robot.moves) == 1
 
 
 def test_program_validation_reports_problems_the_agent_can_fix():

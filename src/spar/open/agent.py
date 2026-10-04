@@ -1,17 +1,19 @@
 """OpenAgent: open-vocabulary manipulation where the agent decides how to do the task.
 
-There is no task-specific skill. Each round has two model calls and one execution:
+There is no task-specific skill. The framework gives the agent three things and leaves the rest to its reasoning:
 
-    look   : the agent reads the instruction and the image, decides what the task needs, and marks the pixels
-             whose 3D geometry it wants measured (as many as it needs);
-    measure: depth turns every marked pixel into base-frame geometry (position, normal, local shape, object);
-    act    : the agent writes a waypoint program from those measurements: how many waypoints, where each one is,
-             how the gripper is oriented and when it opens and closes;
-    execute: the program runs with closed-loop servoing; the arm returns to its start pose;
-    next round: the agent sees the new image and the execution log and either declares the task done or tries again.
+    perception it gets for free : the image with every free-standing object numbered, and a table of their measured
+                                  3D geometry (position, size, orientation) in the robot base frame;
+    perception on request       : it marks pixels on anything else (a handle, a door, a spot on a surface) and gets
+                                  the measured position, surface normal and local shape of each;
+    action                      : a waypoint program it writes from those numbers: how many waypoints, where each
+                                  is, how the gripper is oriented, when it opens and closes, how precisely each
+                                  must be reached, and what should abort the program.
 
-The model never guesses metric values from pixels: it marks pixels, receives measured coordinates, and computes
-with them. Benchmark success is never visible here; `run()` returns the agent's own claim.
+One round is: step call -> [measure requested points -> step call] -> execute -> return to the start pose. The next
+round's step call sees the scene before and after together with the execution log and the new object table, and
+either declares the task done or tries again. The model never guesses metric values from pixels. Benchmark success
+is never visible here; `run()` returns the agent's own claim.
 """
 from __future__ import annotations
 
@@ -25,8 +27,9 @@ import numpy as np
 from spar.backends.base import RobotBackend
 from spar.config import SparConfig
 from spar.geometry import T_to_pose, quat_xyzw_to_R
-from spar.open.measure import measure_point, scene_summary
+from spar.open.measure import measure_point, scene_objects, scene_summary
 from spar.open.program import WAYPOINT_SCHEMA, run_program, validate_program
+from spar.perception.scene import estimate_table_z
 from spar.planning.vlm import VLMPlanner, _planner_view, encode_png_b64
 from spar.skills import get_skill
 from spar.skills.motion import motion_command
@@ -34,115 +37,96 @@ from spar.trace import NullRecorder
 
 log = logging.getLogger("spar.open")
 
-DEFAULTS = {"max_rounds": 3, "max_waypoints": 20, "max_keypoints": 16, "view_px": 1024}
+DEFAULTS = {"max_rounds": 3, "max_waypoints": 24, "max_points": 8, "view_px": 1024}
 
-LOOK_SCHEMA = {
+STEP_SCHEMA = {
     "type": "object",
     "properties": {
-        "task_done": {"type": "boolean"},
         "assessment": {"type": "string"},
-        "task_understanding": {
+        "task_done": {"type": "boolean"},
+        "success_criteria": {"type": "array", "items": {"type": "string"}},
+        "strategy": {"type": "string"},
+        "measure": {"type": "array", "items": {
             "type": "object",
-            "properties": {
-                "goal_state": {"type": "string"},
-                "what_must_move_and_how": {"type": "string"},
-                "strategy": {"type": "string"},
-                "risks": {"type": "array", "items": {"type": "string"}},
-            },
-            "required": ["goal_state", "what_must_move_and_how", "strategy", "risks"],
-            "additionalProperties": False},
-        "keypoints": {"type": "array", "items": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "what": {"type": "string"},
-                "why_needed": {"type": "string"},
-                "point": {"type": "array", "items": {"type": "number"}},
-            },
-            "required": ["id", "what", "why_needed", "point"],
-            "additionalProperties": False}},
+            "properties": {"id": {"type": "string"}, "what": {"type": "string"},
+                           "point": {"type": "array", "items": {"type": "number"}}},
+            "required": ["id", "what", "point"], "additionalProperties": False}},
+        "calculation": {"type": "string"},
+        "waypoints": {"type": "array", "items": WAYPOINT_SCHEMA},
         "status": {"type": "string", "enum": ["ok", "impossible"]},
     },
-    "required": ["task_done", "assessment", "task_understanding", "keypoints", "status"],
+    "required": ["assessment", "task_done", "success_criteria", "strategy", "measure", "calculation", "waypoints",
+                 "status"],
     "additionalProperties": False,
 }
 
-ACT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "reasoning": {"type": "string"},
-        "waypoints": {"type": "array", "items": WAYPOINT_SCHEMA},
-        "expected_result": {"type": "string"},
-    },
-    "required": ["reasoning", "waypoints", "expected_result"],
-    "additionalProperties": False,
-}
-
-ROBOT = (
-    "The robot is a 7-joint arm with a parallel-jaw gripper, fixed at the far side of the table (top of the image). "
-    "It moves its tool point in straight lines between waypoints that you choose. The gripper can only open and "
-    "close. Everything else (which object, which part, from which side, how many motions) is your decision."
-)
-
-LOOK_SYSTEM = (
-    "You control a robot arm and must work out how to do a manipulation task yourself. " + ROBOT + "\n\n"
-    "You see one image from a fixed camera and the task instruction. You cannot judge distances from an image, so "
-    "you do not give any 3D numbers now. Instead you mark image points whose 3D geometry you need; a depth sensor "
-    "then measures each one (3D position, surface normal, local shape, and the size and pose of a free-standing "
-    "object if the point is on one). In the next step you will compute the arm's waypoints from those numbers.\n\n"
-    "First think the task through and record it in task_understanding:\n"
-    "- goal_state: what the scene must look like when the task is done.\n"
-    "- what_must_move_and_how: which object or part has to move, and along what path (lifted and carried, slid "
-    "along the table, pulled or pushed along a rail, rotated about a hinge or an axis, pressed).\n"
-    "- strategy: how the gripper will make it move: where it takes hold or makes contact, from which side, and "
-    "the sequence of motions.\n"
-    "- risks: what could go wrong (collisions on the way, the wrong part, slipping, something in the way).\n\n"
-    "Then mark every point you need, each with a short id. Typical needs: the exact place to grip or push; a "
-    "second point on the same part to get its direction (two points on a handle give its axis); a point on the "
-    "surface a part is mounted on (its normal gives the direction a drawer or door moves); the place where "
-    "something must end up; things that are in the way. Mark points on the visible surface of the thing itself, "
-    "away from its edges. Give point as [u, v], u to the right and v downward from the top-left corner, on a grid "
-    "{w} wide and {h} high that spans the whole image. Mark at most {max_keypoints} points.\n\n"
-    "If this is not the first round you also get the image from before the last attempt, your last program and "
-    "what happened when it ran. Compare the two images. Set task_done=true only if the goal state is now visibly "
-    "reached (then keypoints may be empty). Otherwise explain in assessment what went wrong and mark the points "
-    "for a better attempt; things may have moved, so mark them where they are now.\n"
-    "Set status=impossible only if the task cannot be done with this robot at all."
-)
-
-ACT_SYSTEM = (
-    "You control a robot arm and must write the motion that does the task. " + ROBOT + "\n\n"
-    "You get the instruction, the image with your marked points drawn on it, your own task analysis, the measured "
-    "3D geometry of every marked point, and facts about the robot and the coordinate frame. All coordinates are in "
-    "the robot base frame in metres. Compute with the measured numbers; do not estimate positions from the image.\n\n"
-    "Write a program: an ordered list of waypoints, as many as the task needs. For each waypoint give:\n"
+SYSTEM = (
+    "You control a robot arm and must work out by yourself how to do a manipulation task. The robot is a 7-joint "
+    "arm with a parallel-jaw gripper, fixed at the far side of the table (top of the image). It moves its tool "
+    "point in straight lines between waypoints that you choose; the gripper can only open and close. Which "
+    "object, which part, from which side and with how many motions is your decision.\n\n"
+    "WHAT YOU GET\n"
+    "- The task instruction and an image from a fixed camera. Free-standing objects are numbered on the image, and "
+    "a table gives each one's measured geometry in the robot base frame (metres): top centre, top height, bounds, "
+    "and its narrow and wide axes with their widths. The numbers carry no identity: match them to what you see. "
+    "Large fixtures and thin flat things are not in the table.\n"
+    "- Facts about the robot, the gripper's size and the coordinate frame.\n"
+    "- You cannot judge distances from an image. For anything not in the table (a handle, a knob, a door edge, a "
+    "spot on a surface, a flat object) request a measurement: list it in measure with an id and its image point "
+    "[u, v], u to the right and v downward from the top-left corner, on a grid {w} wide and {h} high spanning the "
+    "whole image. Each point returns its 3D position, surface normal and local shape (longest direction and "
+    "extents). Mark points on the visible surface of the thing itself, away from its edges; two points along a "
+    "bar give its axis; a point on the face a part is mounted on gives, by its normal, the direction a drawer "
+    "moves. Ask only for what your calculation needs, at most {max_points} points.\n\n"
+    "WHAT YOU ANSWER\n"
+    "- success_criteria: the conditions that must hold at the end, in checkable terms. Read the instruction "
+    "strictly: every object and every relation it names. Aim for the unambiguous version of each relation (centred "
+    "on the target, fully inside, clearly to the stated side with a gap, fully open or fully closed), not a "
+    "borderline one.\n"
+    "- strategy: which part moves along what path (carried, slid, pulled or pushed along a rail, turned about a "
+    "hinge or an axis, pressed), where the gripper takes hold or makes contact, and the order of actions. Two or "
+    "three sentences.\n"
+    "- Either measure (when you still need geometry; leave waypoints empty, you will be asked again with the "
+    "results) or waypoints (the complete program for everything that remains to be done; leave measure empty).\n"
+    "- calculation: how each waypoint follows from the measured numbers. Short.\n\n"
+    "WAYPOINTS\n"
     "- position_m [x, y, z]: where the tool point (midway between the fingertips) goes.\n"
-    "- approach [x, y, z]: the direction in which the fingers point. [0, 0, -1] is straight down. You may lean it, "
-    "or point it horizontally, when that suits the part better or keeps the wrist nearer the robot.\n"
-    "- closing_axis [x, y, z]: the line along which the two fingers close. Whatever you grip must lie between the "
-    "fingers along this line, so to grip a bar, handle or rim the closing axis goes across it, not along it. It "
-    "must not be parallel to approach.\n"
-    "- gripper_after_arrival: 'open' or 'closed'. The gripper keeps its current state while moving to the waypoint "
-    "and switches to this state after arriving. It starts open.\n"
-    "- purpose: one sentence.\n\n"
-    "How the motion behaves:\n"
-    "- The tool moves in a straight line from one waypoint to the next and turns smoothly to the new orientation. "
-    "Add intermediate waypoints wherever a straight line would hit something, and approximate arcs (a door on a "
-    "hinge) with several short segments.\n"
-    "- Approach a grip from a clear side: first a waypoint a few centimetres back along the approach direction, "
-    "then the grip position, then close.\n"
-    "- A closed gripper holding a part drags it along: this is how parts on rails or hinges are moved. A closed "
-    "or open gripper can also push things with the fingers.\n"
-    "- A waypoint the arm cannot reach because a part hits its stop is fine: the arm stops as soon as it makes no "
-    "more progress and continues with the next waypoint.\n"
-    "- Carry objects high enough to clear what they pass over, and release just above where they must rest.\n"
-    "- Mind the gripper's size (given below): the palm is wide along the closing axis and sits above the tool "
-    "point, so it can hit tall neighbours and surfaces next to the grip.\n"
-    "- Finish with the gripper open and the tool moved clear of what it handled, unless the task says otherwise. "
-    "The arm then returns to its start pose by itself so that the camera can see the result.\n"
-    "- Each control step moves the tool about 1 cm. You have {steps_left} control steps left for the whole task; "
-    "opening or closing the gripper takes 15.\n\n"
-    "In reasoning, show the calculation of each waypoint from the measurements. At most {max_waypoints} waypoints."
+    "- approach [x, y, z]: the direction in which the fingers point. [0, 0, -1] is straight down; lean it or make "
+    "it horizontal when that suits the part or keeps the wrist nearer the robot.\n"
+    "- closing_axis [x, y, z]: the line along which the two fingers close. What you grip must lie between the "
+    "fingers along this line: across a bar, handle, rim or the narrow width of an object. Not parallel to approach.\n"
+    "- gripper_after_arrival: 'open' or 'closed'. The gripper keeps its state while moving and switches after "
+    "arriving. It starts open.\n"
+    "- precision: 'coarse' (within 2 cm, for moving through free space: faster) or 'fine' (within 4 mm, for "
+    "grasping, contact and placing).\n"
+    "- if_blocked: what it means if the tool is stopped before arriving. 'continue' when being stopped is part of "
+    "the plan (pushing a part to its end stop, pressing down); 'abort' when it means the plan has failed (an "
+    "approach or a carry that should have been free).\n"
+    "- must_hold: true on a closing waypoint if the rest of the program depends on something being held; the "
+    "program then aborts when the fingers close on nothing.\n\n"
+    "HOW MOTION BEHAVES\n"
+    "- The tool moves in a straight line to the next waypoint while turning to the new orientation. Add waypoints "
+    "where a straight line would hit something, and approximate an arc (a door on a hinge, a knob) with several "
+    "short segments around the measured axis.\n"
+    "- Approach a grip from a clear side: a waypoint a few centimetres back along the approach, then the grip.\n"
+    "- A closed gripper holding a part drags it along its rail or hinge. Fingers can also push; then put them "
+    "behind the thing, low enough to meet it, and move through its centre toward the goal.\n"
+    "- Grip at a depth where the fingers have real overlap with the object, and check the object's width against "
+    "the gripper's opening. The palm is wide along the closing axis and sits above the tool point: mind tall "
+    "neighbours and edges next to the grip.\n"
+    "- Carry things high enough to clear what they pass over, lower them until they almost rest, then open. "
+    "Something released on a slope or leaning will roll or fall: set it down the way it must stay.\n"
+    "- Finish with the gripper open and the tool clear of what it handled. The arm then returns to its start "
+    "pose by itself so the camera can see the result.\n"
+    "- Each control step moves the tool about 1 cm; opening or closing takes 15 steps. You have {steps_left} "
+    "steps left for the whole task: prefer one complete, economical program to several careful ones.\n\n"
+    "LATER ROUNDS\n"
+    "You also get the image from before your last program, the program, what happened at each waypoint, and the "
+    "object table now. Check every success criterion against the image and the measured positions. Set "
+    "task_done=true only if all of them hold (then leave measure and waypoints empty). Otherwise say in assessment "
+    "what went wrong, using the log, and plan only what is still missing; things have moved, so use the new table "
+    "and measure again where needed.\n"
+    "Set status=impossible only if the task cannot be done with this robot at all. Be brief everywhere."
 )
 
 
@@ -169,36 +153,29 @@ class OpenAgent:
             obs, view = self._observe()
             rnd: Dict[str, Any] = {"round": n, "observation": self.rec.save_observation(obs, f"round{n}")}
             tr["rounds"].append(rnd)
-            look = self._look(instruction, view, prev, rnd, tr)
-            if look is None:
-                # no answer from the model (quota, timeout, transport): not a judgement about the task
-                return self._done(tr, t0, None, "infrastructure_failure", "the look call failed")
-            if look["task_done"]:
+            step, program = self._plan_round(instruction, obs, view, prev, rnd, tr)
+            if step is None:  # no answer from the model (quota, timeout, transport): not a judgement about the task
+                return self._done(tr, t0, None, "infrastructure_failure", "a model call failed")
+            if step["task_done"]:
                 return self._done(tr, t0, True, None)
-            if look["status"] == "impossible":
-                return self._done(tr, t0, False, "unsupported", look.get("assessment", ""))
+            if step["status"] == "impossible":
+                return self._done(tr, t0, False, "unsupported", step.get("assessment", ""))
             if n == self.opt["max_rounds"]:
                 return self._done(tr, t0, False, "manipulation_pose_error", "not done after the last round")
             if self.robot.budget_exhausted():
                 return self._done(tr, t0, False, "timeout", "step budget exhausted")
-            measured = self._measure(obs, look, view, rnd)
-            program = self._act(instruction, obs, view, look, measured, rnd, tr)
             if program is None:
-                infra = rnd.get("program_problems") == "the act call failed"
-                return self._done(tr, t0, None if infra else False,
-                                  "infrastructure_failure" if infra else "relation_or_planning_error",
-                                  rnd.get("program_problems", "no program"))
+                return self._done(tr, t0, False, "relation_or_planning_error", rnd.get("program_problems", "no program"))
             exec_log, ex, closed = run_program(self.robot, program)
             rnd["execution"] = exec_log
             rnd["events"] = self.rec.write_events(ex.events, f"round{n}")
             rnd["control_steps"] = int(sum(e.get("steps", 0) for e in exec_log))
             home_cmd = motion_command("go_home", T_to_pose(self.T_home), {"max_steps_per_segment": 150}, self.robot.now())
             # keep holding whatever is held; the agent decides in the next round what to do about it
-            home_cmd.parameters["gripper_closed"] = closed
+            home_cmd.parameters.update({"gripper_closed": closed, "pos_tol_m": 0.02, "rot_tol_rad": 0.2})
             home, _ = get_skill("go_home").execute(home_cmd, self.robot, np.inf)
             rnd["returned_home"] = home.status.value == "succeeded"
-            prev = {"view": view, "look": look, "program": rnd["program"], "execution": exec_log,
-                    "gripper_still_closed": closed}
+            prev = {"view": view, "step": step, "execution": exec_log, "gripper_still_closed": closed}
         return self._done(tr, t0, False, "manipulation_pose_error")
 
     # ----------------------------------------------------------------------------------------------- helpers
@@ -212,14 +189,13 @@ class OpenAgent:
         vh, vw = img.shape[:2]
         norm = self.model.coord_space == "norm1000"
         cam_h, cam_w = obs.cameras["side"].rgb.shape[:2]
-        view = {"image": img, "grid": (1000, 1000) if norm else (vw, vh),
-                "to_cam": (cam_w / 1000.0, cam_h / 1000.0) if norm else (1.0 / k, 1.0 / k),
-                "to_view": (vw / 1000.0, vh / 1000.0) if norm else (1.0, 1.0)}
+        view = {"image": img, "k": k, "grid": (1000, 1000) if norm else (vw, vh),
+                "to_cam": (cam_w / 1000.0, cam_h / 1000.0) if norm else (1.0 / k, 1.0 / k)}
         return obs, view
 
-    def _ask(self, system, images, text, schema, tr, key):
+    def _ask(self, system, images, text, tr, key):
         t = time.monotonic()
-        data, usage = self.model._ask(system, [encode_png_b64(i) for i in images], text, schema)
+        data, usage = self.model._ask(system, [encode_png_b64(i) for i in images], text, STEP_SCHEMA)
         tr["timing_s"][key] = time.monotonic() - t
         tot = tr["usage"]
         for k in ("agent_calls", "latency_s", "tokens_in", "tokens_out", "cost_usd"):
@@ -228,81 +204,74 @@ class OpenAgent:
         tot.setdefault("calls", []).append(dict({k: v for k, v in usage.items() if k != "io_dir"}, kind=key))
         return data
 
-    def _look(self, instruction, view, prev, rnd, tr):
-        system = LOOK_SYSTEM.format(w=view["grid"][0], h=view["grid"][1], max_keypoints=self.opt["max_keypoints"])
-        if prev is None:
-            images, text = [view["image"]], f"Instruction: {instruction}\n\nThis is the first round. Image 1 is the scene now."
-        else:
-            images = [prev["view"]["image"], view["image"]]
-            text = (f"Instruction: {instruction}\n\nImage 1: the scene before your last attempt. Image 2: the scene "
-                    f"now, after it.\n\nYour last analysis:\n{json.dumps(prev['look']['task_understanding'])}\n\n"
-                    f"Your last program:\n{json.dumps(prev['program'])}\n\nWhat happened when it ran:\n"
-                    f"{json.dumps(prev['execution'])}\n\nThe gripper is now "
-                    f"{'closed' if prev['gripper_still_closed'] else 'open'} and the arm is back at its start pose.")
-        look = self._ask(system, images, text, LOOK_SCHEMA, tr, f"look_r{rnd['round']}")
-        rnd["look"] = look
-        return look
-
-    def _measure(self, obs, look, view, rnd) -> Dict[str, Any]:
-        from spar.perception.scene import estimate_table_z
-        table_z = estimate_table_z(obs)
-        measured, pts = {}, {}
-        for kp in look["keypoints"][: self.opt["max_keypoints"]]:
-            p = kp.get("point") or []
-            if len(p) != 2:
-                measured[kp["id"]] = {"what": kp["what"], "error": "point must be [u, v]"}
-                continue
-            uv = (p[0] * view["to_cam"][0], p[1] * view["to_cam"][1])
-            measured[kp["id"]] = dict({"what": kp["what"]}, **measure_point(obs, uv, table_z))
-            pts[kp["id"]] = [float(uv[0]), float(uv[1])]
-        rnd["measurements"] = measured
-        rnd["keypoints_px"] = pts
-        rnd["overlay"] = self.rec.save_overlay(obs.cameras["side"].rgb, {}, pts, f"keypoints_r{rnd['round']}")
-        return measured
-
-    def _marked_view(self, view, look):
-        """The planner image with the marked points drawn and labelled, so the agent can check its own marks."""
+    def _labelled(self, view, marks: Dict[str, List[float]]) -> np.ndarray:
+        """The planner image with labels drawn at camera-pixel positions."""
         from PIL import Image, ImageDraw
         im = Image.fromarray(view["image"]).copy()
         d = ImageDraw.Draw(im)
-        for kp in look["keypoints"]:
-            p = kp.get("point") or []
-            if len(p) != 2:
-                continue
-            u, v = p[0] * view["to_view"][0], p[1] * view["to_view"][1]
-            d.ellipse([u - 6, v - 6, u + 6, v + 6], outline=(255, 40, 40), width=2)
-            d.line([u - 10, v, u + 10, v], fill=(255, 40, 40), width=1)
-            d.line([u, v - 10, u, v + 10], fill=(255, 40, 40), width=1)
-            d.text((u + 9, v - 16), str(kp["id"]), fill=(255, 255, 0))
+        for name, (u, v) in marks.items():
+            u, v = u * view["k"], v * view["k"]
+            d.ellipse([u - 5, v - 5, u + 5, v + 5], outline=(255, 40, 40), width=2)
+            d.rectangle([u + 7, v - 9, u + 13 + 7 * len(name), v + 5], fill=(0, 0, 0))
+            d.text((u + 10, v - 8), name, fill=(255, 255, 0))
         return np.asarray(im)
 
-    def _act(self, instruction, obs, view, look, measured, rnd, tr) -> Optional[List]:
+    def _plan_round(self, instruction, obs, view, prev, rnd, tr):
+        """Step calls until the agent declares the task done or delivers a valid program.
+        Returns (step, program); step is None when a model call failed."""
+        table_z = estimate_table_z(obs)
+        objects = scene_objects(obs, table_z)
+        g = view["grid"]
+        cam_h, cam_w = obs.cameras["side"].rgb.shape[:2]
+        table = [dict(o, pixel=[round(o["pixel"][0] * g[0] / cam_w), round(o["pixel"][1] * g[1] / cam_h)])
+                 for o in objects]
+        rnd["objects"] = objects
         steps_left = self.robot.steps_left()
-        system = ACT_SYSTEM.format(steps_left="an unlimited number of" if steps_left is None else steps_left,
-                                   max_waypoints=self.opt["max_waypoints"])
-        facts = scene_summary(obs, self.cfg.robot, self.T_home)
-        text = (f"Instruction: {instruction}\n\nYour analysis:\n{json.dumps(look['task_understanding'])}\n\n"
-                f"Robot and frame:\n{json.dumps(facts)}\n\nMeasured geometry of your marked points:\n"
-                f"{json.dumps(measured)}")
-        marked = self._marked_view(view, look)
-        problems: List[str] = []
-        for attempt in range(2):  # one repair if the program does not validate
-            ask = text if not problems else (text + "\n\nYour previous program was rejected before execution:\n- "
-                                             + "\n- ".join(problems) + "\nWrite a corrected program.")
-            data = self._ask(system, [marked], ask, ACT_SCHEMA, tr, f"act_r{rnd['round']}_{attempt}")
-            if data is None:
-                rnd["program_problems"] = "the act call failed"
-                return None
-            rnd["program"] = {"reasoning": data.get("reasoning", ""), "waypoints": data.get("waypoints", []),
-                              "expected_result": data.get("expected_result", "")}
-            wps, problems = validate_program(data.get("waypoints", []), self.R_nominal,
-                                             self.cfg.robot.workspace_bounds_m, self.cfg.robot.reach or None,
-                                             self.opt["max_waypoints"])
+        system = SYSTEM.format(w=g[0], h=g[1], max_points=self.opt["max_points"],
+                               steps_left="an unlimited number of" if steps_left is None else steps_left)
+        marks = {o["id"]: o["pixel"] for o in objects}
+        text = (f"Instruction: {instruction}\n\nRobot and frame:\n"
+                f"{json.dumps(scene_summary(obs, self.cfg.robot, self.T_home))}"
+                f"\n\nObject table (numbered on the image):\n{json.dumps(table)}")
+        if prev is None:
+            images, text = [self._labelled(view, marks)], text + "\n\nThis is the first round. Image 1 is the scene now."
+        else:
+            images = [prev["view"]["image"], self._labelled(view, marks)]
+            last = {k: prev["step"][k] for k in ("success_criteria", "strategy", "waypoints")}
+            text += (f"\n\nImage 1: the scene before your last program. Image 2: the scene now.\n\nYour last answer:\n"
+                     f"{json.dumps(last)}\n\nWhat happened at each waypoint:\n{json.dumps(prev['execution'])}\n\n"
+                     f"The gripper is now {'closed' if prev['gripper_still_closed'] else 'open'} and the arm is back "
+                     f"at its start pose.")
+        measured: Dict[str, Any] = {}
+        step = None
+        for call in range(4):  # ask -> [measure -> ask] -> [repair -> ask]
+            step = self._ask(system, images, text, tr, f"step_r{rnd['round']}_{call}")
+            rnd["step"] = step
+            if step is None or step["task_done"] or step["status"] == "impossible":
+                return step, None
+            if step["measure"] and not step["waypoints"] and call < 2:
+                for kp in step["measure"][: self.opt["max_points"]]:
+                    p = kp.get("point") or []
+                    if len(p) != 2:
+                        measured[kp["id"]] = {"what": kp["what"], "error": "point must be [u, v]"}
+                        continue
+                    uv = (p[0] * view["to_cam"][0], p[1] * view["to_cam"][1])
+                    measured[kp["id"]] = dict({"what": kp["what"]}, **measure_point(obs, uv, table_z))
+                    marks[kp["id"]] = [float(uv[0]), float(uv[1])]
+                rnd["measurements"] = measured
+                images = images[:-1] + [self._labelled(view, marks)]
+                text += (f"\n\nYour strategy: {step['strategy']}\nMeasured points (now also labelled on the last "
+                         f"image):\n{json.dumps(measured)}\nNow write the waypoints.")
+                continue
+            wps, problems = validate_program(step["waypoints"], self.R_nominal, self.cfg.robot.workspace_bounds_m,
+                                             self.cfg.robot.reach or None, self.opt["max_waypoints"])
             if not problems:
-                return wps
-            rnd.setdefault("rejected_programs", []).append({"waypoints": data.get("waypoints", []), "problems": problems})
-        rnd["program_problems"] = "; ".join(problems)
-        return None
+                rnd["overlay"] = self.rec.save_overlay(obs.cameras["side"].rgb, {}, marks, f"marks_r{rnd['round']}")
+                return step, wps
+            rnd.setdefault("rejected_programs", []).append({"waypoints": step["waypoints"], "problems": problems})
+            rnd["program_problems"] = "; ".join(problems)
+            text += "\n\nYour program was rejected before execution:\n- " + "\n- ".join(problems) + "\nCorrect it."
+        return step, None
 
     def _done(self, tr, t0, claimed, failure, detail: str = ""):
         tr["claimed_success"] = claimed

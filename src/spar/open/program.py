@@ -18,7 +18,9 @@ from spar.geometry import grasp_frame, make_T
 from spar.perception.grounding import reach_margin
 from spar.skills.base import Execution
 
-EXEC_PARAMS = {"pos_tol_m": 0.004, "rot_tol_rad": 0.08, "max_steps_per_segment": 120, "gripper_steps": 15,
+# arrival tolerance (position m, rotation rad) by the precision the agent asks for
+PRECISION = {"fine": (0.004, 0.08), "coarse": (0.02, 0.2)}
+EXEC_PARAMS = {"max_steps_per_segment": 120, "gripper_steps": 15,
                "empty_grasp_width_m": 0.004,
                # a segment ends early when the tool stops getting closer (a part reached its stop, or contact)
                "stall_window_steps": 10, "stall_min_progress_m": 0.003, "stall_min_progress_rad": 0.03}
@@ -32,8 +34,12 @@ WAYPOINT_SCHEMA = {
         "approach": {"type": "array", "items": {"type": "number"}},
         "closing_axis": {"type": "array", "items": {"type": "number"}},
         "gripper_after_arrival": {"type": "string", "enum": ["open", "closed"]},
+        "precision": {"type": "string", "enum": ["coarse", "fine"]},
+        "if_blocked": {"type": "string", "enum": ["continue", "abort"]},
+        "must_hold": {"type": "boolean"},
     },
-    "required": ["name", "purpose", "position_m", "approach", "closing_axis", "gripper_after_arrival"],
+    "required": ["name", "position_m", "approach", "closing_axis", "gripper_after_arrival", "precision", "if_blocked",
+                 "must_hold"],
     "additionalProperties": False,
 }
 
@@ -45,7 +51,9 @@ class Waypoint:
     approach: List[float]
     closing_axis: List[float]
     gripper_after_arrival: str = "open"
-    purpose: str = ""
+    precision: str = "fine"  # "coarse" for transit waypoints: arrives sooner
+    if_blocked: str = "continue"  # "abort": being stopped before arrival means the plan failed
+    must_hold: bool = False  # after closing: abort when nothing is between the fingers
     R: Optional[np.ndarray] = field(default=None, repr=False)
 
 
@@ -88,7 +96,9 @@ def validate_program(raw: List[Dict[str, Any]], R_nominal: np.ndarray, workspace
             problems.append(f"{tag}: beyond comfortable reach by {-m:.3f} m with this approach direction; move it "
                             f"closer to the robot or lean the approach so the wrist is nearer the base")
         wps.append(Waypoint(str(w.get("name", f"wp{i}")), p.tolist(), a.tolist(), c.tolist(),
-                            w.get("gripper_after_arrival", "open"), str(w.get("purpose", "")), R))
+                            w.get("gripper_after_arrival", "open"),
+                            w.get("precision") if w.get("precision") in PRECISION else "fine",
+                            "abort" if w.get("if_blocked") == "abort" else "continue", bool(w.get("must_hold")), R))
     return wps, problems
 
 
@@ -98,7 +108,7 @@ def _error(robot: RobotBackend, T: np.ndarray) -> Tuple[float, float]:
             float(Rotation.from_matrix(T[:3, :3] @ cur[:3, :3].T).magnitude()))
 
 
-def _move(ex: Execution, name: str, T: np.ndarray, closed: bool) -> Tuple[bool, int, bool]:
+def _move(ex: Execution, name: str, T: np.ndarray, closed: bool, precision: str = "fine") -> Tuple[bool, int, bool]:
     """Servo to T in short windows and stop when the error no longer shrinks. Returns (reached, steps, stalled)."""
     P, robot = ex.P, ex.robot
     ex.segments += 1
@@ -106,7 +116,7 @@ def _move(ex: Execution, name: str, T: np.ndarray, closed: bool) -> Tuple[bool, 
     steps, ok, stalled = 0, False, False
     e_pos, e_rot = _error(robot, T)
     while steps < P["max_steps_per_segment"] and not robot.budget_exhausted():
-        ok, n = robot.servo_to(T, P["pos_tol_m"], P["rot_tol_rad"],
+        ok, n = robot.servo_to(T, PRECISION[precision][0], PRECISION[precision][1],
                                min(P["stall_window_steps"], P["max_steps_per_segment"] - steps), closed)
         steps += n
         if ok:
@@ -125,16 +135,20 @@ def _move(ex: Execution, name: str, T: np.ndarray, closed: bool) -> Tuple[bool, 
 
 def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = False,
                 params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
-    """Execute waypoints in order. A waypoint that is not reached (contact, joint stop) is recorded and execution
-    continues: pushing against a stop is a legitimate way to finish a motion. Returns (log, execution, closed)."""
+    """Execute waypoints in order. A waypoint that is not reached (contact, joint stop) is recorded; whether that
+    is expected (pushing a part to its stop) or a failure is the agent's call, per waypoint (`if_blocked`). The
+    rest of the program is skipped after an abort, so no steps are spent on a plan that has already failed.
+    Returns (log, execution, closed)."""
     ex = Execution(robot, dict(EXEC_PARAMS, **(params or {})))
-    closed, log = start_closed, []
+    closed, log, aborted = start_closed, [], ""
     for w in wps:
-        if robot.budget_exhausted():
-            log.append({"name": w.name, "skipped": "step budget exhausted"})
+        if aborted or robot.budget_exhausted():
+            log.append({"name": w.name, "skipped": aborted or "step budget exhausted"})
             continue
         T = make_T(w.R, w.position_m)
-        ok, steps, stalled = _move(ex, w.name, T, closed)
+        ok, steps, stalled = _move(ex, w.name, T, closed, w.precision)
+        if not ok and w.if_blocked == "abort":
+            aborted = f"aborted: {w.name} was blocked"
         cur = robot.tcp_T_base()
         entry: Dict[str, Any] = {"name": w.name, "reached": bool(ok), "steps": steps, "stopped_by_resistance": stalled,
                                  "tool_position_m": cur[:3, 3].round(3).tolist(),
@@ -148,5 +162,7 @@ def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = F
             entry["finger_gap_after_m"] = round(float(width), 3)
             if closed:
                 entry["something_between_fingers"] = bool(width > ex.P["empty_grasp_width_m"])
+                if w.must_hold and not entry["something_between_fingers"]:
+                    aborted = f"aborted: nothing between the fingers after closing at {w.name}"
         log.append(entry)
     return log, ex, closed

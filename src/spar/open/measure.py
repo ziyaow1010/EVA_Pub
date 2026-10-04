@@ -12,7 +12,7 @@ import numpy as np
 
 from spar.geometry import apply_T, invert_T, project
 from spar.perception.grounding import min_area_rect_axes
-from spar.perception.scene import _base_points_image, estimate_table_z, point_depth_component
+from spar.perception.scene import _base_points_image, _depth_components, estimate_table_z, point_depth_component
 from spar.types import Observation
 
 
@@ -56,25 +56,54 @@ def measure_point(obs: Observation, uv, table_z: float, camera: str = "side", pa
 
     mask, _ = point_depth_component(obs, (u, v), table_z=table_z, camera_id=camera)
     if mask is not None and 30 <= mask.sum() <= 0.2 * h * w:  # a free-standing thing on the support, not a fixture
-        op = pb[mask]
-        op = op[np.isfinite(op).all(1)]
-        if len(op) >= 30:
-            top = float(np.percentile(op[:, 2], 95))
-            band = op[op[:, 2] > top - max(0.008, 0.25 * (top - table_z))]
-            xy = band[:, :2] if len(band) >= 10 else op[:, :2]
-            lo, hi = np.percentile(xy, 5, 0), np.percentile(xy, 95, 0)
-            obj = {"visible_points": int(len(op)), "top_z_m": round(top, 3),
-                   "height_above_table_m": round(top - table_z, 3), "top_centre_xy_m": _r((lo + hi) / 2),
-                   "bounds_min_m": _r(np.percentile(op, 2, 0)), "bounds_max_m": _r(np.percentile(op, 98, 0))}
-            rect = min_area_rect_axes(op[:, :2])
-            if rect is not None:
-                c0 = (lo + hi) / 2
-                for name, ax in (("narrow", rect[0]), ("wide", rect[1])):
-                    pr = (op[:, :2] - c0) @ ax
-                    obj[f"{name}_axis_xy"] = _r(ax, 2)
-                    obj[f"{name}_width_m"] = round(float(np.percentile(pr, 98) - np.percentile(pr, 2)), 3)
+        obj = _object_geometry(pb[mask], table_z)
+        if obj:
             out["object"] = obj
     return out
+
+
+def _object_geometry(op: np.ndarray, table_z: float) -> Optional[Dict[str, Any]]:
+    """Size and pose of one depth region standing on the support (its visible part)."""
+    op = op[np.isfinite(op).all(1)]
+    if len(op) < 25:
+        return None
+    top = float(np.percentile(op[:, 2], 95))
+    band = op[op[:, 2] > top - max(0.008, 0.25 * (top - table_z))]
+    xy = band[:, :2] if len(band) >= 10 else op[:, :2]
+    lo, hi = np.percentile(xy, 5, 0), np.percentile(xy, 95, 0)
+    obj = {"top_z_m": round(top, 3), "height_above_table_m": round(top - table_z, 3),
+           "top_centre_xy_m": _r((lo + hi) / 2), "bounds_min_m": _r(np.percentile(op, 2, 0)),
+           "bounds_max_m": _r(np.percentile(op, 98, 0))}
+    rect = min_area_rect_axes(op[:, :2])
+    if rect is not None:
+        c0 = (lo + hi) / 2
+        for name, ax in (("narrow", rect[0]), ("wide", rect[1])):
+            pr = (op[:, :2] - c0) @ ax
+            obj[f"{name}_axis_xy"] = _r(ax, 2)
+            obj[f"{name}_width_m"] = round(float(np.percentile(pr, 98) - np.percentile(pr, 2)), 3)
+    return obj
+
+
+def scene_objects(obs: Observation, table_z: float, camera: str = "side", max_objects: int = 14) -> list:
+    """Everything that stands on the support as a separate depth region, largest first: a numbered table the agent
+    gets for free (no identity: the agent matches the numbers drawn on the image to what it sees). Fixtures that
+    fill a large part of the image and flat things thinner than 1 cm are not listed; the agent marks points on
+    those itself."""
+    cam = obs.cameras[camera]
+    lab, _, pb = _depth_components(cam, table_z, 0.01, 0.015)
+    h, w = lab.shape
+    found = []
+    for c in range(1, int(lab.max()) + 1):
+        mask = lab == c
+        n = int(mask.sum())
+        if not 25 <= n <= 0.2 * h * w:
+            continue
+        geo = _object_geometry(pb[mask], table_z)
+        if geo:
+            vs, us = np.nonzero(mask)
+            found.append((n, [float(us.mean()), float(vs.mean())], geo))
+    found.sort(key=lambda f: -f[0])
+    return [dict({"id": f"o{i + 1}", "pixel": px}, **geo) for i, (_, px, geo) in enumerate(found[:max_objects])]
 
 
 def scene_summary(obs: Observation, robot_cfg, home_T: np.ndarray, camera: str = "side") -> Dict[str, Any]:
