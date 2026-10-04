@@ -3,7 +3,6 @@ from scipy.spatial.transform import Rotation
 
 from spar.geometry import (apply_T, backproject, invert_T, look_at_T_base_camera, make_T, project,
                                   quat_xyzw_to_R, R_to_quat_xyzw, resample_mask, scale_intrinsics)
-from spar.perception.grounding import yaw_align
 from spar.types import CameraIntrinsics
 
 
@@ -49,27 +48,6 @@ def test_look_at_is_optical_frame():
     assert np.allclose(T[:3, 1], [0, 0, -1])  # y down
 
 
-def test_yaw_align_mod_pi():
-    R0 = np.diag([1.0, -1, -1])
-    R, d = yaw_align(R0, np.array([0, 1.0, 0]), np.array([1.0, 0]))
-    assert abs(abs(d) - np.pi / 2) < 1e-9
-    R, d = yaw_align(R0, np.array([0, 1.0, 0]), np.array([0, -1.0]))  # anti-parallel => no rotation
-    assert abs(d) < 1e-9
-
-
-def test_gripper_collision_check_sees_neighbour_under_hand_but_not_table():
-    from spar.perception.grounding import _gripper_collisions
-    occ = dict(hand_half_length_along_closing_m=0.105, hand_half_width_m=0.035, hand_bottom_above_tcp_m=0.045,
-               finger_half_width_m=0.012, finger_thickness_m=0.022, finger_bottom_below_tcp_m=0.01)
-    table = np.stack(np.meshgrid(np.linspace(-0.2, 0.2, 40), np.linspace(-0.2, 0.2, 40)), -1).reshape(-1, 2)
-    table = np.c_[table, np.zeros(len(table))]
-    can = np.c_[np.full(50, 0.08), np.linspace(-0.01, 0.01, 50), np.linspace(0.0, 0.10, 50)]  # tall, 8 cm along x
-    scene = np.vstack([table, can])
-    c = np.zeros(2)
-    assert _gripper_collisions(table, c, np.array([1.0, 0]), 0.01, 0.0, occ) == 0
-    assert _gripper_collisions(scene, c, np.array([1.0, 0]), 0.01, 0.0, occ) > 0  # hand sweeps over the can
-    assert _gripper_collisions(scene, c, np.array([0, 1.0]), 0.01, 0.0, occ) == 0  # rotated 90 deg: clear
-
 
 def test_min_area_rect_axes_aligns_with_box_faces_for_square_footprints():
     from spar.perception.grounding import min_area_rect_axes
@@ -100,15 +78,55 @@ def test_rim_grasp_offset_keeps_object_centre_over_the_target():
     assert np.allclose(p.position_m, [0.67, 0.2, 0.09])  # TCP sits on the rim; the bowl centre is over the plate
 
 
-def test_grasp_orientation_is_vertical_even_when_the_start_pose_is_tilted():
-    from spar.geometry import level_tool, tool_tilt_deg
-    R_down = np.diag([1.0, -1.0, -1.0])
-    for tilt_deg, axis in ((0.0, "x"), (4.0, "y"), (25.0, "x"), (40.0, "y")):
-        R_start = Rotation.from_euler(axis, np.deg2rad(tilt_deg)).as_matrix() @ R_down
-        assert abs(tool_tilt_deg(R_start) - tilt_deg) < 1e-6
-        closing = R_start[:, 1]
-        R, d = yaw_align(R_start, closing, np.array([1.0, 0.0]))
-        assert tool_tilt_deg(R) < 1e-6  # approach axis straight down
-        c = R[:, 1]
-        assert abs(c[2]) < 1e-9 and abs(abs(c[0]) - 1.0) < 1e-6  # closing axis horizontal and along the target
-        assert tool_tilt_deg(level_tool(R_start)[0]) < 1e-6
+OCC = dict(hand_half_length_along_closing_m=0.104, hand_half_width_m=0.032, hand_bottom_above_tcp_m=0.031,
+           hand_top_above_tcp_m=0.123, finger_half_width_m=0.011, finger_thickness_m=0.025,
+           finger_bottom_below_tcp_m=0.009)
+R_NOMINAL = np.diag([1.0, -1.0, -1.0])
+REACH = dict(shoulder_xyz_m=[0.0, 0.0, 0.333], tool_length_m=0.21, max_wrist_distance_m=0.74)
+
+
+def test_grasp_frame_depends_only_on_geometry_and_nominal_orientation():
+    from spar.geometry import grasp_frame, tool_tilt_deg
+    R = grasp_frame([0, 0, -1.0], [1.0, 0.0], R_NOMINAL)
+    assert tool_tilt_deg(R) < 1e-9 and abs(abs(R[0, 1]) - 1.0) < 1e-9  # vertical; closing axis along x
+    assert np.isclose(np.linalg.det(R), 1.0)
+    # the closing axis is symmetric: +axis and -axis give the same frame (the one nearer the nominal pose)
+    assert np.allclose(R, grasp_frame([0, 0, -1.0], [-1.0, 0.0], R_NOMINAL))
+    # closing axis already matching the nominal one -> exactly the nominal orientation, no wrist flip
+    assert np.allclose(grasp_frame([0, 0, -1.0], [0.0, 1.0], R_NOMINAL), R_NOMINAL)
+
+
+def test_tilted_approach_leans_the_wrist_toward_the_robot_and_restores_reach():
+    from spar.geometry import grasp_frame, tilted_approach, tool_tilt_deg
+    from spar.perception.grounding import reach_margin
+    tcp = np.array([0.751, 0.03, 0.124])  # the diagnosed far ketchup grasp
+    radial = tcp[:2] / np.linalg.norm(tcp[:2])
+    vertical, tilted = tilted_approach(radial, 0.0), tilted_approach(radial, np.deg2rad(25))
+    assert np.allclose(vertical, [0, 0, -1])
+    assert reach_margin(tcp, vertical, REACH) < 0 < reach_margin(tcp, tilted, REACH)
+    wrist_v, wrist_t = tcp - vertical * 0.21, tcp - tilted * 0.21
+    assert np.linalg.norm(wrist_t[:2]) < np.linalg.norm(wrist_v[:2])  # wrist moved back toward the base
+    tangential = np.array([-radial[1], radial[0]])
+    R = grasp_frame(tilted, tangential, R_NOMINAL)
+    assert abs(tool_tilt_deg(R) - 25.0) < 1e-6 and abs(R[2, 1]) < 1e-9  # fingers stay level
+    assert reach_margin(tcp, vertical, None) == float("inf")
+
+
+def test_gripper_collisions_in_the_tool_frame():
+    from spar.geometry import grasp_frame, tilted_approach
+    from spar.perception.grounding import gripper_collisions
+    table = np.stack(np.meshgrid(np.linspace(-0.2, 0.2, 40), np.linspace(-0.2, 0.2, 40)), -1).reshape(-1, 2)
+    table = np.c_[table, np.zeros(len(table))]
+    can = np.c_[np.full(50, 0.08), np.linspace(-0.01, 0.01, 50), np.linspace(0.0, 0.10, 50)]  # tall, 8 cm along +x
+    scene = np.vstack([table, can])
+    tcp = np.array([0.0, 0.0, 0.01])
+    down = [0, 0, -1.0]
+    assert gripper_collisions(table, grasp_frame(down, [1.0, 0], R_NOMINAL), tcp, 0.0, OCC) == 0
+    assert gripper_collisions(scene, grasp_frame(down, [1.0, 0], R_NOMINAL), tcp, 0.0, OCC) > 0  # hand over the can
+    assert gripper_collisions(scene, grasp_frame(down, [0, 1.0], R_NOMINAL), tcp, 0.0, OCC) == 0  # turned 90 deg
+    # tilting the hand away from the can (wrist toward -x) also clears it, closing along x
+    away = tilted_approach([1.0, 0.0], np.deg2rad(35))
+    lean = np.array([np.cos(np.deg2rad(35)), 0.0, np.sin(np.deg2rad(35))])  # closing axis in the tilt plane
+    R_tilt = grasp_frame(away, lean, R_NOMINAL)
+    assert gripper_collisions(scene, R_tilt, np.array([0.0, 0.0, 0.03]), 0.0, OCC) < \
+        gripper_collisions(scene, grasp_frame(down, [1.0, 0], R_NOMINAL), np.array([0.0, 0.0, 0.03]), 0.0, OCC)

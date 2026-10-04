@@ -155,6 +155,12 @@ class RobotConfig:
     workspace_bounds_m: Dict[str, List[float]] = field(
         default_factory=lambda: {"x": [0.2, 1.0], "y": [-0.6, 0.6], "z": [-0.1, 0.8]})
     gripper_occupancy: GripperOccupancy = field(default_factory=GripperOccupancy)
+    # Tool orientation of the robot's standard downward pose (tool z = approach, tool y = finger closing axis).
+    # Grasp frames are built from scene geometry; this only picks between the two wrist-flipped solutions.
+    nominal_tool_quat_xyzw: List[float] = field(default_factory=lambda: [1.0, 0.0, 0.0, 0.0])
+    # Reach model: the wrist centre (TCP moved back along the tool axis by tool_length_m) must stay within
+    # max_wrist_distance_m of the shoulder. Empty dict = no reach check.
+    reach: Dict[str, Any] = field(default_factory=dict)
     notes: str = ""
 
 
@@ -224,6 +230,9 @@ class SparConfig:
         """Flat parameter dict consumed by the geometric grounder."""
         d = dataclasses.asdict(self.perception)
         d["gripper_occupancy"] = dataclasses.asdict(self.robot.gripper_occupancy)
+        d["nominal_tool_quat_xyzw"] = list(self.robot.nominal_tool_quat_xyzw)
+        d["reach"] = dict(self.robot.reach) or None
+        d["approach_clearance_m"] = self.skills["pick_place"]["approach_clearance_m"]
         return d
 
 

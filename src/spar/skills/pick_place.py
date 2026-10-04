@@ -44,7 +44,8 @@ def _run_pick(ex: Execution, T_pick, lift_z: float, retry_budget: int):
     else a terminal (result, traj)."""
     P = ex.P
     ex.grip("open", False)
-    pre = offset_z(T_pick, P["approach_clearance_m"])
+    pre = T_pick.copy()  # back off along the approach axis (tool z); vertical grasps: straight up
+    pre[:3, 3] = T_pick[:3, 3] - T_pick[:3, 2] * P["approach_clearance_m"]
     if not ex.move("pre_grasp", pre, False):
         return ex.result(ExecutionStatus.FAILED, ErrorCode.UNREACHABLE, "pre_grasp not reached", True)
     for attempt in range(retry_budget + 1):

@@ -44,12 +44,12 @@ class LookSkill(MoveToSkill):
     name = "look"
 
     @staticmethod
-    def observation_pose(target_xyz, T_tcp_now: np.ndarray, height_above_m: float) -> Pose:
-        from spar.geometry import level_tool
-        T = T_tcp_now.copy()
-        T[:3, :3] = level_tool(T_tcp_now[:3, :3])[0]  # look straight down even if the start pose is tilted
-        T[:3, 3] = [target_xyz[0], target_xyz[1], target_xyz[2] + height_above_m]
-        return T_to_pose(T)
+    def observation_pose(target_xyz, R_nominal_tool: np.ndarray, height_above_m: float) -> Pose:
+        """Pose looking straight down at the target, in the robot's nominal tool orientation (levelled).
+        It does not depend on where the arm currently is."""
+        from spar.geometry import level_tool, make_T
+        R = level_tool(R_nominal_tool)[0]
+        return T_to_pose(make_T(R, [target_xyz[0], target_xyz[1], target_xyz[2] + height_above_m]))
 
 
 class GoHomeSkill(MoveToSkill):

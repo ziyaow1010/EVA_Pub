@@ -69,6 +69,40 @@ def level_tool(R_tcp: np.ndarray):
     return R_fix @ R_tcp, R_fix
 
 
+def grasp_frame(approach, closing_axis, R_nominal: np.ndarray) -> np.ndarray:
+    """Tool orientation for a grasp, built from task geometry only (never from the robot's current pose).
+
+    Tool convention: z = approach direction, y = finger closing axis. The closing axis is symmetric, so there
+    are two valid frames (wrist turned by 180 deg); the one closer to the robot's nominal tool orientation
+    (a constant from the robot config) is returned."""
+    z = np.asarray(approach, float)
+    z = z / np.linalg.norm(z)
+    y = np.asarray(closing_axis, float)
+    if y.shape[0] == 2:
+        y = np.array([y[0], y[1], 0.0])
+    y = y - z * float(y @ z)  # make the closing axis perpendicular to the approach
+    n = np.linalg.norm(y)
+    if n < 1e-9:
+        raise ValueError("closing axis is parallel to the approach direction")
+    y = y / n
+    cands = []
+    for yy in (y, -y):
+        R = np.stack([np.cross(yy, z), yy, z], axis=1)
+        ang = Rotation.from_matrix(R_nominal.T @ R).magnitude()
+        # tie (closing axis perpendicular to the nominal one): prefer the closing axis along the nominal tool x
+        cands.append((round(float(ang), 6), -float(yy @ R_nominal[:, 0]), R))
+    return min(cands, key=lambda c: c[:2])[2]
+
+
+def tilted_approach(radial_xy, tilt_rad: float) -> np.ndarray:
+    """Approach direction tilted by `tilt_rad` from vertical in the vertical plane through the robot base and
+    the target: the tool points down and away from the base, so the wrist sits closer to the robot."""
+    r = np.asarray(radial_xy, float)
+    n = np.linalg.norm(r)
+    r = r / n if n > 1e-9 else np.array([1.0, 0.0])
+    return np.array([np.sin(tilt_rad) * r[0], np.sin(tilt_rad) * r[1], -np.cos(tilt_rad)])
+
+
 def tool_tilt_deg(R_tcp: np.ndarray) -> float:
     return float(np.degrees(np.arccos(np.clip(-R_tcp[2, 2], -1.0, 1.0))))
 

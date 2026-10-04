@@ -30,6 +30,13 @@ GRASP_STRATEGIES = {
     "top_down_rim": "pinch the wall at the rim of an open container from above, one finger inside and one "
                     "outside (bowls, cups, pots, plates with a lip: objects wider than the gripper opening)",
 }
+# From which direction the gripper comes in. The planner proposes; geometry verifies reach and collisions.
+APPROACHES = {
+    "top_down": "the gripper comes straight down; the default for objects within comfortable reach",
+    "angled_toward_robot": "the gripper is tilted so that the wrist leans back toward the robot base while the "
+                           "fingers still point down and forward; use it when the target stands far from the "
+                           "robot base (near the limit of its reach), especially if it is tall",
+}
 DEFAULT_GRIPPER = ("a parallel-jaw gripper that approaches from above; maximum opening 8 cm; the fingers reach "
                    "about 2 cm below the grasp point")
 
@@ -66,12 +73,14 @@ PLAN_SCHEMA = {
                 "grasp_strategy": {"type": "string", "enum": sorted(GRASP_STRATEGIES)},
                 "grasp_point_px": {"type": "array", "items": {"type": "number"}},
                 "grasp_reason": {"type": "string"},
+                "approach": {"type": "string", "enum": sorted(APPROACHES)},
+                "approach_reason": {"type": "string"},
                 "placement": {"type": "string", "enum": ["inside", "on_top"]},
                 "relation_constraints": {"type": "array", "items": {"type": "string"}},
                 "termination": {"type": "string"},
             },
             "required": ["skill_name", "pick", "place", "grasp_strategy", "grasp_point_px", "grasp_reason",
-                         "placement", "relation_constraints", "termination"],
+                         "approach", "approach_reason", "placement", "relation_constraints", "termination"],
             "additionalProperties": False}},
         "status": {"type": "string", "enum": ["ok", "ambiguous", "unsupported"]},
         "rationale": {"type": "string"},
@@ -98,8 +107,11 @@ SYSTEM = (
     "caps and sizes explicitly before deciding which one the instruction names.\n\n"
     "For each skill call choose grasp_strategy from: {grasps}. Give grasp_point_px: the pixel on the object "
     "where the gripper should take hold (the object's centre for top_down_center; a point on the rim for "
-    "top_down_rim, preferably on the side of the rim that is clear of other objects). Give placement: 'inside' "
-    "a container or 'on_top' of a support.\n\n"
+    "top_down_rim, preferably on the side of the rim that is clear of other objects). Choose approach from: "
+    "{approaches}. The robot base is the grey pedestal at the far side of the scene (top of the image); its arm "
+    "reaches about {reach_cm} cm from the base, so objects at the near edge of the layout, closest to the camera, "
+    "are the far ones for the robot. Give approach_reason. Give placement: 'inside' a container or 'on_top' of a "
+    "support.\n\n"
     "If the instruction is ambiguous given the scene, set status=ambiguous. If no skill in the library can do "
     "it, set status=unsupported. Skill library: {skills}"
 )
@@ -146,7 +158,9 @@ def plan_from_json(task_id: str, instruction: str, data: Dict[str, Any], width: 
                                list(c.get("relation_constraints", [])), c.get("termination", ""),
                                grasp_strategy=strategy if strategy in GRASP_STRATEGIES else "top_down_center",
                                grasp_point_px=gp, grasp_reason=c.get("grasp_reason", ""),
-                               placement=c.get("placement") or "inside"))
+                               placement=c.get("placement") or "inside",
+                               approach=c.get("approach") if c.get("approach") in APPROACHES else "top_down",
+                               approach_reason=c.get("approach_reason", "")))
     status = data.get("status", "error")
     if status == "ok" and not calls:
         status = "error"
@@ -247,6 +261,7 @@ class _AskPlanner:
         img, k = _planner_view(cam, self.view_upscale)
         vh, vw = img.shape[:2]
         system = SYSTEM.format(w=vw, h=vh, skills=json.dumps(SKILLS_DOC), grasps=json.dumps(GRASP_STRATEGIES),
+                               approaches=json.dumps(APPROACHES), reach_cm=getattr(self, "reach_cm", None) or 75,
                                gripper=getattr(self, "gripper_description", None) or DEFAULT_GRIPPER)
         data, usage = self._ask(system, [encode_png_b64(img)], f"Instruction: {instruction}", PLAN_SCHEMA)
         if data is None:

@@ -11,7 +11,8 @@ from typing import Callable, Dict, Optional, Tuple
 import numpy as np
 from scipy import ndimage
 
-from spar.geometry import apply_T, backproject, resample_mask, R_to_quat_xyzw
+from spar.geometry import (R_to_quat_xyzw, apply_T, backproject, grasp_frame, quat_xyzw_to_R, resample_mask,
+                           tilted_approach)
 from spar.types import (CameraFrame, CameraStatus, GeometryType, GroundingRequest, GroundingResult,
                                  GroundingStatus, Observation, Pose)
 
@@ -20,14 +21,19 @@ Segmenter = Callable[[GroundingRequest, str, Observation], Tuple[Optional[np.nda
 
 
 class GeometricGrounder:
+    """Grasp poses and support regions from a mask + registered depth.
+
+    Poses depend only on scene geometry, the gripper model and the robot's nominal tool orientation and reach
+    (all from the robot config) - never on where the arm currently is."""
+
     def __init__(self, segmenter: Segmenter, segmenter_source: str, params: Dict, now: Callable[[], float],
-                 closing_axis_fn: Callable[[], np.ndarray], tcp_R_fn: Callable[[], np.ndarray]):
+                 closing_axis_fn: Optional[Callable] = None, tcp_R_fn: Optional[Callable] = None):
+        # closing_axis_fn / tcp_R_fn are accepted for backwards compatibility and ignored
         self.segment = segmenter
         self.source = segmenter_source
         self.p = params
         self.now = now
-        self.closing_axis_fn = closing_axis_fn
-        self.tcp_R_fn = tcp_R_fn
+        self.R_nominal = quat_xyzw_to_R(params.get("nominal_tool_quat_xyzw", [1.0, 0.0, 0.0, 0.0]))
 
     # ------------------------------------------------------------------ public
     def ground(self, req: GroundingRequest, obs: Observation) -> GroundingResult:
@@ -201,27 +207,55 @@ class GeometricGrounder:
         res.quality_features["closing_on_vertical_faces_preferred"] = float(prefer_major)
         res.quality_features["grasp_rejected_by_clearance"] = float(rejected_clearance)
         occ = self.p.get("gripper_occupancy")
-        chosen, n_coll = None, {}
-        for rank, axis in sorted(cands, key=lambda c: c[0]):
-            det: Dict = {}
-            hits = _gripper_collisions(scene_pts, center_xy, axis, tcp_z_nominal(top_z, table_z, height, p), table_z,
-                                       occ, det) if (occ and scene_pts is not None) else 0
-            n_coll[f"{np.rad2deg(np.arctan2(axis[1], axis[0])):.0f}deg"] = hits
-            if det:
-                res.region.setdefault("blocking_obstacles", {})[f"{np.rad2deg(np.arctan2(axis[1], axis[0])):.0f}deg"] = det
-            if hits < occ.get("collision_point_threshold", 3) if occ else True:
-                chosen = axis
+        requested = (res.request.skill_requirements.extra or {}).get("approach") or "top_down"
+        tilts = [25.0, 35.0, 15.0, 0.0] if requested == "angled_toward_robot" else [0.0, 20.0, 35.0]
+        radial = center_xy / (np.linalg.norm(center_xy) + 1e-9)
+        tangential = np.array([-radial[1], radial[0]])
+        clear = p.get("approach_clearance_m", 0.10)
+        chosen, n_coll, reach_log = None, {}, {}
+        for tilt in tilts:
+            approach = tilted_approach(radial, np.deg2rad(tilt))
+            if tilt == 0.0:
+                axes = [a for _, a in sorted(cands, key=lambda c: c[0])]
+            else:
+                # tilted: keep both fingers at the same height by closing across the tilt plane
+                axes = [tangential] if clearance_ok(tangential, extent(tangential)) else []
+            # fingers must clear the support surface when the tool is tilted
+            z_t = max(tcp_z, table_z + p.get("finger_table_clearance_m", 0.01)
+                      + (occ["finger_half_width_m"] * np.sin(np.deg2rad(tilt)) if occ else 0.0))
+            tcp = np.array([center_xy[0], center_xy[1], z_t])
+            margin = min(reach_margin(tcp, approach, p.get("reach")),
+                         reach_margin(tcp - approach * clear, approach, p.get("reach")))
+            reach_log[f"tilt{tilt:.0f}"] = round(float(margin), 4) if np.isfinite(margin) else None
+            if margin < 0:
+                continue
+            for axis in axes:
+                R = grasp_frame(approach, axis, self.R_nominal)
+                det: Dict = {}
+                hits = gripper_collisions(scene_pts, R, tcp, table_z, occ, det) if (occ and scene_pts is not None) else 0
+                key = f"tilt{tilt:.0f}_axis{np.rad2deg(np.arctan2(axis[1], axis[0])):.0f}deg"
+                n_coll[key] = hits
+                if det:
+                    res.region.setdefault("blocking_obstacles", {})[key] = det
+                if hits < (occ.get("collision_point_threshold", 3) if occ else 1):
+                    chosen = (R, tcp, tilt, margin)
+                    break
+            if chosen is not None:
                 break
         res.quality_features["grasp_candidates"] = float(len(cands))
         res.region["grasp_candidate_collisions"] = n_coll
+        res.region["approach"] = {"requested": requested, "reach_margin_m_by_tilt": reach_log}
         if chosen is None:
+            why = "unreachable for every approach tilt" if not n_coll else "no collision-free grasp"
             return self._fail(res, GroundingStatus.UNSUPPORTED,
-                              f"no collision-free top-down grasp among {len(cands)} candidates: {n_coll}")
-        R, dyaw = yaw_align(self.tcp_R_fn(), self.closing_axis_fn(), chosen)
-        res.quality_features["grasp_yaw_change_rad"] = dyaw
-        res.pose = Pose(position_m=[float(center_xy[0]), float(center_xy[1]), float(tcp_z)],
+                              f"{why}: reach {reach_log}, collisions {n_coll}")
+        R, tcp, tilt, margin = chosen
+        res.region["approach"].update({"tilt_deg": tilt, "reach_margin_m": float(margin) if np.isfinite(margin) else None,
+                                       "overridden": (tilt > 0) != (requested == "angled_toward_robot")})
+        res.quality_features["approach_tilt_deg"] = float(tilt)
+        res.pose = Pose(position_m=[float(tcp[0]), float(tcp[1]), float(tcp[2])],
                         quaternion_xyzw=R_to_quat_xyzw(R).tolist())
-        res.region["object_bottom_below_tcp_m"] = float(tcp_z - table_z)
+        res.region["object_bottom_below_tcp_m"] = float(tcp[2] - table_z)
         res.quality_score_uncalibrated = float(np.clip(res.quality_features.get("valid_depth_ratio", 0), 0, 1))
         return res
 
@@ -270,7 +304,9 @@ class GeometricGrounder:
         for _, q in sorted(cands, key=lambda c: c[0]):
             r = (q - centre) / (np.linalg.norm(q - centre) + 1e-9)
             det: Dict = {}
-            hits = _gripper_collisions(scene_pts, q, r, tcp_z, table_z, occ, det) if (occ and scene_pts is not None) else 0
+            Rq = grasp_frame([0.0, 0.0, -1.0], r, self.R_nominal)
+            hits = gripper_collisions(scene_pts, Rq, np.array([q[0], q[1], tcp_z]), table_z, occ, det) \
+                if (occ and scene_pts is not None) else 0
             key = f"{np.rad2deg(np.arctan2(r[1], r[0])):.0f}deg"
             n_coll[key] = hits
             if det:
@@ -283,8 +319,8 @@ class GeometricGrounder:
             return self._fail(res, GroundingStatus.UNSUPPORTED,
                               f"no collision-free rim grasp among {len(cands)} candidates: {n_coll}")
         q, r = chosen
-        R, dyaw = yaw_align(self.tcp_R_fn(), self.closing_axis_fn(), r)
-        res.quality_features["grasp_yaw_change_rad"] = dyaw
+        R = grasp_frame([0.0, 0.0, -1.0], r, self.R_nominal)
+        res.quality_features["approach_tilt_deg"] = 0.0
         res.pose = Pose(position_m=[float(q[0]), float(q[1]), float(tcp_z)], quaternion_xyzw=R_to_quat_xyzw(R).tolist())
         res.region["object_bottom_below_tcp_m"] = float(tcp_z - table_z)
         res.region["grasp_offset_xy_m"] = (q - centre).tolist()  # TCP relative to the object's centre
@@ -349,25 +385,30 @@ def tcp_z_nominal(top_z: float, table_z: float, height: float, p: Dict) -> float
     return max(top_z - grasp_depth, table_z + p.get("finger_table_clearance_m", 0.01))
 
 
-def _gripper_collisions(scene_pts: np.ndarray, center_xy: np.ndarray, closing_xy: np.ndarray, tcp_z: float,
-                        table_z: float, occ: Dict, detail: Optional[Dict] = None) -> int:
-    """Count observed scene points inside the gripper's occupancy (hand box + two open fingers) for a
-    top-down grasp at (center_xy, tcp_z) with the given closing direction. Support-surface points ignored."""
-    a = closing_xy / (np.linalg.norm(closing_xy) + 1e-12)
-    b = np.array([-a[1], a[0]])
-    d = scene_pts[:, :2] - center_xy
-    along, perp, z = d @ a, d @ b, scene_pts[:, 2]
-    above_table = z > table_z + 0.005
-    # only points inside the hand's vertical extent at the grasp can collide (this also drops the robot's own
-    # fingers, which the wrist camera sees from the observation pose far above the grasp height)
-    hand = (np.abs(along) <= occ["hand_half_length_along_closing_m"]) & \
-        (np.abs(perp) <= occ["hand_half_width_m"]) & (z >= tcp_z + occ["hand_bottom_above_tcp_m"]) & \
-        (z <= tcp_z + occ.get("hand_top_above_tcp_m", np.inf))
+def reach_margin(tcp_xyz, approach, reach: Optional[Dict]) -> float:
+    """Distance left before the arm is fully stretched: max wrist distance minus the distance from the shoulder
+    to the wrist centre (TCP moved back along the tool axis by the tool length). +inf without a reach model."""
+    if not reach:
+        return float("inf")
+    wrist = np.asarray(tcp_xyz, float) - np.asarray(approach, float) * reach["tool_length_m"]
+    return float(reach["max_wrist_distance_m"] - np.linalg.norm(wrist - np.asarray(reach["shoulder_xyz_m"], float)))
+
+
+def gripper_collisions(scene_pts: np.ndarray, R_tool: np.ndarray, tcp_xyz, table_z: float, occ: Dict,
+                       detail: Optional[Dict] = None) -> int:
+    """Count observed scene points inside the gripper's volume (hand box + two open fingers) for a grasp with
+    tool orientation R_tool (columns: x, closing axis y, approach z) at tcp_xyz. Evaluated in the tool frame, so
+    it holds for any approach direction. Support-surface points are ignored."""
+    pt = (scene_pts - np.asarray(tcp_xyz, float)) @ R_tool  # scene points in the tool frame
+    x, y, z = pt[:, 0], pt[:, 1], pt[:, 2]  # z > 0: beyond the TCP along the approach
+    above_table = scene_pts[:, 2] > table_z + 0.005
+    top = occ.get("hand_top_above_tcp_m", np.inf)
+    hand = (np.abs(y) <= occ["hand_half_length_along_closing_m"]) & (np.abs(x) <= occ["hand_half_width_m"]) & \
+        (z <= -occ["hand_bottom_above_tcp_m"]) & (z >= -top)
     m = occ.get("occlusion_margin_m", 0.0)  # obstacles partly hidden behind the target are only partly observed
     f_in, f_out = 0.04, 0.04 + occ["finger_thickness_m"] + m  # open fingers at ~0.04 m from the centre
-    fingers = (np.abs(along) >= f_in) & (np.abs(along) <= f_out) & \
-        (np.abs(perp) <= occ["finger_half_width_m"] + m) & (z >= tcp_z - occ["finger_bottom_below_tcp_m"]) & \
-        (z <= tcp_z + occ.get("hand_top_above_tcp_m", np.inf))
+    fingers = (np.abs(y) >= f_in) & (np.abs(y) <= f_out) & (np.abs(x) <= occ["finger_half_width_m"] + m) & \
+        (z <= occ["finger_bottom_below_tcp_m"]) & (z >= -top)
     hit = (hand | fingers) & above_table
     if detail is not None and hit.any():
         hp = scene_pts[hit]
@@ -376,17 +417,3 @@ def _gripper_collisions(scene_pts: np.ndarray, center_xy: np.ndarray, closing_xy
                        "centroid_m": hp.mean(0).round(4).tolist(), "max_z_m": float(hp[:, 2].max()),
                        "min_z_m": float(hp[:, 2].min())})
     return int(hit.sum())
-
-
-def yaw_align(R_tcp: np.ndarray, closing_axis: np.ndarray, target_axis_xy: np.ndarray):
-    """Top-down grasp orientation: first level the tool so its approach axis points straight down (the start
-    pose may be tilted), then rotate about base z by the smallest angle that aligns the finger closing axis with
-    target_axis_xy (the closing axis is symmetric, so angles are taken mod pi)."""
-    from scipy.spatial.transform import Rotation
-    from spar.geometry import level_tool
-    R_level, R_fix = level_tool(R_tcp)
-    ca = R_fix @ np.asarray(closing_axis, float)
-    a = np.arctan2(ca[1], ca[0])
-    b = np.arctan2(target_axis_xy[1], target_axis_xy[0])
-    d = (b - a + np.pi / 2) % np.pi - np.pi / 2
-    return Rotation.from_euler("z", d).as_matrix() @ R_level, float(d)

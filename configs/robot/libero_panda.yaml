@@ -21,3 +21,11 @@ gripper_occupancy:
   finger_bottom_below_tcp_m: 0.009
   occlusion_margin_m: 0.01     # obstacles partly hidden behind the target are only partly observed
   collision_point_threshold: 3
+# Standard downward tool orientation in the base frame (tool z down, tool y = finger closing axis along -y).
+nominal_tool_quat_xyzw: [1.0, 0.0, 0.0, 0.0]
+# Reach model. Calibrated on one diagnosed case that is not a test episode (LIBERO-PRO swap, ketchup, initial
+# state 10): a vertical grasp stalled with joint 4 at its limit when the wrist centre was 0.755 m from the shoulder.
+reach:
+  shoulder_xyz_m: [0.0, 0.0, 0.333]
+  tool_length_m: 0.21
+  max_wrist_distance_m: 0.74

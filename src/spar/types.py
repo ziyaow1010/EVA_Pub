@@ -141,6 +141,8 @@ class SkillCall:
     grasp_point_px: Optional[List[float]] = None  # where to take hold, in side-camera pixels
     grasp_reason: str = ""
     placement: str = "inside"  # "inside" a container | "on_top" of a support
+    approach: str = "top_down"  # "top_down" | "angled_toward_robot"; geometry checks reach and may override
+    approach_reason: str = ""
 
 
 @dataclass

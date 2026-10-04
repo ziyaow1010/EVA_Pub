@@ -20,7 +20,7 @@ import numpy as np
 from spar.agent.targets import PromptLocator, TargetLocator, prompts_from_plan
 from spar.backends.base import RobotBackend
 from spar.config import SparConfig
-from spar.geometry import T_to_pose, apply_T, invert_T, project
+from spar.geometry import T_to_pose, apply_T, invert_T, project, quat_xyzw_to_R
 from spar.perception.active import needs_closer_look, wrist_seed_pixel
 from spar.perception.grounding import GeometricGrounder
 from spar.perception.scene import (backproject_mask, blocking_object_mask, estimate_table_z, free_table_spot,
@@ -73,6 +73,8 @@ class SparAgent:
             w_cm = 100 * config.robot.gripper_max_width_m
             d_cm = 100 * min(config.perception.grasp_depth_m, config.robot.gripper_occupancy.hand_bottom_above_tcp_m)
             try:
+                if config.robot.reach:
+                    self.planner.reach_cm = int(round(100 * config.robot.reach["max_wrist_distance_m"]))
                 self.planner.gripper_description = (
                     f"a parallel-jaw gripper that approaches from above; maximum opening {w_cm:.0f} cm; the "
                     f"fingers reach about {d_cm:.0f} cm below the grasp point")
@@ -133,9 +135,10 @@ class SparAgent:
         reqs = {"pick": req_of(pick_id, GeometryType.GRASP_POSE), "place": req_of(place_id, GeometryType.SUPPORT_REGION)}
         # the planner's grasp decision travels with the grounding request; geometry is still measured from depth
         reqs["pick"].skill_requirements.extra = {"grasp_strategy": call.grasp_strategy,
-                                                 "grasp_point_px": call.grasp_point_px}
+                                                 "grasp_point_px": call.grasp_point_px, "approach": call.approach}
         tr["grasp_decision"] = {"strategy": call.grasp_strategy, "grasp_point_px": call.grasp_point_px,
-                                "reason": call.grasp_reason, "placement": call.placement}
+                                "reason": call.grasp_reason, "placement": call.placement,
+                                "approach": call.approach, "approach_reason": call.approach_reason}
 
         if self.cfg.agent.self_check and supports_verify(self.planner) and isinstance(locator, PromptLocator):
             self._self_check(plan, locator, reqs, obs, tr)
@@ -210,8 +213,7 @@ class SparAgent:
 
     def _grounder(self, seg_fn, source, **overrides) -> GeometricGrounder:
         params = dict(self.cfg.grounding_params(), **overrides)
-        return GeometricGrounder(seg_fn, source, params, self.robot.now, self.robot.gripper_closing_axis_base,
-                                 lambda: self.robot.tcp_T_base()[:3, :3])
+        return GeometricGrounder(seg_fn, source, params, self.robot.now)
 
     def _execute(self, skill_name, cmd):
         return get_skill(skill_name).execute(cmd, self.robot, self.cfg.perception.max_observation_age_s)
@@ -378,7 +380,8 @@ class SparAgent:
         cxy = np.array(gp.pose.position_m[:2]) if gp.pose is not None else \
             (np.array(s_["min"][:2]) + np.array(s_["max"][:2])) / 2
         target = np.array([cxy[0], cxy[1], top])
-        look_pose = LookSkill.observation_pose(target, self.robot.tcp_T_base(), apc.height_above_top_m)
+        look_pose = LookSkill.observation_pose(target, quat_xyzw_to_R(self.cfg.robot.nominal_tool_quat_xyzw),
+                                               apc.height_above_top_m)
         res, _ = self.look.execute(motion_cmd("look", look_pose, {}, self.robot.now()), self.robot, np.inf)
         obs_w = self.robot.observe()
         seed = wrist_seed_pixel(obs_w, target)
