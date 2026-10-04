@@ -23,8 +23,10 @@ gripper_occupancy:
   collision_point_threshold: 3
 # Standard downward tool orientation in the base frame (tool z down, tool y = finger closing axis along -y).
 nominal_tool_quat_xyzw: [1.0, 0.0, 0.0, 0.0]
-# Reach model. Calibrated on one diagnosed case that is not a test episode (LIBERO-PRO swap, ketchup, initial
-# state 10): a vertical grasp stalled with joint 4 at its limit when the wrist centre was 0.755 m from the shoulder.
+# Comfortable reach, not the hard limit. Measured with scripts/calibrate/check_reach_libero.py (LIBERO-PRO swap,
+# ketchup, initial state 10, not a test episode): the arm reaches poses with the wrist centre up to 0.80 m from the
+# shoulder, but at 0.80 m (elbow straight) the controller cannot move it away again. Poses beyond
+# max_wrist_distance_m are avoided: grasps tilt toward the robot, and the wrist look is skipped.
 reach:
   shoulder_xyz_m: [0.0, 0.0, 0.333]
   tool_length_m: 0.21

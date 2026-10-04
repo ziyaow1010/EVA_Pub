@@ -46,11 +46,10 @@ Tag `liberopro-swap-v1`. Suite `libero_object_swap` from the LIBERO-PRO dataset 
 initial region with another object), tasks in sorted file order x initial states 0-4. No tuning on this suite.
 
 - 9 of 10 tasks: 5/5 each, all in one attempt. Ketchup: 0/5 within budget.
-- Ketchup failures are a reach limit, not perception: after the swap the bottle stands 0.75 m in front of the
-  base; a vertical top-down grasp of a 14.7 cm tall bottle there drives joint 4 (elbow) to its limit, so the
-  pre-grasp pose never converges. Three episodes eventually succeeded after about 950 steps (outside the
-  budget); two ran past the simulator horizon. Diagnosed on initial state 10 (not a test state) with
-  `scripts/run_episode/debug_contacts_libero.py`. Tilted grasps are not implemented.
+- Ketchup failures are not perception. After the swap the bottle stands 0.75 m in front of the base. Three
+  episodes eventually succeeded after about 950 steps (outside the budget); two ran past the simulator horizon.
+  The cause first written here (the grasp itself is beyond the arm's reach) was wrong; see "Far ketchup: cause and
+  fix" below. The 45/50 was not re-run after the fix.
 - Verifier v2 vs evaluator on the 48 recorded episodes: 33 agree, 15 unverified, 0 false.
 - The step budget was not enforced during this run (it is now, `benchmark.libero.max_steps`); the budgeted
   numbers above are computed from the recorded step counts.
@@ -208,9 +207,7 @@ Validation without model calls (oracle or annotation targets), same scenes befor
 
 - No regression. The extra development success is a scene where the old code relocated a blocking object and ran
   out of steps; the remaining failure is the known wrong annotation (t08 i0).
-- The tilted approach does not make the far ketchup reachable: geometry chose a 20 deg tilt in all 10 states and
-  the arm still did not reach the pre-grasp pose. The reach model in `configs/robot/libero_panda.yaml` is too
-  optimistic there. The target is at the limit of the arm for any grasp from above; a side grasp is not implemented.
+- The tilted approach alone did not fix the far ketchup (0/10); the cause was elsewhere, see the next section.
 - Not validated yet: the planner's own choice of approach with Claude (these runs used the geometric default), and
   the held-out and LIBERO-plus test sets have not been re-run on this code.
 
@@ -226,3 +223,36 @@ stopped after 13 of 30 scenes: **7/13**. This is a pilot, not a result to quote.
 - The 7 successes each took one attempt. Planner latency 38-75 s per call at about 44 tokens/s (2200-2800 tokens).
 - Serving notes: the FlashInfer sampler needs `nvcc` (off); schema-constrained decoding pads the finished JSON
   with whitespace until `max_tokens` (off; the reply is parsed from free text instead).
+
+## Far ketchup: cause and fix (2026-10-04)
+
+`scripts/calibrate/check_reach_libero.py` sends the arm to poses around the swapped ketchup (LIBERO-PRO swap task 5,
+initial state 10, not a test state) and records what stops it.
+
+- The grasp is reachable: vertical and 10-50 deg tilted grasps at the bottle (0.75 m from the base) all converge
+  in under 25 steps with joint margins above 0.6 rad. A vertical grasp still converges at 0.80 m, with the elbow
+  almost straight. A horizontal side grasp does not (joint 6 limit).
+- The failure came from the wrist look. The bottle is tall, so the agent first moved the wrist camera 20 cm above
+  it. That pose (wrist centre 0.80 m from the shoulder) straightens the arm, and the controller could not move it
+  away again: the following pre-grasp segment used its 150 steps without the tool moving.
+- LIBERO-PRO swaps the ketchup with the cream cheese. In the original suite that far position holds a flat box,
+  which never triggers a wrist look, so the original tasks did not show the problem.
+- Fix: the wrist look is skipped when its pose is beyond the comfortable reach in the robot config; the grasp
+  then uses the side-view estimate.
+
+| check (no model calls) | before | after |
+|---|---|---|
+| far ketchup, non-test states 10-19 | 0/10 | 10/10 (one attempt each, look skipped in all 10) |
+| LIBERO-Object development scenes (annotation targets) | 29/30 | 29/30 (look skipped in 0) |
+| LIBERO-plus robot-init development tasks (10) | 10/10 | 10/10 (look skipped in 0) |
+
+## Method freeze v2 (2026-10-04)
+
+The method is frozen at git tag `method-v2-frozen`: perception, grasp geometry, skills, planner prompt and all
+configuration values. Later test results belong to this version; problems found in testing are recorded, not fixed,
+until a new version is declared and re-tested.
+
+Numbers measured before this freeze, on older code, and not re-run: LIBERO-Object held-out 99/100 (tag
+`heldout-object-v1`), LIBERO-PRO position swap 45/50, LIBERO-plus robot initial states 85/100. Checks run on the
+frozen code use simulator or annotation targets and no model calls (tables above); the planner's own choice of
+approach direction has not been exercised with Claude.

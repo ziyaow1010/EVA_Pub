@@ -33,5 +33,5 @@ done
 curl -s http://127.0.0.1:$PORT/health -o /dev/null -w 'health=%{http_code}\n'
 export SPAR_VLM_URL=http://127.0.0.1:$PORT/v1
 cd $ROOT && source $ROOT/scripts/libero_env.sh
-bash -c "$*" 2>&1 | grep -vE "MESA-EGL|pci id for fd|Warning\]|robosuite WARNING|gymnasium|Gym has been|^See the migration|EGLError|egl_context|binding_utils|OpenGL/error|Exception ignored|_errorClass|baseOperation|cArguments|_opaque|result = 0|^\)|^\s*\),?$|err = EGL"
+bash -c "$*" 2>&1 | grep --line-buffered -vE "MESA-EGL|pci id for fd|Warning\]|robosuite WARNING|gymnasium|Gym has been|^See the migration|EGLError|egl_context|binding_utils|OpenGL/error|Exception ignored|_errorClass|baseOperation|cArguments|_opaque|result = 0|^\)|^\s*\),?$|err = EGL"
 echo "end=$(date -Is) status=${PIPESTATUS[0]}"

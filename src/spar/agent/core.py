@@ -22,7 +22,7 @@ from spar.backends.base import RobotBackend
 from spar.config import SparConfig
 from spar.geometry import T_to_pose, apply_T, invert_T, project, quat_xyzw_to_R, tool_tilt_deg
 from spar.perception.active import needs_closer_look, wrist_seed_pixel
-from spar.perception.grounding import GeometricGrounder
+from spar.perception.grounding import GeometricGrounder, reach_margin
 from spar.perception.scene import (backproject_mask, blocking_object_mask, estimate_table_z, free_table_spot,
                                    point_depth_component, table_place_grounding)
 from spar.planning import Planner, VLMPlanner, make_planner
@@ -327,6 +327,14 @@ class SparAgent:
         target = np.array([cxy[0], cxy[1], top])
         look_pose = LookSkill.observation_pose(target, quat_xyzw_to_R(self.cfg.robot.nominal_tool_quat_xyzw),
                                                apc.height_above_top_m)
+        # Looking down from above a far target stretches the arm to its limit, and the controller cannot move
+        # it out of that posture again (measured: scripts/calibrate/check_reach_libero.py). Grasp from the side
+        # view instead.
+        margin = reach_margin(look_pose.position_m, [0.0, 0.0, -1.0], self.cfg.robot.reach or None)
+        if margin < 0:
+            att["active_perception"] = {"reasons": reasons, "skipped": "look pose beyond comfortable reach",
+                                        "look_reach_margin_m": round(margin, 4)}
+            return g, obs
         res, _ = self.look.execute(motion_command("look", look_pose, {}, self.robot.now()), self.robot, np.inf)
         obs_w = self.robot.observe()
         seed = wrist_seed_pixel(obs_w, target)
