@@ -192,3 +192,37 @@ instead of re-grounding a stale 2D prompt. Development scenes, annotation config
 success 29/30 as before; verifier vs evaluator: 21 agree, 8 unverified (flat boxes hidden behind the basket wall),
 0 false negatives (v1: 10 on the pudding task), 1 false positive. The false positive is t08 i0, where the
 annotation points at the wrong object: the verifier confirms that something was placed, not which object.
+
+## Grasp pose independent of the start pose; approach direction (2026-10-04)
+
+Grasp frames are now built from scene geometry and the robot's nominal tool orientation only; the planner
+proposes `top_down` or `angled_toward_robot`, and geometry checks reach and collisions and may override it.
+Validation without model calls (oracle or annotation targets), same scenes before and after:
+
+| check | before (main, tilt fix) | after |
+|---|---|---|
+| LIBERO-plus robot-init development tasks | 39/40 | 39/40 |
+| gable-top cartons (milk, orange juice), 20 states each | 40/40 | 40/40 |
+| LIBERO-Object development scenes (annotation targets) | 28/30 | 29/30 |
+| LIBERO-PRO swap, ketchup at the far edge, non-test states 10-19 | unreachable | 0/10 |
+
+- No regression. The extra development success is a scene where the old code relocated a blocking object and ran
+  out of steps; the remaining failure is the known wrong annotation (t08 i0).
+- The tilted approach does not make the far ketchup reachable: geometry chose a 20 deg tilt in all 10 states and
+  the arm still did not reach the pre-grasp pose. The reach model in `configs/robot/libero_panda.yaml` is too
+  optimistic there. The target is at the limit of the arm for any grasp from above; a side grasp is not implemented.
+- Not validated yet: the planner's own choice of approach with Claude (these runs used the geometric default), and
+  the held-out and LIBERO-plus test sets have not been re-run on this code.
+
+## Open model pilot: Qwen3-VL-8B-Thinking (2026-10-04)
+
+Same pipeline, planner replaced by `Qwen/Qwen3-VL-8B-Thinking` served by vLLM 0.30 on one L40S
+(`configs/experiments/libero_object_qwen3vl.yaml`, prompt unchanged from the Claude runs). The development run was
+stopped after 13 of 30 scenes: **7/13**. This is a pilot, not a result to quote.
+
+- Failures: 3 with a valid plan whose skill ran to the end but LIBERO's check failed (2 tomato sauce, where a red
+  bottle was taken for the can; 1 alphabet soup, not inspected), 2 `status=ambiguous` (butter), 1 reply that
+  used all 8192 tokens on reasoning (butter). No grounding or execution error was reported in any episode.
+- The 7 successes each took one attempt. Planner latency 38-75 s per call at about 44 tokens/s (2200-2800 tokens).
+- Serving notes: the FlashInfer sampler needs `nvcc` (off); schema-constrained decoding pads the finished JSON
+  with whitespace until `max_tokens` (off; the reply is parsed from free text instead).

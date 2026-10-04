@@ -9,6 +9,9 @@ agent:
     model: Qwen/Qwen3-VL-8B-Thinking
     base_url: ${SPAR_VLM_URL}
     coord_space: norm1000   # the Qwen-VL family answers on a 0-1000 grid
+    # vLLM's schema-constrained decoding pads the finished JSON with whitespace until max_tokens (measured: 8192
+    # tokens, 190 s, truncated); unconstrained replies stop by themselves after about 2500 tokens (about 60 s).
+    structured_output: false
 skills_config: configs/skills/pick_place.yaml
 robot_config: configs/robot/libero_panda.yaml
 benchmark:

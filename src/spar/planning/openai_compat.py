@@ -112,11 +112,14 @@ class OpenAICompatPlanner(VLMPlanner):
             usage["tokens_out"] += u.get("completion_tokens") or 0
             msg = (resp.get("choices") or [{}])[0].get("message") or {}
             usage["finish_reason"] = (resp.get("choices") or [{}])[0].get("finish_reason")
-            data = extract_json(msg.get("content") or "")
-            if data is not None:
-                usage["reasoning_chars"] = len(msg.get("reasoning_content") or "")
+            text = msg.get("content") or ""
+            usage["reasoning_chars"] = len(msg.get("reasoning_content") or msg.get("reasoning") or "")
+            data = extract_json(text)
+            # a truncated reply can still contain a complete nested object: accept only the full top-level answer
+            if data is not None and all(k in data for k in schema.get("required", [])):
                 return data, usage
-            last_err = f"no JSON in reply (finish_reason={usage['finish_reason']}): {(msg.get('content') or '')[:200]!r}"
+            last_err = (f"no complete JSON answer (finish_reason={usage['finish_reason']}, {len(text)} chars): "
+                        f"{text[:150]!r} ... {text[-150:]!r}")
         usage["agent_calls"] = max(usage["agent_calls"], 1)
         usage["error"] = last_err
         return None, usage

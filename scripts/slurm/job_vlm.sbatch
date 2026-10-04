@@ -19,7 +19,8 @@ PORT=$($VLM_ENV/bin/python -c "import socket; s=socket.socket(); s.bind(('127.0.
 LOG=/beacon-homes/ziyaow/robot_agent/outputs/slurm/vllm_${SLURM_JOB_ID}.log
 echo "host=$(hostname) gpu=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null | head -1) port=$PORT model=$VLM_MODEL start=$(date -Is)"
 # start the model server BEFORE loading the LIBERO environment (its library paths must not leak into vLLM)
-HF_HUB_OFFLINE=1 PYTHONNOUSERSITE=1 $VLM_ENV/bin/python -m vllm.entrypoints.openai.api_server \
+# VLLM_USE_FLASHINFER_SAMPLER=0: the FlashInfer sampler compiles a CUDA kernel at start-up and needs nvcc, which the nodes lack
+HF_HUB_OFFLINE=1 PYTHONNOUSERSITE=1 VLLM_USE_FLASHINFER_SAMPLER=0 $VLM_ENV/bin/python -m vllm.entrypoints.openai.api_server \
   --model "$VLM_MODEL" --host 127.0.0.1 --port $PORT --max-model-len ${VLM_MAX_LEN:-16384} \
   --limit-mm-per-prompt '{"image": 12}' --gpu-memory-utilization 0.90 ${VLM_EXTRA_ARGS:-} > $LOG 2>&1 &
 SERVER=$!
