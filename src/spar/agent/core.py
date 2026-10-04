@@ -142,6 +142,10 @@ class SparAgent:
             att: Dict[str, Any] = {"attempt": attempt}
             tr["attempts"].append(att)
             if attempt > 0:
+                if self.robot.budget_exhausted():
+                    att["outcome"] = "budget_exhausted"
+                    failure = "timeout"
+                    break
                 self._go_home()
                 obs = self._observe_for_planner()
                 att["observation"] = self.rec.save_observation(obs, f"retry{attempt}")
@@ -153,6 +157,8 @@ class SparAgent:
             last_pick_xyz = att.get("pick_xyz", last_pick_xyz)
             if outcome != "retry":
                 break
+        if self.robot.budget_exhausted() and claimed is False:
+            failure = "timeout"
         return self._done(tr, t_start, claimed, None if claimed is not False else failure)
 
     # ----------------------------------------------------------------------------------------------- helpers

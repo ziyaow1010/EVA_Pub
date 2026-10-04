@@ -48,3 +48,4 @@ benchmark:
     camera: agentview
     image_size: 256
     settle_steps: 10
+    max_steps: 220   # standard LIBERO evaluation budget for this suite (control steps after settling)

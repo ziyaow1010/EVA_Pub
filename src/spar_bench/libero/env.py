@@ -37,6 +37,7 @@ class LiberoTaskSpec:
     # Tasks are the bddl files in sorted order; `suite` is then only a label.
     bddl_dir: Optional[str] = None
     init_dir: Optional[str] = None
+    max_steps: Optional[int] = None  # control-step budget after settling (standard LIBERO-Object eval: 280)
 
 
 class LiberoSim:
@@ -80,8 +81,10 @@ class LiberoSim:
         self.env.reset()
         self.raw_obs = self.env.set_init_state(self.init_states[self.spec.init_state_id])
         self.steps = 0
+        self.max_steps = None
         for _ in range(self.spec.settle_steps):
             self.step(LIBERO_DUMMY_ACTION)
+        self.max_steps = None if self.spec.max_steps is None else self.steps + self.spec.max_steps
 
     def step(self, action):
         self.raw_obs, _, _, _ = self.env.step(np.asarray(action, dtype=float))

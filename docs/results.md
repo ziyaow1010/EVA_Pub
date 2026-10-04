@@ -2,6 +2,53 @@
 
 Last updated 2026-10-03. Success is always LIBERO's own BDDL goal predicate.
 
+## Summary (2026-10-04)
+
+All SPAR numbers: fully automatic agent, zero demonstrations, success = LIBERO BDDL predicate reached within
+the standard 280-step budget for LIBERO-Object. Baselines are numbers reported by their authors.
+
+| benchmark | SPAR (0 demos) | OpenVLA | π0 | π0.5 | OpenVLA-OFT |
+|---|---|---|---|---|---|
+| LIBERO-Object, standard | **99/100** (CI 94.6-99.8%) | 88.4 | 98.8 | 98.2 | 98.4 |
+| LIBERO-PRO, Object, position perturbation | **45/50 = 90%** (CI 78.6-95.7%) | 0 | 0 | 17 | not reported |
+
+- Baselines are trained or fine-tuned on 50 demonstrations per task and evaluated on 500 trials; SPAR is evaluated
+  on subsets (100 and 50 trials). The standard-suite rows are parity within the confidence interval. The
+  position-perturbation row is the large difference; the baseline numbers there come from the LIBERO-PRO paper.
+- The 'OpenVLA' column in the LIBERO-PRO row is the model the LIBERO-PRO paper calls OpenVLA (0.99 on the
+  unperturbed suite); check which checkpoint it is before citing.
+- An earlier version of this file reported 100/100 on the held-out test without a step budget. One episode
+  needed 509 steps (object dropped twice, third attempt succeeded) and counts as a failure under the budget.
+
+Speed (episodes that succeeded within budget):
+
+| | LIBERO-Object held-out | LIBERO-PRO position |
+|---|---|---|
+| model calls per episode | 1.1 | 1.0 |
+| model latency | 20.4 s mean, 18.7 s median | 18.6 s mean |
+| robot motion (simulated) | 9.2 s, 184 control steps | 8.7 s, 174 control steps |
+| end-to-end (model + robot) | 29.6 s mean, 27.7 s median | 27.3 s mean |
+| model cost, API-equivalent | $10.22 for 100 episodes | $4.84 for 50 episodes |
+
+Robot motion breakdown (held-out, single-attempt episodes): six motion segments 5.5 s at 20-25 cm/s, three
+fixed gripper waits 2.25 s, settle and wrist look about 1.2 s. No VLA was timed under the same conditions, so
+there is no speed comparison yet.
+
+## LIBERO-PRO position perturbation (2026-10-04)
+
+Tag `liberopro-swap-v1`. Suite `libero_object_swap` from the LIBERO-PRO dataset (the target object swaps its
+initial region with another object), tasks in sorted file order x initial states 0-4. No tuning on this suite.
+
+- 9 of 10 tasks: 5/5 each, all in one attempt. Ketchup: 0/5 within budget.
+- Ketchup failures are a reach limit, not perception: after the swap the bottle stands 0.75 m in front of the
+  base; a vertical top-down grasp of a 14.7 cm tall bottle there drives joint 4 (elbow) to its limit, so the
+  pre-grasp pose never converges. Three episodes eventually succeeded after about 950 steps (outside the
+  budget); two ran past the simulator horizon. Diagnosed on initial state 10 (not a test state) with
+  `scripts/run_episode/debug_contacts_libero.py`. Tilted grasps are not implemented.
+- Verifier v2 vs evaluator on the 48 recorded episodes: 33 agree, 15 unverified, 0 false.
+- The step budget was not enforced during this run (it is now, `benchmark.libero.max_steps`); the budgeted
+  numbers above are computed from the recorded step counts.
+
 ## SPAR on LIBERO-Object: held-out test (2026-10-03)
 
 Frozen method: git tag `heldout-object-v1` (commit `26736b0`, config hash `803961773f2eeedb`), config
@@ -12,7 +59,8 @@ scenes had been run or inspected before the freeze. Zero demonstrations.
 
 | metric | value |
 |---|---|
-| success (LIBERO BDDL predicate) | **100/100** (Wilson 95% CI 96.3%-100%) |
+| success (LIBERO BDDL predicate), no step budget | 100/100 |
+| success within the 280-step budget | **99/100** (Wilson 95% CI 94.6%-99.8%) |
 | per-task | 10/10 on each of the 10 tasks |
 | planner infrastructure failures | 0 |
 | model calls per episode | 1.12 (112 calls; 100 plans + 12 re-plans) |
@@ -37,8 +85,8 @@ Caveats:
   added while the jobs ran; no tracked file changed.
 
 Comparison on LIBERO-Object (baselines as reported by their authors, 500 trials, trained on 50 demos per task):
-OpenVLA 88.4, π0 98.8, OpenVLA-OFT 98.4, π0.5 98.2. SPAR: 100/100 on a 100-trial subset with 0 demos. The
-interval 96.3-100% overlaps those numbers, so this shows parity on this suite, not superiority.
+OpenVLA 88.4, π0 98.8, OpenVLA-OFT 98.4, π0.5 98.2. SPAR: 99/100 within budget on a 100-trial subset with 0
+demos. The interval overlaps those numbers, so this shows parity on this suite, not superiority.
 
 ## SPAR on LIBERO-Object: development split
 

@@ -44,5 +44,6 @@ benchmark:
     camera: agentview
     image_size: 256
     settle_steps: 10
+    max_steps: 280   # standard LIBERO evaluation budget for this suite (control steps after settling)
     bddl_dir: third_party/LIBERO-PRO-data/bddl_files/libero_object_swap
     init_dir: third_party/LIBERO-PRO-data/init_files/libero_object_swap

@@ -136,8 +136,14 @@ class LiberoBackend(RobotBackend):
         a[6] = 1.0 if gripper_closed else -1.0
         return a
 
+    def budget_exhausted(self) -> bool:
+        b = getattr(self._s, "max_steps", None)
+        return b is not None and self._s.steps >= b
+
     def servo_to(self, T_base_tcp_target, pos_tol_m, rot_tol_rad, max_steps, gripper_closed) -> Tuple[bool, int]:
         for k in range(max_steps):
+            if self.budget_exhausted():
+                return False, k
             T = self.tcp_T_base()
             pe = np.linalg.norm(T_base_tcp_target[:3, 3] - T[:3, 3])
             re = Rotation.from_matrix(T_base_tcp_target[:3, :3] @ T[:3, :3].T).magnitude()
@@ -148,6 +154,8 @@ class LiberoBackend(RobotBackend):
 
     def actuate_gripper(self, close: bool, steps: int) -> int:
         T_hold = self.tcp_T_base()
-        for _ in range(steps):
+        for k in range(steps):
+            if self.budget_exhausted():
+                return k
             self._s.step(self._osc_action(T_hold, close))
         return steps

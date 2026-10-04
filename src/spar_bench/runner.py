@@ -39,7 +39,7 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
     spec = LiberoTaskSpec(suite=lc.get("suite", "libero_object"), task_id=task_id, init_state_id=init_state,
                           camera=lc.get("camera", "agentview"), image_size=lc.get("image_size", 256),
                           settle_steps=lc.get("settle_steps", 10), bddl_dir=lc.get("bddl_dir"),
-                          init_dir=lc.get("init_dir"))
+                          init_dir=lc.get("init_dir"), max_steps=lc.get("max_steps"))
     key = f"{spec.suite}:{task_id}"
     oracle_needed = cfg.agent.targeting.source == "oracle"
     cache_key = (key, oracle_needed)
@@ -81,7 +81,7 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
         "failure_category": None if ev["success"] else (trace.get("failure_category") or "verification_error_or_unknown"),
         "verifier_vs_evaluator": None if claimed is None else (
             "agree" if claimed == ev["success"] else ("false_positive" if claimed else "false_negative")),
-        "sim_steps": sim.steps,
+        "sim_steps": sim.steps, "step_budget": spec.max_steps, "budget_exhausted": robot.budget_exhausted(),
     }
     rec["timing_s"]["env_setup_excluded"] = setup_s
     rec["timing_s"]["episode_total"] = time.monotonic() - t0

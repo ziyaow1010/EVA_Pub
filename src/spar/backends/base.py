@@ -26,6 +26,10 @@ class RobotBackend(abc.ABC):
         planner to read labels and fine detail. Geometry always uses `observe()`. Default: not available."""
         return None
 
+    def budget_exhausted(self) -> bool:
+        """True once the episode's time/step budget is used up; skills stop moving and the agent stops retrying."""
+        return False
+
     @abc.abstractmethod
     def now(self) -> float:
         """Backend clock (sensor timestamps use this clock)."""
