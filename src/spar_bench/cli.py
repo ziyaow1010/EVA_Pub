@@ -27,7 +27,8 @@ def _cmd_run(a):
 
 def _cmd_suite(a):
     from spar_bench.suite import run_suite
-    r = run_suite(a.manifest, a.out, config=a.config, limit=a.limit, resume=not a.no_resume)
+    tasks = [int(x) for x in a.task_ids.split(",")] if a.task_ids else None
+    r = run_suite(a.manifest, a.out, config=a.config, limit=a.limit, resume=not a.no_resume, task_ids=tasks)
     return 0 if r["completed"] == r["episodes"] else 1
 
 
@@ -69,6 +70,7 @@ def main(argv=None) -> int:
     s.add_argument("--config", default=None, help="override the manifest's config")
     s.add_argument("--limit", type=int, default=None)
     s.add_argument("--no-resume", action="store_true")
+    s.add_argument("--task-ids", default=None, help="comma-separated task ids (split a manifest across jobs)")
     s.set_defaults(fn=_cmd_suite)
     p = sub.add_parser("report", help="aggregate episode.json files")
     p.add_argument("--runs", required=True)

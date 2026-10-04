@@ -59,3 +59,15 @@ Sources:
 - openpi LIBERO results: https://github.com/Physical-Intelligence/openpi/blob/main/examples/libero/README.md
 - LIBERO-PRO: https://arxiv.org/html/2510.03827v1
 - Per-suite numbers as cited in: https://arxiv.org/pdf/2609.10915 , https://arxiv.org/pdf/2608.09771
+
+## Target identification (offline, 30 development scenes, 2026-10-03)
+
+`scripts/eval_identification.py`: does the planner point at the object the instruction names?
+
+| planner view | plan correct | self-check switches |
+|---|---|---|
+| 256 px geometry image upscaled 3x | 16/21 (run stopped at 21) | 3: fixed 1, broke 2 |
+| 1024 px view of the same camera | 30/30 | 0 |
+
+Decision made on this development data, before any held-out run: the planner uses the 1024 px view and the
+self-check is off in the main configuration (it is kept as an ablation).

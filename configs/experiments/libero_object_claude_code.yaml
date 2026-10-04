@@ -10,7 +10,7 @@ agent:
     timeout_s: 600
   targeting:
     source: planner
-  self_check: true
+  self_check: false   # dev split, 1024 px view: 0 switches in 30 scenes; at 256 px it broke 2 and fixed 1
   closed_loop:
     max_attempts: 3
   active_perception:

@@ -27,10 +27,10 @@ def _abs(p) -> Path:
 
 
 def run_suite(manifest: str, out: str, config: Optional[str] = None, limit: Optional[int] = None,
-              resume: bool = True) -> Dict[str, Any]:
+              resume: bool = True, task_ids=None) -> Dict[str, Any]:
     man = json.loads(_abs(manifest).read_text())
     cfg = SparConfig.from_yaml(config or man["config"])
-    eps = list(man["episodes"])
+    eps = [e for e in man["episodes"] if task_ids is None or e["task_id"] in set(task_ids)]
     # Seeded random order, grouped by task so one simulator serves consecutive episodes (bounded memory).
     rng = random.Random(man.get("order_seed", 0))
     rng.shuffle(eps)
