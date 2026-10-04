@@ -12,6 +12,12 @@ the standard 280-step budget for LIBERO-Object. Baselines are numbers reported b
 | LIBERO-Object, standard | **99/100** (CI 94.6-99.8%) | 88.4 | 98.8 | 98.2 | 98.4 |
 | LIBERO-PRO, Object, position perturbation | **45/50 = 90%** (CI 78.6-95.7%) | 0 | 0 | 17 | not reported |
 
+| LIBERO-plus, Object, robot initial states | **85/100** (CI 76.7-90.7%) | 3.5* | 6.0* | - | 31.9* |
+
+\* LIBERO-plus leaderboard "Robot" column, which is the average over all four suites (Spatial, Object, Goal,
+Long); SPAR was run on the libero_object tasks only, so these are not like-for-like. Best leaderboard entry in
+that column: UniVLA 46.2.
+
 - Baselines are trained or fine-tuned on 50 demonstrations per task and evaluated on 500 trials; SPAR is evaluated
   on subsets (100 and 50 trials). The standard-suite rows are parity within the confidence interval. The
   position-perturbation row is the large difference; the baseline numbers there come from the LIBERO-PRO paper.
@@ -48,6 +54,26 @@ initial region with another object), tasks in sorted file order x initial states
 - Verifier v2 vs evaluator on the 48 recorded episodes: 33 agree, 15 unverified, 0 false.
 - The step budget was not enforced during this run (it is now, `benchmark.libero.max_steps`); the budgeted
   numbers above are computed from the recorded step counts.
+
+## LIBERO-plus robot initial states (2026-10-04)
+
+Tag `liberoplus-robot-v1`. Run on LIBERO-plus's own environment code (`scripts/libero_plus_env.sh`), so the
+perturbation is applied exactly as in its protocol: a Panda variant with a different initial joint configuration,
+1 trial per task. 100 of the 398 libero_object 'Robot Initial States' tasks, 20 per difficulty level
+(`benchmarks/splits/liberoplus_object_robot_init_v1.json`). The agent receives the task instruction without the
+perturbation tags LIBERO-plus appends to it. No tuning on these tasks; 280-step budget enforced.
+
+| difficulty | 1 | 2 | 3 | 4 | 5 | all |
+|---|---|---|---|---|---|---|
+| success | 19/20 | 20/20 | 17/20 | 17/20 | 12/20 | **85/100** |
+
+- All 15 failures ran out of the step budget; planning was correct in all of them. 11 stalled in the descent to
+  the grasp pose (`unreachable`), 2 dropped the object in transport, 2 had one very slow segment.
+- Successful episodes: 1.0 model call, 18.5 s model latency, 9.2 s robot motion (184 steps), 27.7 s end to end.
+  113 model calls and $10.26 (API-equivalent) for the 100 tasks.
+- Verifier vs evaluator: 71 agree, 27 unverified, 2 false positives.
+- Cause of the descent stalls: under investigation on tasks outside this sample
+  (`benchmarks/splits/liberoplus_object_robot_init_dev.json`).
 
 ## SPAR on LIBERO-Object: held-out test (2026-10-03)
 

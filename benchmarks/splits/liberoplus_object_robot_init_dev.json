@@ -1,0 +1,288 @@
+{
+ "split": "liberoplus_object_robot_init_dev",
+ "config": "configs/experiments/liberoplus_object_oracle.yaml",
+ "order_seed": 0,
+ "note": "Development sample for diagnosing robot-init failures: tasks NOT in liberoplus_object_robot_init_v1 (seed 1), biased to difficulty 4-5.",
+ "episodes": [
+  {
+   "task_id": 469,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_tomato_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_356",
+   "difficulty_level": 3
+  },
+  {
+   "task_id": 382,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_254",
+   "difficulty_level": 3
+  },
+  {
+   "task_id": 305,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_cream_cheese_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_252",
+   "difficulty_level": 3
+  },
+  {
+   "task_id": 390,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_334",
+   "difficulty_level": 3
+  },
+  {
+   "task_id": 268,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_281",
+   "difficulty_level": 3
+  },
+  {
+   "task_id": 420,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_ketchup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_255",
+   "difficulty_level": 3
+  },
+  {
+   "task_id": 516,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_butter_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_417",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 635,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_orange_juice_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_390",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 641,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_orange_juice_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_450",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 479,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_tomato_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_456",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 451,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_tomato_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_156",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 592,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_chocolate_pudding_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_439",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 496,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_butter_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_207",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 278,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_381",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 332,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_salad_dressing_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_73",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 507,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_butter_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_327",
+   "difficulty_level": 4
+  },
+  {
+   "task_id": 623,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_orange_juice_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_270",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 406,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_494",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 553,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_milk_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_388",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 640,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_orange_juice_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_440",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 435,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_ketchup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_405",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 552,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_milk_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_378",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 560,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_milk_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_458",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 356,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_salad_dressing_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_353",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 387,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_304",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 434,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_ketchup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_395",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 441,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_ketchup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_465",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 480,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_tomato_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_466",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 508,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_butter_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_337",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 279,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_alphabet_soup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_391",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 384,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_274",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 442,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_ketchup_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_475",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 481,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_tomato_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_476",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 645,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_orange_juice_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_490",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 404,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_474",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 401,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_bbq_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_444",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 465,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_tomato_sauce_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_306",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 591,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_chocolate_pudding_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_429",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 630,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_orange_juice_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_340",
+   "difficulty_level": 5
+  },
+  {
+   "task_id": 320,
+   "init_state": 0,
+   "seed": 0,
+   "name": "pick_up_the_cream_cheese_and_place_it_in_the_basket_view_0_0_100_0_0_initstate_412",
+   "difficulty_level": 5
+  }
+ ]
+}

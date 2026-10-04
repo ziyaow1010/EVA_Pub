@@ -96,6 +96,9 @@ class SparAgent:
                               "observations": {}, "attempts": [], "claimed_success": False, "failure_category": None}
         obs = self._observe_for_planner()
         self.T_home = self.robot.tcp_T_base()
+        # diagnostic: how far the tool axis is from pointing straight down at the start
+        tr["home_tilt_deg"] = float(np.degrees(np.arccos(np.clip(-self.T_home[2, 2], -1.0, 1.0))))
+        tr["home_tcp_xyz"] = self.T_home[:3, 3].round(4).tolist()
         tr["observations"]["initial"] = self.rec.save_observation(obs, "initial")
 
         t = time.monotonic()
