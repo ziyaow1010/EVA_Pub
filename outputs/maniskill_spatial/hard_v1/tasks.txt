@@ -1,0 +1,7 @@
+hanoi_n3 /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1a_flat_hanoi/output/deterministic_tabletop/config.yml 1600
+hanoi_n4 /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1d_flat_hanoi_n4/output/deterministic_tabletop/config.yml 3600
+klotski_push_l3 /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1b_klotski_slide/output/v7/push/l3_medium/config.yml 5880
+klotski_lift_l3 /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1b_klotski_slide/output/v7/lift/l3_medium/config.yml 1960
+sokoban_l3_cross /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1c_sokoban_push/output/configs/l3_cross/config.yml 4600
+sokoban_l5_goal_column /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1c_sokoban_push/output/configs/l5_goal_column/config.yml 6600
+sokoban_l7_open_four /workspace/ghsun/000_benchmark/maniskill3-spatial-benchmark/tasks_agentic/e1c_sokoban_push/output/configs/l7_open_four/config.yml 8600

@@ -1,0 +1,26 @@
+{"t_monotonic": 0.00010407017543911934, "sim_time": 13.4, "phase": "above_handle", "kind": "phase_start", "data": {"target": [0.689, -0.07, 0.12]}}
+{"t_monotonic": 0.7422798718325794, "sim_time": 14.950000000000001, "phase": "above_handle", "kind": "phase_end", "data": {"reached": true, "steps": 31, "stalled": false}}
+{"t_monotonic": 0.7428661710582674, "sim_time": 14.950000000000001, "phase": "grip_handle", "kind": "phase_start", "data": {"target": [0.689, -0.07, 0.058]}}
+{"t_monotonic": 0.9462594990618527, "sim_time": 15.4, "phase": "grip_handle", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 1.2817675550468266, "sim_time": 16.150000000000002, "phase": "grip_handle", "kind": "gripper", "data": {"close": true, "width_m": 0.008221791125833988}}
+{"t_monotonic": 1.2818164639174938, "sim_time": 16.150000000000002, "phase": "push_left_crate_x", "kind": "phase_start", "data": {"target": [0.704, -0.071, 0.058]}}
+{"t_monotonic": 1.3536396441049874, "sim_time": 16.3, "phase": "push_left_crate_x", "kind": "phase_end", "data": {"reached": true, "steps": 3, "stalled": false}}
+{"t_monotonic": 1.354225812945515, "sim_time": 16.3, "phase": "back_row3", "kind": "phase_start", "data": {"target": [0.641, -0.07, 0.058]}}
+{"t_monotonic": 1.5772619037888944, "sim_time": 16.75, "phase": "back_row3", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 1.5778392730280757, "sim_time": 16.75, "phase": "row3_lane", "kind": "phase_start", "data": {"target": [0.641, 0.062, 0.058]}}
+{"t_monotonic": 2.0327601758763194, "sim_time": 17.650000000000002, "phase": "row3_lane", "kind": "phase_end", "data": {"reached": true, "steps": 18, "stalled": false}}
+{"t_monotonic": 2.0333657739683986, "sim_time": 17.650000000000002, "phase": "behind_right_crate_y", "kind": "phase_start", "data": {"target": [0.724, 0.062, 0.058]}}
+{"t_monotonic": 2.299726663157344, "sim_time": 18.2, "phase": "behind_right_crate_y", "kind": "phase_end", "data": {"reached": true, "steps": 11, "stalled": false}}
+{"t_monotonic": 2.3006139011122286, "sim_time": 18.2, "phase": "push_right_crate_y", "kind": "phase_start", "data": {"target": [0.724, 0.085, 0.058]}}
+{"t_monotonic": 2.3998671658337116, "sim_time": 18.400000000000002, "phase": "push_right_crate_y", "kind": "phase_end", "data": {"reached": true, "steps": 4, "stalled": false}}
+{"t_monotonic": 2.400676324032247, "sim_time": 18.400000000000002, "phase": "retreat_lane", "kind": "phase_start", "data": {"target": [0.724, 0.062, 0.058]}}
+{"t_monotonic": 2.497483634855598, "sim_time": 18.6, "phase": "retreat_lane", "kind": "phase_end", "data": {"reached": true, "steps": 4, "stalled": false}}
+{"t_monotonic": 2.4983029528521, "sim_time": 18.6, "phase": "row3_lane_b", "kind": "phase_start", "data": {"target": [0.641, 0.062, 0.058]}}
+{"t_monotonic": 2.8003551377914846, "sim_time": 19.25, "phase": "row3_lane_b", "kind": "phase_end", "data": {"reached": true, "steps": 13, "stalled": false}}
+{"t_monotonic": 2.8009118661284447, "sim_time": 19.25, "phase": "behind_right_crate_x", "kind": "phase_start", "data": {"target": [0.641, 0.117, 0.058]}}
+{"t_monotonic": 2.978646065108478, "sim_time": 19.650000000000002, "phase": "behind_right_crate_x", "kind": "phase_end", "data": {"reached": true, "steps": 8, "stalled": false}}
+{"t_monotonic": 2.9791577737778425, "sim_time": 19.650000000000002, "phase": "push_right_crate_x", "kind": "phase_start", "data": {"target": [0.705, 0.117, 0.058]}}
+{"t_monotonic": 3.1894513959996402, "sim_time": 20.1, "phase": "push_right_crate_x", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 3.5149273150600493, "sim_time": 20.85, "phase": "push_right_crate_x", "kind": "gripper", "data": {"close": false, "width_m": 0.07995923608541489}}
+{"t_monotonic": 3.514974914956838, "sim_time": 20.85, "phase": "lift_clear", "kind": "phase_start", "data": {"target": [0.69, 0.117, 0.15]}}
+{"t_monotonic": 3.7464325060136616, "sim_time": 21.35, "phase": "lift_clear", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}

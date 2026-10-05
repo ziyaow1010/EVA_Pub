@@ -119,8 +119,19 @@ class ClaudeCodePlanner(VLMPlanner):
             usage["error"] = f"cli_output_not_json: {out.stdout[:200]} {out.stderr[:200]}"
             return None, usage
         u = res.get("usage", {})
-        usage.update({"tokens_in": u.get("input_tokens"), "tokens_out": u.get("output_tokens"),
-                      "cost_usd": res.get("total_cost_usd"), "num_turns": res.get("num_turns")})
+        # input_tokens alone excludes the prompt-cache tokens, which are most of the input: count all three
+        tin = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        usage.update({"tokens_in": tin, "tokens_out": u.get("output_tokens"),
+                      "tokens_in_uncached": u.get("input_tokens"),
+                      "tokens_cache_write": u.get("cache_creation_input_tokens"),
+                      "tokens_cache_read": u.get("cache_read_input_tokens"),
+                      "tokens_thinking": (u.get("output_tokens_details") or {}).get("thinking_tokens"),
+                      "cost_usd": res.get("total_cost_usd"), "num_turns": res.get("num_turns"),
+                      "api_latency_s": (res.get("duration_api_ms") or 0) / 1000.0,
+                      "served_models": {m: {"tokens_in": (v.get("inputTokens") or 0) + (v.get("cacheReadInputTokens") or 0)
+                                            + (v.get("cacheCreationInputTokens") or 0),
+                                            "tokens_out": v.get("outputTokens"), "cost_usd": v.get("costUSD")}
+                                        for m, v in (res.get("modelUsage") or {}).items()}})
         data = res.get("structured_output")
         if data is None:  # fall back to parsing the result text
             try:

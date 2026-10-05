@@ -1,0 +1,34 @@
+# ManiSkill3 Panda (`panda` / `panda_wristcam`, TCP link panda_hand_tcp, pd_ee_delta_pose, 20 Hz).
+# Measured with examples/maniskill/check_backend.py on ManiSkill 3.0.1 (2026-10-04). Re-run it for another robot,
+# another start pose or another camera.
+name: maniskill_panda
+backend: maniskill
+base_frame: panda_link0 (robot root)
+tcp_definition: panda_hand_tcp (between the fingertip pads)
+gripper_max_width_m: 0.08
+workspace_bounds_m:            # base frame; the SB tabletop has the table top at base z = 0
+  x: [0.2, 1.0]
+  y: [-0.6, 0.6]
+  z: [-0.05, 0.8]
+# From the panda_hand / finger collision meshes in the TCP frame: hand z in [0.037, 0.129] above the TCP,
+# y in [-0.104, 0.100], x in +-0.032; fingers y in +-[0.040, 0.066] (open), down to 0.0095 below the TCP.
+gripper_occupancy:
+  hand_half_length_along_closing_m: 0.104
+  hand_half_width_m: 0.032
+  hand_bottom_above_tcp_m: 0.037
+  hand_top_above_tcp_m: 0.129
+  hand_top_clearance_margin_m: 0.008
+  finger_half_width_m: 0.011
+  finger_thickness_m: 0.026
+  finger_bottom_below_tcp_m: 0.0095
+  occlusion_margin_m: 0.01
+  collision_point_threshold: 3
+# The start pose's tool orientation, levelled (tool z down). ManiSkill's Panda rest pose closes the fingers along
+# base x, LIBERO's along base y, so this differs from configs/robot/libero_panda.yaml.
+nominal_tool_quat_xyzw: [0.7071068, 0.7071068, 0.0, 0.0]
+# Same arm as LIBERO; tool length from the ManiSkill TCP (0.1034 m below the hand) to the wrist centre.
+# max_wrist_distance_m was measured in LIBERO, not here: re-measure before relying on far targets.
+reach:
+  shoulder_xyz_m: [0.0, 0.0, 0.333]
+  tool_length_m: 0.21
+  max_wrist_distance_m: 0.74

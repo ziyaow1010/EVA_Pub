@@ -1,0 +1,1505 @@
+[
+ {
+  "id": "PickCube-v1",
+  "group": "hand13_v4",
+  "tier": 1,
+  "description": "Single red cube on the table; pick it up and bring it to a goal position.",
+  "instruction": "pick up the red cube",
+  "instruction_reference_eval": "pick up the red cube",
+  "success": "ManiSkill built-in: ||cube - goal_site|| <= 0.025 AND robot static (agent.is_static(0.2)). goal_site is a randomly sampled 3-D point and is HIDDEN from the sensor cameras, so the instruction 'pick up' under-specifies the true criterion (the YAML shadow's 'lift z>0.08' is NOT what the env grades).",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-pickcube-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.86,
+   "mix6_v4_step29999": 0.8,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)",
+   "pipeline_md_reproduction": "18/20 = 90% (2026-07-17)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import mani_skill.envs` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/pick_cube.yml) - builtin type -> register_all_envs skips it (no conflict). ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/pick_cube.yml",
+   "status": "builtin type -> register_all_envs skips it (no conflict)"
+  },
+  "sources": [
+   "mani_skill (3.0.1)",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_to_dataset.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "StackCube-v1",
+  "group": "hand13_v4",
+  "tier": 1,
+  "description": "Stack the red cube (cubeA) on the green cube (cubeB).",
+  "instruction": "stack the red cube on top of the green cube",
+  "instruction_reference_eval": "stack the red cube on top of the green cube",
+  "success": "ManiSkill built-in: cubeA xy within |half_size_xy|+5mm of cubeB, z offset = 2*half_size +/-5mm, cubeA static, not grasped.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-stackcube-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.84,
+   "mix6_v4_step29999": 0.7,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import mani_skill.envs` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/stack_cube.yml) - builtin type -> skipped by register_all_envs. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/stack_cube.yml",
+   "status": "builtin type -> skipped by register_all_envs"
+  },
+  "sources": [
+   "mani_skill (3.0.1)",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_to_dataset.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "Scene2_SelectTarget-v1",
+  "group": "hand13_v4",
+  "tier": 1,
+  "description": "Red cube, blue sphere and green cylinder in a row with jitter; pick the red cube (colour selection).",
+  "instruction": "pick up the red cube",
+  "instruction_reference_eval": "pick up the red cube",
+  "success": "red cube z > 0.08 m.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-scene2-selecttarget-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 1.0,
+   "mix6_v4_step29999": 1.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.custom_envs` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/select_target.yml) - YAML re-implementation via env_loader, not the code the dataset was generated with; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/select_target.yml",
+   "status": "YAML re-implementation via env_loader, not the code the dataset was generated with; unverified equivalence"
+  },
+  "sources": [
+   "envs/custom_envs.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_to_dataset.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "Scene3_PickAndPlace-v1",
+  "group": "hand13_v4",
+  "tier": 1,
+  "description": "Pick the red cube and place it on a green (visual) goal marker.",
+  "instruction": "pick and place the red cube on the green target",
+  "instruction_reference_eval": "pick and place the red cube on the green target",
+  "success": "3-D distance(cube, goal_marker) < 0.04 AND cube z < 0.06 (resting on table).",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-scene3-pickandplace-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.94,
+   "mix6_v4_step29999": 0.92,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.custom_envs` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/pick_and_place.yml) - YAML re-implementation; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/pick_and_place.yml",
+   "status": "YAML re-implementation; unverified equivalence"
+  },
+  "sources": [
+   "envs/custom_envs.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_to_dataset.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "Scene4_ClutterPick-v1",
+  "group": "hand13_v4",
+  "tier": 1,
+  "description": "Red target cube among 4 distractors (blue sphere, yellow cube, green cylinder, purple box); pick the red cube.",
+  "instruction": "pick up the red cube from the cluttered table",
+  "instruction_reference_eval": "pick up the red cube from the cluttered table",
+  "success": "target_red z > 0.08 m.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-scene4-clutterpick-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.96,
+   "mix6_v4_step29999": 0.98,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.custom_envs` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/clutter_pick.yml) - YAML re-implementation; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/clutter_pick.yml",
+   "status": "YAML re-implementation; unverified equivalence"
+  },
+  "sources": [
+   "envs/custom_envs.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_to_dataset.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "Scene5_StackCubes-v1",
+  "group": "hand13_v4",
+  "tier": 1,
+  "description": "Stack the blue cube on top of the red cube.",
+  "instruction": "stack the blue cube on top of the red cube",
+  "instruction_reference_eval": "stack the blue cube on top of the red cube",
+  "success": "xy(blue, red) < 0.03 AND 0.03 < z_blue - z_red < 0.08.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-scene5-stackcubes-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 1.0,
+   "mix6_v4_step29999": 0.96,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.custom_envs` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/stack_cubes.yml) - YAML re-implementation; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/stack_cubes.yml",
+   "status": "YAML re-implementation; unverified equivalence"
+  },
+  "sources": [
+   "envs/custom_envs.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_to_dataset.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "StackThree-v1",
+  "group": "hand13_v4",
+  "tier": 2,
+  "description": "Three 5 cm cubes; build a tower red (bottom) -> green -> blue (top).",
+  "instruction": "stack all three cubes into a tower: place green on red, then blue on green",
+  "instruction_reference_eval": "stack all three cubes into a tower: place green on red, then blue on green",
+  "success": "green on red AND blue on green, each: xy < 0.03, 0.03 < dz < 0.08.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-stackthree-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.6,
+   "mix6_v4_step29999": 0.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). Do NOT register this id from YAML (configs/envs/stack_three.yml) - BROKEN: success uses key 'order' but env_loader stack_tower reads sc['cubes'] -> KeyError at evaluate(). ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/stack_three.yml",
+   "status": "BROKEN: success uses key 'order' but env_loader stack_tower reads sc['cubes'] -> KeyError at evaluate()"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "SortTwoBins-v1",
+  "group": "hand13_v4",
+  "tier": 2,
+  "description": "Red and blue 4 cm cubes in front; put each on its matching translucent colour zone (fixed positions at the back).",
+  "instruction": "sort 2 colored cubes into matching colored zones",
+  "instruction_reference_eval": "sort the red cube to the red zone and the blue cube to the blue zone",
+  "success": "each cube xy-dist to its zone < 0.04 AND z < 0.06.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-sorttwobins-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.92,
+   "mix6_v4_step29999": 0.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). PROMPT MISMATCH: the dataset/training prompt (scripts/convert_new_tasks.py) is 'sort 2 colored cubes into matching colored zones', but the reference 0617 eval (the SR below) used 'sort the red cube to the red zone and the blue cube to the blue zone'. Pick one deliberately and report which. Do NOT register this id from YAML (configs/envs/sort_two_bins.yml) - YAML re-implementation; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/sort_two_bins.yml",
+   "status": "YAML re-implementation; unverified equivalence"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "ClearTable-v1",
+  "group": "hand13_v4",
+  "tier": 2,
+  "description": "Three cubes (red/green/blue) scattered in front; put all into a flat static tray (12x12 cm) at the back.",
+  "instruction": "pick up 3 objects and place them all into the tray",
+  "instruction_reference_eval": "pick up all objects and place them into the tray",
+  "success": "all three cubes xy-dist to tray centre < 0.08 (no height check).",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-cleartable-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.04,
+   "mix6_v4_step29999": 0.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). PROMPT MISMATCH: the dataset/training prompt (scripts/convert_new_tasks.py) is 'pick up 3 objects and place them all into the tray', but the reference 0617 eval (the SR below) used 'pick up all objects and place them into the tray'. Pick one deliberately and report which. Do NOT register this id from YAML (configs/envs/clear_table.yml) - YAML re-implementation (all_in_container, now with 'settled' gate); unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/clear_table.yml",
+   "status": "YAML re-implementation (all_in_container, now with 'settled' gate); unverified equivalence"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "BuildPyramid-v1",
+  "group": "hand13_v4",
+  "tier": 3,
+  "description": "Red/green/blue cubes; put red and green side by side on two goal markers, then blue on top centred.",
+  "instruction": "build a pyramid: 2 cubes on bottom, 1 on top",
+  "instruction_reference_eval": "build a pyramid: place two cubes side by side, then one on top",
+  "success": "red within 0.03 of goal_left (-0.025,0), green within 0.03 of goal_right (0.025,0), blue xy within 0.03 of their midpoint, 0.03 < z_blue - z_red < 0.08.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-buildpyramid-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.1,
+   "mix6_v4_step29999": 0.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)",
+   "pipeline_md_reproduction": "2/15 = 13.3% (2026-07-17)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). PROMPT MISMATCH: the dataset/training prompt (scripts/convert_new_tasks.py) is 'build a pyramid: 2 cubes on bottom, 1 on top', but the reference 0617 eval (the SR below) used 'build a pyramid: place two cubes side by side, then one on top'. Pick one deliberately and report which. Do NOT register this id from YAML (configs/envs/build_pyramid.yml) - BROKEN: success type 'pyramid' is not handled by env_loader -> always success=False. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/build_pyramid.yml",
+   "status": "BROKEN: success type 'pyramid' is not handled by env_loader -> always success=False"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "SortThreeBins-v1",
+  "group": "hand13_v4",
+  "tier": 3,
+  "description": "Red/green/blue 4 cm cubes; put each on its matching colour zone (row at y=0.08).",
+  "instruction": "sort 3 colored cubes into 3 matching colored zones",
+  "instruction_reference_eval": "sort each colored cube to its matching colored zone",
+  "success": "each cube xy-dist to its zone < 0.04 AND z < 0.06.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-sortthreebins-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.02,
+   "mix6_v4_step29999": 0.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). PROMPT MISMATCH: the dataset/training prompt (scripts/convert_new_tasks.py) is 'sort 3 colored cubes into 3 matching colored zones', but the reference 0617 eval (the SR below) used 'sort each colored cube to its matching colored zone'. Pick one deliberately and report which. Do NOT register this id from YAML (configs/envs/sort_three_bins.yml) - YAML re-implementation; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/sort_three_bins.yml",
+   "status": "YAML re-implementation; unverified equivalence"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "SortAndStack-v1",
+  "group": "hand13_v4",
+  "tier": 4,
+  "description": "Two red and two blue cubes; red1 onto red zone with red2 stacked on it, blue1 onto blue zone with blue2 on it (two 2-towers).",
+  "instruction": "sort 4 cubes by color into 2 groups and stack each",
+  "instruction_reference_eval": "sort cubes by color into two groups, then stack each group",
+  "success": "red1 xy<0.04 of red zone AND red2 on red1 (xy<0.03, 0.03<dz<0.08); same for blue1/blue2. NOTE: specific cube identities (red1 vs red2, slightly different shades) are graded, so the swapped stacking order fails.",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-sortandstack-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.0,
+   "mix6_v4_step29999": 0.0,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). PROMPT MISMATCH: the dataset/training prompt (scripts/convert_new_tasks.py) is 'sort 4 cubes by color into 2 groups and stack each', but the reference 0617 eval (the SR below) used 'sort cubes by color into two groups, then stack each group'. Pick one deliberately and report which. Do NOT register this id from YAML (configs/envs/sort_and_stack.yml) - BROKEN: success type 'sort_and_stack' not handled by env_loader -> always success=False. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/sort_and_stack.yml",
+   "status": "BROKEN: success type 'sort_and_stack' not handled by env_loader -> always success=False"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "ClearObstacleAndPick-v1",
+  "group": "hand13_v4",
+  "tier": 4,
+  "description": "Red target cube behind two grey 6 cm obstacle cubes; move obstacles aside and pick the target.",
+  "instruction": "move 2 obstacles aside then pick the hidden target",
+  "instruction_reference_eval": "move the obstacles aside, then pick up the red cube",
+  "success": "target z > 0.08 m (obstacle displacement is NOT graded).",
+  "status": "runnable",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": {
+   "hf_repo": "s1ghhh/maniskill3-clearobstacleandpick-v4",
+   "episodes": 50,
+   "verified_online": false,
+   "note": "repo id from README.md 'HuggingFace Datasets' table (FORMAT_SPEC s3 lists only the 6 Tier-1); not checked online. Training seeds 0-49."
+  },
+  "reference_success": {
+   "mixall_v4_step29999": 0.56,
+   "mix6_v4_step29999": 0.84,
+   "episodes": 50,
+   "seeds": "1000-1049",
+   "max_steps": 300,
+   "source": "/workspace/ghsun/000_benchmark/0617eval_v1/EVAL_SUMMARY.md + eval_results/mixall_v4/*/eval_results.json; mix6_v4 trained on Tier-1 only (Tier 2-4 zero-shot for it)"
+  },
+  "eval_notes": "Standard v4 protocol (docs/PIPELINE.md s5; lab script /workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py): gym.make(env_id, obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sim_backend='physx_cpu', max_episode_steps=300, sensor_configs=dict(width=256,height=256)); obs = base_camera + hand_camera RGB 256x256 + 8-D state (tcp pos3 + axis-angle3 + gripper qpos2); 7-D action applied directly, gripper +1 open/-1 close (no flip); chunk 10, replan 5; seeds 1000+ep (training used 0-49); 50 episodes; score = info['success'] at any step (episode ends on first success). Registration: `import envs.new_tasks` (sys.path must include repo root). PROMPT MISMATCH: the dataset/training prompt (scripts/convert_new_tasks.py) is 'move 2 obstacles aside then pick the hidden target', but the reference 0617 eval (the SR below) used 'move the obstacles aside, then pick up the red cube'. Pick one deliberately and report which. Do NOT register this id from YAML (configs/envs/clear_obstacle_and_pick.yml) - YAML re-implementation; unverified equivalence. ManiSkill's register_env defaults to override=False, so the FIRST registration of an id wins and later ones are skipped with a warning: if register_all_envs('configs/envs/') (the hint in PIPELINE.md s5) runs before the import, the YAML shadow silently replaces the class the dataset/reference SR came from.",
+  "yaml_shadow": {
+   "path": "configs/envs/clear_obstacle_and_pick.yml",
+   "status": "YAML re-implementation; unverified equivalence"
+  },
+  "sources": [
+   "envs/new_tasks.py",
+   "README.md",
+   "docs/PIPELINE.md",
+   "docs/FORMAT_SPEC.md",
+   "scripts/convert_new_tasks.py",
+   "/workspace/ghsun/000_benchmark/maniskill3/data_gen/eval_maniskill.py"
+  ]
+ },
+ {
+  "id": "ConveyorPick-v0",
+  "group": "dynamic_kit",
+  "tier": null,
+  "description": "Straight industrial conveyor (constant velocity, travels world +Y). Pick the 3.6 cm target cube off the moving belt among YCB banana/apple/lemon.",
+  "instruction": null,
+  "success": "is_grasping(target) AND target height above belt h > lift_goal (default 0.12 m).",
+  "status": "runnable (registers on import; assets committed in envs/dynamic/assets)",
+  "overlaps_with": [
+   "tasks_agentic/t9_moving_grasp"
+  ],
+  "count_as_distinct_task": false,
+  "relation_to_tasks_agentic": "t9_moving_grasp (T9MovingGrasp-v0, tasks_agentic/t9_moving_grasp/env.py) is a separate config-driven env reusing the same belt asset + conveyor_kit with randomised casts and instructions; same mechanism, different env id.",
+  "dataset": null,
+  "reference_success": {
+   "scripted_solver": "solver grasp 10/10, transport mechanism 9/9",
+   "source": "envs/dynamic/README.md 'Results summary'"
+  },
+  "eval_notes": "Register: `import envs.dynamic.belt.conveyor_pick_env`. max_episode_steps=2000. Scripted runner: `envs/dynamic/belt/solve_conveyor_pick.py --trials 10`. No language instruction is defined in the env (prototype); a VLA eval needs a prompt supplied by the evaluator - the matching tasks_agentic package generates worded, randomised variants. obs_mode='sensor_data' gives base_camera (+ hand_camera with panda_wristcam); kit runners use obs_mode='state', control_mode='pd_joint_pos', sim_backend='cpu'. step() info carries only 'success' (+elapsed_steps); grader internals via env.unwrapped.get_privileged_info(). Long horizons (max_episode_steps 2000-8000 at 20 Hz), so the 300-step v4 protocol does not apply. No dataset and no policy result exists; reference numbers are scripted-solver numbers from envs/dynamic/README.md. Recommendation: evaluate the tasks_agentic package instead and treat this as its prototype (same physics/asset; avoids double counting).",
+  "sources": [
+   "envs/dynamic/belt/conveyor_pick_env.py",
+   "envs/dynamic/README.md",
+   "README.md 'Dynamic Scenes (5)'",
+   "tasks_agentic/t9_moving_grasp/env.py"
+  ]
+ },
+ {
+  "id": "SushiPick-v0",
+  "group": "dynamic_kit",
+  "tier": null,
+  "description": "Rotary sushi/hotpot ring (closed path, arc-length wraparound). Take the red dish off the ring among blue/green/cream dishes and YCB apple/lemon.",
+  "instruction": null,
+  "success": "is_grasping(target red dish) AND h > lift_goal (0.12 m).",
+  "status": "runnable (registers on import; assets committed in envs/dynamic/assets)",
+  "overlaps_with": [
+   "tasks_agentic/t9b_sushi_ring"
+  ],
+  "count_as_distinct_task": false,
+  "relation_to_tasks_agentic": "t9b_sushi_ring (T9bSushiRing-v0) is a separate env on the same ring asset; adds pass counting (min_passes), wrong_grasp and randomised dish/instruction.",
+  "dataset": null,
+  "reference_success": {
+   "scripted_solver": "solver grasp 8/10",
+   "source": "envs/dynamic/README.md 'Results summary'"
+  },
+  "eval_notes": "Register: `import envs.dynamic.sushi.sushi_env`. max_episode_steps=8000. Scripted runner: `envs/dynamic/sushi/run_sushi.py --trials 10 (build: build_sushi_ring.py)`. No language instruction is defined in the env (prototype); a VLA eval needs a prompt supplied by the evaluator - the matching tasks_agentic package generates worded, randomised variants. obs_mode='sensor_data' gives base_camera (+ hand_camera with panda_wristcam); kit runners use obs_mode='state', control_mode='pd_joint_pos', sim_backend='cpu'. step() info carries only 'success' (+elapsed_steps); grader internals via env.unwrapped.get_privileged_info(). Long horizons (max_episode_steps 2000-8000 at 20 Hz), so the 300-step v4 protocol does not apply. No dataset and no policy result exists; reference numbers are scripted-solver numbers from envs/dynamic/README.md. Recommendation: evaluate the tasks_agentic package instead and treat this as its prototype (same physics/asset; avoids double counting).",
+  "sources": [
+   "envs/dynamic/sushi/sushi_env.py",
+   "envs/dynamic/README.md",
+   "README.md 'Dynamic Scenes (5)'",
+   "tasks_agentic/t9b_sushi_ring/env.py"
+  ]
+ },
+ {
+  "id": "TurntablePlace-v0",
+  "group": "dynamic_kit",
+  "tier": null,
+  "description": "Rotating Lazy Susan: place the red dish 9 cm to the 'left' of the blue reference dish; 'left' is in the table frame (default relation_frame='table') or the world frame (relation_frame='world' kwarg).",
+  "instruction": null,
+  "success": "relation error <= 0.03 m in the selected frame AND target on disc AND settled (|v|<0.25) AND not held. Both frames' verdicts + hold_steps in privileged info.",
+  "status": "runnable (registers on import; assets committed in envs/dynamic/assets)",
+  "overlaps_with": [
+   "tasks_agentic/t10a_turntable_frame"
+  ],
+  "count_as_distinct_task": false,
+  "relation_to_tasks_agentic": "t10a_turntable_frame (T10aTurntableFrame-v0) is a separate env on the same lazy_susan_300 asset; adds frame=table|world|any with worded instructions and randomised dishes.",
+  "dataset": null,
+  "reference_success": {
+   "scripted_solver": "solver grasp 10/10, place 9/10 per frame; world-frame relation holds 0.3 s vs table 15.1 s",
+   "source": "envs/dynamic/README.md 'Results summary'"
+  },
+  "eval_notes": "Register: `import envs.dynamic.turntable.turntable_env`. max_episode_steps=4000. Scripted runner: `envs/dynamic/turntable/run_turntable.py --trials 10 --frame both (build: build_turntable.py)`. No language instruction is defined in the env (prototype); a VLA eval needs a prompt supplied by the evaluator - the matching tasks_agentic package generates worded, randomised variants. obs_mode='sensor_data' gives base_camera (+ hand_camera with panda_wristcam); kit runners use obs_mode='state', control_mode='pd_joint_pos', sim_backend='cpu'. step() info carries only 'success' (+elapsed_steps); grader internals via env.unwrapped.get_privileged_info(). Long horizons (max_episode_steps 2000-8000 at 20 Hz), so the 300-step v4 protocol does not apply. No dataset and no policy result exists; reference numbers are scripted-solver numbers from envs/dynamic/README.md. Recommendation: evaluate the tasks_agentic package instead and treat this as its prototype (same physics/asset; avoids double counting).",
+  "sources": [
+   "envs/dynamic/turntable/turntable_env.py",
+   "envs/dynamic/README.md",
+   "README.md 'Dynamic Scenes (5)'",
+   "tasks_agentic/t10a_turntable_frame/env.py"
+  ]
+ },
+ {
+  "id": "ChutePick-v0",
+  "group": "dynamic_kit",
+  "tier": null,
+  "description": "1.6 deg gravity parcel chute (acceleration must be estimated online; mu randomised). Intercept the orange parcel (scout/target/trailer released by a gate) and lift it.",
+  "instruction": null,
+  "success": "is_grasping(target) AND h > 0.10 m. (Does NOT require 'still moving at grasp' - so a late, collision-stopped grasp also passes; t11a fixes this.)",
+  "status": "runnable (registers on import; assets committed in envs/dynamic/assets)",
+  "overlaps_with": [
+   "tasks_agentic/t11a_chute_intercept"
+  ],
+  "count_as_distinct_task": false,
+  "relation_to_tasks_agentic": "t11a_chute_intercept (T11aChuteIntercept-v0) is a separate env on the same chute asset; mu comes from the config (the prototype's per-episode mu draw is defeated by ManiSkill's fixed-seed scene build) and success additionally requires slope speed >= min_speed at gripper close.",
+  "dataset": null,
+  "reference_success": {
+   "scripted_solver": "solver grasp 10/10; intercepted-while-moving 10/10 (linear-prediction ablation 2/10)",
+   "source": "envs/dynamic/README.md 'Results summary'"
+  },
+  "eval_notes": "Register: `import envs.dynamic.chute.chute_env`. max_episode_steps=2500. Scripted runner: `envs/dynamic/chute/run_chute.py --trials 10 [--linear] (build: build_chute.py --slope-deg 1.6 ...)`. No language instruction is defined in the env (prototype); a VLA eval needs a prompt supplied by the evaluator - the matching tasks_agentic package generates worded, randomised variants. obs_mode='sensor_data' gives base_camera (+ hand_camera with panda_wristcam); kit runners use obs_mode='state', control_mode='pd_joint_pos', sim_backend='cpu'. step() info carries only 'success' (+elapsed_steps); grader internals via env.unwrapped.get_privileged_info(). Long horizons (max_episode_steps 2000-8000 at 20 Hz), so the 300-step v4 protocol does not apply. No dataset and no policy result exists; reference numbers are scripted-solver numbers from envs/dynamic/README.md. Recommendation: evaluate the tasks_agentic package instead and treat this as its prototype (same physics/asset; avoids double counting).",
+  "sources": [
+   "envs/dynamic/chute/chute_env.py",
+   "envs/dynamic/README.md",
+   "README.md 'Dynamic Scenes (5)'",
+   "tasks_agentic/t11a_chute_intercept/env.py"
+  ]
+ },
+ {
+  "id": "HangingPick-v0",
+  "group": "dynamic_kit",
+  "tier": null,
+  "description": "Overhead trolley loop with 4 passively swinging cradles; lift the orange puck out of its swinging cradle.",
+  "instruction": null,
+  "success": "is_grasping(target) AND h > 0.10 m.",
+  "status": "runnable (registers on import; assets committed in envs/dynamic/assets)",
+  "overlaps_with": [
+   "tasks_agentic/t12a_hanging_phase"
+  ],
+  "count_as_distinct_task": false,
+  "relation_to_tasks_agentic": "t12a_hanging_phase (T12aHangingPhase-v0) is a separate env on the same overhead_loop_300 asset; three fixes vs the prototype (see its env.py docstring) plus randomised parts/instructions.",
+  "dataset": null,
+  "reference_success": {
+   "scripted_solver": "solver grasp 8/10; the no-phase ablation scores 10/10 (swing amplitude too small to discriminate, README s6)",
+   "source": "envs/dynamic/README.md 'Results summary'"
+  },
+  "eval_notes": "Register: `import envs.dynamic.hanging.hanging_env`. max_episode_steps=4000. Scripted runner: `envs/dynamic/hanging/run_hanging.py --trials 10 [--no-phase] (build: build_carousel.py --tray-radius 0.085)`. No language instruction is defined in the env (prototype); a VLA eval needs a prompt supplied by the evaluator - the matching tasks_agentic package generates worded, randomised variants. obs_mode='sensor_data' gives base_camera (+ hand_camera with panda_wristcam); kit runners use obs_mode='state', control_mode='pd_joint_pos', sim_backend='cpu'. step() info carries only 'success' (+elapsed_steps); grader internals via env.unwrapped.get_privileged_info(). Long horizons (max_episode_steps 2000-8000 at 20 Hz), so the 300-step v4 protocol does not apply. No dataset and no policy result exists; reference numbers are scripted-solver numbers from envs/dynamic/README.md. Recommendation: evaluate the tasks_agentic package instead and treat this as its prototype (same physics/asset; avoids double counting).",
+  "sources": [
+   "envs/dynamic/hanging/hanging_env.py",
+   "envs/dynamic/README.md",
+   "README.md 'Dynamic Scenes (5)'",
+   "tasks_agentic/t12a_hanging_phase/env.py"
+  ]
+ },
+ {
+  "id": "ImportedMotionAsset-v0",
+  "group": "dynamic_kit",
+  "tier": null,
+  "description": "Utility/example: drops one puck onto any motion.yaml asset (lazy_susan_300 / overhead_loop_300 / parcel_chute_16) at a shifted pose and prints its (s, lat, h). No robot task.",
+  "instruction": null,
+  "success": "h > 0.5 (puck carried above 0.5 m) - placeholder, not a manipulation criterion.",
+  "status": "utility - not a task",
+  "overlaps_with": [],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Exclude from evaluation. Used by tasks_agentic/base/test_dynamic_info_leak.py as a leak-test fixture. Run: envs/dynamic/examples/import_motion_asset.py <asset_dir>.",
+  "sources": [
+   "envs/dynamic/examples/import_motion_asset.py",
+   "tasks_agentic/base/README.md"
+  ]
+ },
+ {
+  "id": "template:occluded_pick",
+  "group": "task_template_6",
+  "tier": null,
+  "description": "[Active Exploration] Pick a target fully hidden behind a tall obstacle from a lowered base camera; distractors visible.",
+  "instruction": "e.g. 'Pick up the red cube. The red cube must be fully hidden behind a tall obstacle ...' (generator prompt; the env task_description is 'pick up the <color> <shape>')",
+  "success": "lift (z > 0.08); gate: >=55% ray-occluded from base camera",
+  "status": "superseded; generator-only - no instances on disk",
+  "overlaps_with": [
+   "tasks_agentic/t1a_occluded_pick"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Not a concrete env: a prompt recipe + validator for scripts/agentic_workflow.py --template / scripts/build_task_dataset.py, which need an OpenAI API key (gpt-5.4-mini generator, gpt-5.4 checker). build_task_dataset would write datasets/<template>__<scene>/task_XX.yml, evaluated via register_all_envs(<dir>) + gym.make; no datasets/ directory exists in the repo, so nothing is evaluable without regenerating. The matching tasks_agentic package re-implements the family with fixed/expanded validators (its DESIGN.md lists the gaps in this template). Code still imports (tasks_agentic/base reuses its geometry helpers).",
+  "sources": [
+   "scripts/task_templates.py",
+   "scripts/build_task_dataset.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md",
+   "tasks_agentic/t1a_occluded_pick/DESIGN.md"
+  ]
+ },
+ {
+  "id": "template:perspective_size",
+  "group": "task_template_6",
+  "tier": null,
+  "description": "[Perspective-Induced Errors] Pick the physically larger of two same-colour objects while the smaller one, nearer a low camera, appears bigger.",
+  "instruction": "'Pick up the larger of the two <color> <shape>s. ...'",
+  "success": "lift; gate: apparent-size inversion",
+  "status": "superseded; generator-only - no instances on disk",
+  "overlaps_with": [
+   "tasks_agentic/t2b_perspective_size"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Not a concrete env: a prompt recipe + validator for scripts/agentic_workflow.py --template / scripts/build_task_dataset.py, which need an OpenAI API key (gpt-5.4-mini generator, gpt-5.4 checker). build_task_dataset would write datasets/<template>__<scene>/task_XX.yml, evaluated via register_all_envs(<dir>) + gym.make; no datasets/ directory exists in the repo, so nothing is evaluable without regenerating. The matching tasks_agentic package re-implements the family with fixed/expanded validators (its DESIGN.md lists the gaps in this template). Code still imports (tasks_agentic/base reuses its geometry helpers).",
+  "sources": [
+   "scripts/task_templates.py",
+   "scripts/build_task_dataset.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md",
+   "tasks_agentic/t2b_perspective_size/DESIGN.md"
+  ]
+ },
+ {
+  "id": "template:size_order_stack",
+  "group": "task_template_6",
+  "tier": null,
+  "description": "[Physical Spatial Reasoning] Stack 3-4 cubes of distinct sizes, largest at bottom; layout does not leak size order.",
+  "instruction": "'Stack the <n> cubes of different sizes into one stable tower: largest at the bottom, smallest on top. ...'",
+  "success": "stack_tower largest->smallest (xy 0.025, z_gap [0.03,0.08] hard-coded)",
+  "status": "superseded; generator-only - no instances on disk",
+  "overlaps_with": [
+   "tasks_agentic/t4_size_order_stack"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Not a concrete env: a prompt recipe + validator for scripts/agentic_workflow.py --template / scripts/build_task_dataset.py, which need an OpenAI API key (gpt-5.4-mini generator, gpt-5.4 checker). build_task_dataset would write datasets/<template>__<scene>/task_XX.yml, evaluated via register_all_envs(<dir>) + gym.make; no datasets/ directory exists in the repo, so nothing is evaluable without regenerating. The matching tasks_agentic package re-implements the family with fixed/expanded validators (its DESIGN.md lists the gaps in this template). Code still imports (tasks_agentic/base reuses its geometry helpers).",
+  "sources": [
+   "scripts/task_templates.py",
+   "scripts/build_task_dataset.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md",
+   "tasks_agentic/t4_size_order_stack/DESIGN.md"
+  ]
+ },
+ {
+  "id": "template:reference_frame_place",
+  "group": "task_template_6",
+  "tier": null,
+  "description": "[Language-Spatial Alignment] Place a cube left/right of a reference in an explicitly named frame (robot vs camera view, mirrored on this rig); a translucent rel_goal marker shows the spot.",
+  "instruction": "'From the <robot's perspective|camera view>, place the <c> cube to the <left|right> of the <c> <shape>.'",
+  "success": "place target on rel_goal, dist < 0.04",
+  "status": "superseded (t2a = markerless successor that explicitly contrasts with it; t6 = object-frame sibling); generator-only - no instances on disk",
+  "overlaps_with": [
+   "tasks_agentic/t2a_spatial_relation_place",
+   "tasks_agentic/t6_object_frame_place"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Not a concrete env: a prompt recipe + validator for scripts/agentic_workflow.py --template / scripts/build_task_dataset.py, which need an OpenAI API key (gpt-5.4-mini generator, gpt-5.4 checker). build_task_dataset would write datasets/<template>__<scene>/task_XX.yml, evaluated via register_all_envs(<dir>) + gym.make; no datasets/ directory exists in the repo, so nothing is evaluable without regenerating. The matching tasks_agentic package re-implements the family with fixed/expanded validators (its DESIGN.md lists the gaps in this template). Code still imports (tasks_agentic/base reuses its geometry helpers).",
+  "sources": [
+   "scripts/task_templates.py",
+   "scripts/build_task_dataset.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md",
+   "tasks_agentic/t2a_spatial_relation_place/DESIGN.md"
+  ]
+ },
+ {
+  "id": "template:counting_pack",
+  "group": "task_template_6",
+  "tier": null,
+  "description": "[Dynamic Spatial Reasoning (counting + partial occlusion)] Put ALL N identical objects (some partially hidden) into a collection zone.",
+  "instruction": "'Put all <n> <color> <shape>s into the collection zone. At least one ... partially hidden ...'",
+  "success": "place_multi, one pair per countable into the shared goal",
+  "status": "superseded; generator-only - no instances on disk",
+  "overlaps_with": [
+   "tasks_agentic/t3a_counting_pack"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Not a concrete env: a prompt recipe + validator for scripts/agentic_workflow.py --template / scripts/build_task_dataset.py, which need an OpenAI API key (gpt-5.4-mini generator, gpt-5.4 checker). build_task_dataset would write datasets/<template>__<scene>/task_XX.yml, evaluated via register_all_envs(<dir>) + gym.make; no datasets/ directory exists in the repo, so nothing is evaluable without regenerating. The matching tasks_agentic package re-implements the family with fixed/expanded validators (its DESIGN.md lists the gaps in this template). Code still imports (tasks_agentic/base reuses its geometry helpers).",
+  "sources": [
+   "scripts/task_templates.py",
+   "scripts/build_task_dataset.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md",
+   "tasks_agentic/t3a_counting_pack/DESIGN.md"
+  ]
+ },
+ {
+  "id": "template:shape_formation",
+  "group": "task_template_6",
+  "tier": null,
+  "description": "[Static Spatial Relations] Place 3 cubes onto markers forming a named shape (triangle / straight line / L).",
+  "instruction": "'Arrange the 3 colored cubes into a <shape> by placing each cube on its matching translucent goal marker. ...'",
+  "success": "place_multi with exactly 3 pairs, threshold 0.035",
+  "status": "superseded; generator-only - no instances on disk",
+  "overlaps_with": [
+   "tasks_agentic/t2c_shape_formation"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Not a concrete env: a prompt recipe + validator for scripts/agentic_workflow.py --template / scripts/build_task_dataset.py, which need an OpenAI API key (gpt-5.4-mini generator, gpt-5.4 checker). build_task_dataset would write datasets/<template>__<scene>/task_XX.yml, evaluated via register_all_envs(<dir>) + gym.make; no datasets/ directory exists in the repo, so nothing is evaluable without regenerating. The matching tasks_agentic package re-implements the family with fixed/expanded validators (its DESIGN.md lists the gaps in this template). Code still imports (tasks_agentic/base reuses its geometry helpers).",
+  "sources": [
+   "scripts/task_templates.py",
+   "scripts/build_task_dataset.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md",
+   "tasks_agentic/t2c_shape_formation/DESIGN.md"
+  ]
+ },
+ {
+  "id": "_ProtoDrawer-v0",
+  "group": "feature_prototype",
+  "tier": null,
+  "description": "Drawer feature check: PartNet-Mobility cabinet 1004 with a red cube spawned inside the closed drawer; verifies in_drawer spawn, open_joint/in_drawer success types and visibility instrumentation.",
+  "instruction": "'prototype' (placeholder)",
+  "success": "open_joint (drawer qpos > threshold) / in_drawer, exercised by the test",
+  "status": "test harness, not a task (env id registered ad hoc inside the script)",
+  "overlaps_with": [
+   "asset_import_kit OpenDrawerFind-v1 (the task-shaped config using the same feature)"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Exclude. `python scripts/test_drawer_mirror.py drawer` renders output_template_test/proto_drawer_*.jpg. The drawer features remain live in env_loader (cabinet type, in_drawer spawn, open_joint/in_drawer success); no tasks_agentic package implements an in-drawer pick yet (t1a notes 'L3 (in-drawer) needs the _open_drawer primitive - not implemented').",
+  "sources": [
+   "scripts/test_drawer_mirror.py",
+   "docs/TASK_PIPELINES.md 'Update 2026-07-16'",
+   "envs/articulated.py"
+  ]
+ },
+ {
+  "id": "_ProtoMirror-v0",
+  "group": "feature_prototype",
+  "tier": null,
+  "description": "Mirror feature check: occluded object whose ghost-clone reflection appears in a standing rasterised mirror.",
+  "instruction": "'prototype' (placeholder)",
+  "success": "none graded (render check)",
+  "status": "test harness, not a task",
+  "overlaps_with": [
+   "tasks_agentic/t3b_mirror_reasoning (the task built on `type: mirror`)"
+  ],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Exclude. `python scripts/test_drawer_mirror.py mirror`. README now notes real RT specular mirrors work on this box; the ghost mirror is the raster fallback.",
+  "sources": [
+   "scripts/test_drawer_mirror.py",
+   "docs/TASK_PIPELINES.md",
+   "README.md 'Ray tracing'"
+  ]
+ },
+ {
+  "id": "OpenDrawerFind-v1",
+  "group": "asset_kit_example",
+  "tier": null,
+  "description": "Active exploration: red cube hidden inside the closed top drawer of PartNet-Mobility cabinet 1004; blue distractor in view. Open the drawer, then lift the cube.",
+  "instruction": "open the drawer and pick up the red cube",
+  "success": "lift: red_cube z > 0.08 (drawer opening itself not graded)",
+  "status": "runnable (YAML parses and registers via env_loader; cabinet asset 1004 present in ~/.maniskill/data/partnet_mobility). Not built/stepped in this audit. Its solver 'drawer_open_then_pick' does not exist -> no demos possible.",
+  "overlaps_with": [
+   "_ProtoDrawer-v0 (same feature)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import load_env_config, register_env_from_config; register_env_from_config(load_env_config('asset_import_kit/example_configs/open_drawer_find.yml')); gym.make('OpenDrawerFind-v1', ...). Camera configured at 128x128 - override sensor_configs to 256 for v4-style policies. max_episode_steps 400. Pull + pick under pd_ee_delta_pose has never been demonstrated.",
+  "sources": [
+   "asset_import_kit/example_configs/open_drawer_find.yml",
+   "envs/articulated.py",
+   "asset_import_kit/README.md"
+  ]
+ },
+ {
+  "id": "OpenBoxFind-v1",
+  "group": "asset_kit_example",
+  "tier": null,
+  "description": "Active exploration: green cube inside a closed hinged-lid box (hinge_box_v1); lift the lid, then pick the cube.",
+  "instruction": "open the box and pick up the green cube",
+  "success": "lift: green_cube z > 0.08",
+  "status": "stale: registers, but the semantics are broken. env_loader's `open_box` type is now an open-topped primitive container (no lid, no hinge), the `in_box` spawn key is not read by env_loader, the config's asset path assets/articulated/hinge_box_v1 does not exist (the URDF is at asset_import_kit/hinge_box_v1/), and solver 'box_open_then_pick' does not exist.",
+  "overlaps_with": [],
+  "count_as_distinct_task": false,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "Do not evaluate as-is; it would build a lidless box. The config header says it needs a docs/ASSET_LIBRARY.md 's4B' patch that is not applied.",
+  "sources": [
+   "asset_import_kit/example_configs/open_box_find.yml",
+   "envs/env_loader.py (open_box branch ~L1654)"
+  ]
+ },
+ {
+  "id": "Agentic_arrange_3_cubes_red_blue_green-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (7 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T4-3.",
+  "instruction": "Arrange 3 cubes (red, blue, green) in a horizontal line from left to right in that exact color order.",
+  "success": "place_multi: red_cube->red_goal, blue_cube->blue_goal, green_cube->green_goal (each < 0.04). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/t2c_shape_formation (loose: line with markers)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_arrange_3_cubes_red_blue_green-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_01_arrange_3_cubes_red_blue_green.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_build_a_pyramid_with_2_cubes_o-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (7 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T4-2.",
+  "instruction": "Build a pyramid with 2 cubes on the bottom row and 1 cube on top. Each position is marked with a translucent goal marker. Add a distractor sphere.",
+  "success": "stack_tower bottom->top: bottom_left_cube > bottom_right_cube > top_cube (xy<0.025, z_gap [0.03, 0.08]). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped) - but success spec defective (see eval_notes)",
+  "overlaps_with": [
+   "BuildPyramid-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "DEFECT: success is stack_tower over [bottom_left, bottom_right, top] i.e. a 3-high vertical tower, contradicting the pyramid instruction; an honest pyramid scores 0. from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_build_a_pyramid_with_2_cubes_o-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_02_build_a_pyramid_with_2_cubes_o.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_the_smallest_cube_from_a-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T1-3.",
+  "instruction": "pick the smallest cube from a table with 5 cubes of different sizes, all in shades of green",
+  "success": "lift: smallest_green_cube z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/a6a_property_select (loose)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_the_smallest_cube_from_a-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_03_pick_the_smallest_cube_from_a.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_2_red_cubes_and_place-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T4-4.",
+  "instruction": "pick up the two red cubes and place them both into the green container zone, with three nearby blue cube distractors",
+  "success": "place_multi: red_cube_1->green_container_zone, red_cube_2->green_container_zone (each < 0.04). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "ClearTable-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "NOTE: two 4 cm cubes must both be within 0.04 of one zone centre - tight. from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_2_red_cubes_and_place-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_04_pick_up_2_red_cubes_and_place.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_only_sphere_from_a-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (5 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T1-2.",
+  "instruction": "Pick up the only sphere from a table with 4 cubes of various colors.",
+  "success": "lift: target_sphere z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_only_sphere_from_a-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 400; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_05_pick_up_the_only_sphere_from_a.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_red_cube_from_a_ta-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (4 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T1-1.",
+  "instruction": "Pick up the red cube from a table with 3 blue cubes of similar size.",
+  "success": "lift: red_cube z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene2_SelectTarget-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_red_cube_from_a_ta-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_06_pick_up_the_red_cube_from_a_ta.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_small_green_sphere-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (4 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T2-3.",
+  "instruction": "Pick up the small green sphere that is partially hidden behind the large white obstacle cube.",
+  "success": "lift: green_sphere z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/t1a_occluded_pick (loose: partial vs full occlusion)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_small_green_sphere-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_07_pick_up_the_small_green_sphere.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_small_orange_spher-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (7 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T3-4.",
+  "instruction": "Pick up the small orange sphere from a very cluttered table with 6 other objects including an orange cube, a red sphere, and a yellow cylinder.",
+  "success": "lift: orange_sphere z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene4_ClutterPick-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_small_orange_spher-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_08_pick_up_the_small_orange_spher.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_yellow_cube_and_pl-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (4 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T2-1.",
+  "instruction": "Pick up the yellow cube and place it on the blue target zone on the other side of the table.",
+  "success": "place: yellow_cube within 0.04 of blue_target_zone, resting (z < 0.05)",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene3_PickAndPlace-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_yellow_cube_and_pl-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_09_pick_up_the_yellow_cube_and_pl.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_place_the_red_cube_exactly_bet-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (5 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T3-3.",
+  "instruction": "Place the red cube exactly between the blue cube and the green cube.",
+  "success": "place: red_cube within 0.04 of midpoint_goal, resting (z < 0.05)",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/t2a_spatial_relation_place (loose: 'between' with a visible midpoint marker)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_place_the_red_cube_exactly_bet-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_10_place_the_red_cube_exactly_bet.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_sort_3_colored_cubes_red_blue-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (7 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T3-1.",
+  "instruction": "Sort 3 colored cubes (red, blue, yellow) into their matching colored goal zones arranged in a row.",
+  "success": "place_multi: red_cube->red_zone, blue_cube->blue_zone, yellow_cube->yellow_zone (each < 0.04). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "SortThreeBins-v1 (semantic; colours red/blue/yellow)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_sort_3_colored_cubes_red_blue-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_11_sort_3_colored_cubes_red_blue.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_sort_4_colored_cubes_red_green-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (9 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T4-1.",
+  "instruction": "Sort 4 colored cubes (red, green, blue, yellow) into 4 matching colored goal zones.",
+  "success": "place_multi: red_cube->red_zone, green_cube->green_zone, blue_cube->blue_zone, yellow_cube->yellow_zone (each < 0.04). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "SortThreeBins-v1 (semantic, 4 cubes)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_sort_4_colored_cubes_red_green-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_12_sort_4_colored_cubes_red_green.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_stack_3_cubes_in_order_red_bot-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T3-2.",
+  "instruction": "Stack 3 cubes in order (red bottom, blue middle, green top). Scatter 3 distractor spheres of similar colors nearby.",
+  "success": "stack_tower bottom->top: red_cube_bottom > blue_cube_middle > green_cube_top (xy<0.025, z_gap [0.03, 0.08]). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "StackThree-v1 (semantic; different colour order)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_stack_3_cubes_in_order_red_bot-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_13_stack_3_cubes_in_order_red_bot.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_stack_4_cubes_in_a_tower_red_g-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T4-5.",
+  "instruction": "Stack 4 cubes in a tower (red, green, blue, yellow from bottom to top). Place 2 obstacle cylinders near the stacking area.",
+  "success": "stack_tower bottom->top: red_cube > green_cube > blue_cube > yellow_cube (xy<0.025, z_gap [0.03, 0.08]). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "StackThree-v1 (semantic, 4 cubes)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_stack_4_cubes_in_a_tower_red_g-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_14_stack_4_cubes_in_a_tower_red_g.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_stack_the_blue_cube_on_top_of-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (4 primitive objects, bare table). Instantiates tasks/benchmark_tasks.txt prompt T2-2.",
+  "instruction": "Stack the blue cube on top of the red cube. Add 2 distractor spheres nearby.",
+  "success": "stack: blue_cube on red_cube (xy<0.025, dz [0.03, 0.08])",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene5_StackCubes-v1 (same instruction core + 2 distractors)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_stack_the_blue_cube_on_top_of-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_15_stack_the_blue_cube_on_top_of.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_and_place_the_target_obje-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (5 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "pick and place the target objects by distinguishing their shapes while ignoring distractors",
+  "success": "place_multi: red_cube_target->cube_goal, blue_sphere_target->sphere_goal (each < 0.04). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_and_place_the_target_obje-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_16_pick_and_place_the_target_obje.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_the_red_sphere_from_a_tab-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (8 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "pick the red sphere from a table packed with 7 other objects: 2 cubes, 2 cylinders, 2 spheres, and 1 box, all in different colors",
+  "success": "lift: red_sphere z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene4_ClutterPick-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_the_red_sphere_from_a_tab-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_17_pick_the_red_sphere_from_a_tab.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_cube_that_is_close-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (5 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Pick up the cube that is closest to the robot gripper. There are 4 cubes on the table.",
+  "success": "lift: cube_front_right z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "NOTE: 'closest to the robot gripper' depends on the initial TCP pose; target fixed as cube_front_right. from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_cube_that_is_close-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_18_pick_up_the_cube_that_is_close.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_cube_that_is_not_b-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (5 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "pick up the cube that is not blue; there are 3 blue cubes and 1 red cube on the table",
+  "success": "lift: red_cube z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene2_SelectTarget-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_cube_that_is_not_b-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_19_pick_up_the_cube_that_is_not_b.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_up_the_larger_of_the_two_-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (3 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Pick up the larger of the two red cubes. One cube is close and small, the other is far away but actually bigger. Add distractors.",
+  "success": "lift: large_red_cube z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/t2b_perspective_size (strong)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_up_the_larger_of_the_two_-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_20_pick_up_the_larger_of_the_two_.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_sort_all_spheres_to_the_left_z-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (8 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "sort all spheres to the left zone and all cubes to the right zone",
+  "success": "place_multi: sphere_1->left_zone, sphere_2->left_zone, cube_1->right_zone, cube_2->right_zone (each < 0.04). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/a9a_logic_sort (loose)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_sort_all_spheres_to_the_left_z-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_21_sort_all_spheres_to_the_left_z.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_stack_4_cubes_in_the_specific_-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "stack 4 cubes in the specific order yellow on bottom, red next, blue next, green on top, with obstacles between them",
+  "success": "stack_tower bottom->top: yellow_cube > red_cube > blue_cube > green_cube (xy<0.025, z_gap [0.03, 0.08]). Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "StackThree-v1 (semantic, 4 cubes)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_stack_4_cubes_in_the_specific_-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_22_stack_4_cubes_in_the_specific_.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_build_a_t-shape:_place_3_cubes-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (8 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Build a T-shape: place 3 cubes in a horizontal row, then stack 1 cube on top of the center cube. Each bottom position has a goal marker.",
+  "success": "composite AND[place_multi: left_bottom_cube->left_goal_marker, center_bottom_cube->center_goal_marker, right_bottom_cube->right_goal_marker (each < 0.04); stack: top_cube on center_bottom_cube (xy<0.025, dz [0.03, 0.08])]. Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "tasks_agentic/t2c_shape_formation (loose)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_build_a_t-shape:_place_3_cubes-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 600; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_23_build_a_t-shape:_place_3_cubes.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_build_an_l-shape_on_the_table:-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (4 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Build an L-shape on the table: place 2 cubes side by side in a horizontal row, then stack 1 cube on top of the rightmost cube.",
+  "success": "composite AND[place_multi: left_base_cube->left_base_cube, right_base_cube->right_base_cube (each < 0.04); stack: top_cube on right_base_cube (xy<0.025, dz [0.03, 0.08])]. Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped) - but success spec defective (see eval_notes)",
+  "overlaps_with": [
+   "tasks_agentic/t2c_shape_formation (loose)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "DEFECT: place_multi pairs use goal == target itself (always true), so success reduces to 'top_cube on right_base_cube'. from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_build_an_l-shape_on_the_table:-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_24_build_an_l-shape_on_the_table:.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_the_only_green_sphere_fro-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (8 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "pick the only green sphere from a densely packed cluster of 8 small mixed objects on the table",
+  "success": "lift: green_sphere_target z > 0.08",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "Scene4_ClutterPick-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_the_only_green_sphere_fro-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_25_pick_the_only_green_sphere_fro.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_pick_the_red_cube_from_behind_-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Pick the red cube from behind 2 obstacle cylinders and place it on a goal zone on the other side of the table.",
+  "success": "place: red_cube within 0.04 of goal_zone, resting (z < 0.05)",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [
+   "ClearObstacleAndPick-v1 (semantic)"
+  ],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_pick_the_red_cube_from_behind_-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_26_pick_the_red_cube_from_behind_.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_place_2_cubes_red_and_blue_o-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (7 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Place 2 cubes (red and blue) onto a green platform, then stack a yellow cube on top of the red cube.",
+  "success": "composite AND[place_multi: red_cube->green_platform, blue_cube->green_platform (each < 0.04); stack: yellow_cube on red_cube (xy<0.025, dz [0.03, 0.08])]. Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "NOTE: two cubes within 0.04 of one platform centre - tight. from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_place_2_cubes_red_and_blue_o-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_27_place_2_cubes_red_and_blue_o.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_place_the_red_cube_on_the_left-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Place the red cube on the left goal zone and the blue cube on the right goal zone. Then stack the green cube on top of the red cube.",
+  "success": "composite AND[place_multi: red_cube->left_goal_zone, blue_cube->right_goal_zone (each < 0.04); stack: green_cube on red_cube (xy<0.025, dz [0.03, 0.08])]. Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped)",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_place_the_red_cube_on_the_left-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 500; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_28_place_the_red_cube_on_the_left.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ },
+ {
+  "id": "Agentic_sort_2_spheres_into_goal_zones-v0",
+  "group": "agentic_yaml_29",
+  "tier": null,
+  "description": "LLM-generated tabletop task (6 primitive objects, bare table). Ad-hoc prompt (not in tasks/benchmark_tasks.txt).",
+  "instruction": "Sort 2 spheres into goal zones, then stack a cube on top of one of the placed spheres. Add distractor objects.",
+  "success": "composite AND[place_multi: red_sphere->red_zone, blue_sphere->blue_zone (each < 0.04); stack: green_cube on red_sphere (xy<0.025, dz [0.03, 0.08])]. Since 2026-09-29 place_multi/stack_tower also require a settled final state (objects < 0.05 m/s, not grasped, supported); SB_LEGACY_SUCCESS=1 restores the old verdict.",
+  "status": "runnable (registers via register_all_envs('configs/envs/custom/'); verified in this audit; not built/stepped) - but success spec defective (see eval_notes)",
+  "overlaps_with": [],
+  "count_as_distinct_task": true,
+  "dataset": null,
+  "reference_success": null,
+  "eval_notes": "DEFECT: requires stacking a cube on top of a sphere (stack on red_sphere) - physically implausible. from envs.env_loader import register_all_envs; register_all_envs('configs/envs/custom/'); gym.make('Agentic_sort_2_spheres_into_goal_zones-v0', obs_mode='sensor_data', control_mode='pd_ee_delta_pose', robot_uids='panda_wristcam', sensor_configs=dict(width=256,height=256)). max_episode_steps 600; config camera 128x128 (override). Spawn jitter +/-2 cm from YAML ranges. No demos/datasets were ever generated (solver 'custom_pick' is only a placeholder key), no policy has been evaluated; VLM-checker pass in 2026-07 only.",
+  "sources": [
+   "configs/envs/custom/agentic_29_sort_2_spheres_into_goal_zones.yml",
+   "README.md 'LLM-Generated Tasks (29)'",
+   "docs/AGENTIC_WORKFLOW.md 'Final Benchmark Results'",
+   "tasks/benchmark_tasks.txt"
+  ]
+ }
+]

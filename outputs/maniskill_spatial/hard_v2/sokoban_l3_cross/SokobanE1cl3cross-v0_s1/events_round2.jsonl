@@ -1,0 +1,12 @@
+{"t_monotonic": 0.00011652987450361252, "sim_time": 15.8, "phase": "above_up_pad", "kind": "phase_start", "data": {"target": [0.5, 0.0, 0.1]}}
+{"t_monotonic": 0.8982971566729248, "sim_time": 17.6, "phase": "above_up_pad", "kind": "phase_end", "data": {"reached": true, "steps": 36, "stalled": false}}
+{"t_monotonic": 1.2553841629996896, "sim_time": 18.35, "phase": "above_up_pad", "kind": "gripper", "data": {"close": true, "width_m": 0.0}}
+{"t_monotonic": 1.2554231230169535, "sim_time": 18.35, "phase": "probe_a", "kind": "phase_start", "data": {"target": [0.49, 0.0, 0.03]}}
+{"t_monotonic": 1.7695385389961302, "sim_time": 19.35, "phase": "probe_a", "kind": "phase_end", "data": {"reached": false, "steps": 20, "stalled": true}}
+{"t_monotonic": 1.7701620268635452, "sim_time": 19.35, "phase": "lift_a", "kind": "phase_start", "data": {"target": [0.49, 0.0, 0.06]}}
+{"t_monotonic": 1.7981942989863455, "sim_time": 19.400000000000002, "phase": "lift_a", "kind": "phase_end", "data": {"reached": true, "steps": 1, "stalled": false}}
+{"t_monotonic": 1.7988440180197358, "sim_time": 19.400000000000002, "phase": "probe_b", "kind": "phase_start", "data": {"target": [0.508, 0.0, 0.03]}}
+{"t_monotonic": 2.2978419698774815, "sim_time": 20.400000000000002, "phase": "probe_b", "kind": "phase_end", "data": {"reached": false, "steps": 20, "stalled": true}}
+{"t_monotonic": 2.298642278648913, "sim_time": 20.400000000000002, "phase": "retreat", "kind": "phase_start", "data": {"target": [0.508, 0.0, 0.12]}}
+{"t_monotonic": 2.491232752799988, "sim_time": 20.8, "phase": "retreat", "kind": "phase_end", "data": {"reached": true, "steps": 8, "stalled": false}}
+{"t_monotonic": 2.823398538865149, "sim_time": 21.55, "phase": "retreat", "kind": "gripper", "data": {"close": false, "width_m": 0.0799550712108612}}

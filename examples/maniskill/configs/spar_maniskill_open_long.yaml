@@ -1,0 +1,20 @@
+# Open-vocabulary agent for long-horizon puzzles (Hanoi N=3/4, Klotski L3, Sokoban L3-L7). Same method as
+# spar_maniskill_open_claude_code.yaml; only the program limits are raised: the defaults (3 rounds x 24 waypoints)
+# cap an episode at about 10 pick-and-place moves, below Hanoi N=4's optimum of 15. The task's own step budget
+# (run_episode.py --max-steps) still bounds every episode.
+method_id: spar_open_claude_code_maniskill_long
+agent:
+  planner:
+    kind: claude_code
+    model: claude-opus-5-5   # pinned id
+    cli_path: /root/.local/bin/claude
+    local_work_dir: /tmp/spar_agent_io
+    timeout_s: 1200
+open_agent:
+  enabled: true
+  max_rounds: 6
+  max_waypoints: 48
+perception:
+  view_dir_xy: [-1.0, 0.0]
+skills_config: configs/skills/pick_place.yaml
+robot_config: examples/maniskill/configs/maniskill_panda.yaml

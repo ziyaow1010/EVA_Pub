@@ -1,0 +1,2 @@
+{"episode_id": "K5pushl1_trivial-v0_s0", "seed": 0, "success": false, "failure_category": "verification_error_or_unknown", "claimed_success": true, "sim_steps": 277, "n_attempts": 2}
+{"episode_id": "K5pushl1_trivial-v0_s1", "seed": 1, "success": false, "failure_category": "verification_error_or_unknown", "claimed_success": true, "sim_steps": 93, "n_attempts": 1}

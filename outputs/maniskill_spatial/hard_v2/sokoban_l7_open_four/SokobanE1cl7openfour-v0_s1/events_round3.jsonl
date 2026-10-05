@@ -1,0 +1,16 @@
+{"t_monotonic": 6.47599808871746e-05, "sim_time": 23.450000000000003, "phase": "hover_block", "kind": "phase_start", "data": {"target": [0.589, 0.026, 0.1]}}
+{"t_monotonic": 0.8370802821591496, "sim_time": 25.05, "phase": "hover_block", "kind": "phase_end", "data": {"reached": true, "steps": 32, "stalled": false}}
+{"t_monotonic": 0.83810491906479, "sim_time": 25.05, "phase": "grip_block", "kind": "phase_start", "data": {"target": [0.589, 0.026, 0.035]}}
+{"t_monotonic": 1.0662061660550535, "sim_time": 25.5, "phase": "grip_block", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 1.4339479100890458, "sim_time": 26.25, "phase": "grip_block", "kind": "gripper", "data": {"close": true, "width_m": 0.009172257035970688}}
+{"t_monotonic": 1.433989489916712, "sim_time": 26.25, "phase": "lift_block", "kind": "phase_start", "data": {"target": [0.589, 0.035, 0.1]}}
+{"t_monotonic": 1.5828880527988076, "sim_time": 26.55, "phase": "lift_block", "kind": "phase_end", "data": {"reached": true, "steps": 6, "stalled": false}}
+{"t_monotonic": 1.583597140852362, "sim_time": 26.55, "phase": "carry_behind", "kind": "phase_start", "data": {"target": [0.5, 0.047, 0.1]}}
+{"t_monotonic": 1.8460778230801225, "sim_time": 27.05, "phase": "carry_behind", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}
+{"t_monotonic": 1.846698661800474, "sim_time": 27.05, "phase": "place_behind", "kind": "phase_start", "data": {"target": [0.5, 0.047, 0.035]}}
+{"t_monotonic": 2.0666042999364436, "sim_time": 27.5, "phase": "place_behind", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 2.0672836690209806, "sim_time": 27.5, "phase": "drive_crate", "kind": "phase_start", "data": {"target": [0.56, 0.047, 0.035]}}
+{"t_monotonic": 2.2902667690068483, "sim_time": 27.950000000000003, "phase": "drive_crate", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 2.655523540917784, "sim_time": 28.700000000000003, "phase": "drive_crate", "kind": "gripper", "data": {"close": false, "width_m": 0.07996007800102234}}
+{"t_monotonic": 2.655569341033697, "sim_time": 28.700000000000003, "phase": "lift_clear", "kind": "phase_start", "data": {"target": [0.56, 0.047, 0.13]}}
+{"t_monotonic": 2.898514525964856, "sim_time": 29.200000000000003, "phase": "lift_clear", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}

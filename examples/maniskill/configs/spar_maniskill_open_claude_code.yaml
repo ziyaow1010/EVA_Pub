@@ -1,0 +1,19 @@
+# Open-vocabulary agent (spar.open) on ManiSkill3: the model marks points, gets measured 3D geometry and writes the
+# waypoint program itself. For tasks that are not one pick-and-place (pushing, drawers, stacking several objects).
+method_id: spar_open_claude_code_maniskill
+agent:
+  planner:
+    kind: claude_code
+    model: claude-opus-5-5   # pinned id (the alias "opus" moves with the CLI)
+    cli_path: /root/.local/bin/claude
+    local_work_dir: /tmp/spar_agent_io
+open_agent:
+  enabled: true
+  max_rounds: 3
+perception:
+  view_dir_xy: [-1.0, 0.0]
+skills_config: configs/skills/pick_place.yaml
+robot_config: examples/maniskill/configs/maniskill_panda.yaml
+benchmark:
+  maniskill:
+    max_steps: 600

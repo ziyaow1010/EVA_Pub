@@ -1,0 +1,40 @@
+{"t_monotonic": 0.00013840990141034126, "sim_time": 10.75, "phase": "above_green", "kind": "phase_start", "data": {"target": [0.687, -0.107, 0.12]}}
+{"t_monotonic": 0.5885660056956112, "sim_time": 11.75, "phase": "above_green", "kind": "phase_end", "data": {"reached": true, "steps": 20, "stalled": false}}
+{"t_monotonic": 0.5891884248703718, "sim_time": 11.75, "phase": "grip_green", "kind": "phase_start", "data": {"target": [0.687, -0.107, 0.05]}}
+{"t_monotonic": 0.883586831856519, "sim_time": 12.3, "phase": "grip_green", "kind": "phase_end", "data": {"reached": true, "steps": 11, "stalled": false}}
+{"t_monotonic": 1.2801947826519608, "sim_time": 13.05, "phase": "grip_green", "kind": "gripper", "data": {"close": true, "width_m": 0.013930524699389935}}
+{"t_monotonic": 1.2802555528469384, "sim_time": 13.05, "phase": "slide_green_-x", "kind": "phase_start", "data": {"target": [0.549, -0.107, 0.05]}}
+{"t_monotonic": 1.8323416467756033, "sim_time": 14.0, "phase": "slide_green_-x", "kind": "phase_end", "data": {"reached": true, "steps": 19, "stalled": false}}
+{"t_monotonic": 2.2312335819005966, "sim_time": 14.75, "phase": "slide_green_-x", "kind": "gripper", "data": {"close": false, "width_m": 0.07996289432048798}}
+{"t_monotonic": 2.231274030636996, "sim_time": 14.75, "phase": "lift_green", "kind": "phase_start", "data": {"target": [0.549, -0.107, 0.12]}}
+{"t_monotonic": 2.4188703768886626, "sim_time": 15.100000000000001, "phase": "lift_green", "kind": "phase_end", "data": {"reached": true, "steps": 7, "stalled": false}}
+{"t_monotonic": 2.4194820458069444, "sim_time": 15.100000000000001, "phase": "above_y9", "kind": "phase_start", "data": {"target": [0.652, -0.038, 0.12]}}
+{"t_monotonic": 2.781168610788882, "sim_time": 15.8, "phase": "above_y9", "kind": "phase_end", "data": {"reached": true, "steps": 14, "stalled": false}}
+{"t_monotonic": 2.78172106994316, "sim_time": 15.8, "phase": "grip_y9", "kind": "phase_start", "data": {"target": [0.652, -0.038, 0.05]}}
+{"t_monotonic": 3.0460853199474514, "sim_time": 16.3, "phase": "grip_y9", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}
+{"t_monotonic": 3.448785404674709, "sim_time": 17.05, "phase": "grip_y9", "kind": "gripper", "data": {"close": true, "width_m": 0.013541417196393013}}
+{"t_monotonic": 3.44882685597986, "sim_time": 17.05, "phase": "slide_y9_-x", "kind": "phase_start", "data": {"target": [0.583, -0.038, 0.05]}}
+{"t_monotonic": 3.7219752040691674, "sim_time": 17.55, "phase": "slide_y9_-x", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}
+{"t_monotonic": 4.115576471667737, "sim_time": 18.3, "phase": "slide_y9_-x", "kind": "gripper", "data": {"close": false, "width_m": 0.07996266335248947}}
+{"t_monotonic": 4.115619411692023, "sim_time": 18.3, "phase": "lift_y9", "kind": "phase_start", "data": {"target": [0.583, -0.038, 0.12]}}
+{"t_monotonic": 4.30037180474028, "sim_time": 18.650000000000002, "phase": "lift_y9", "kind": "phase_end", "data": {"reached": true, "steps": 7, "stalled": false}}
+{"t_monotonic": 4.300995922647417, "sim_time": 18.650000000000002, "phase": "above_blue", "kind": "phase_start", "data": {"target": [0.652, 0.066, 0.12]}}
+{"t_monotonic": 5.183496557641774, "sim_time": 20.400000000000002, "phase": "above_blue", "kind": "phase_end", "data": {"reached": true, "steps": 35, "stalled": false}}
+{"t_monotonic": 5.184045816771686, "sim_time": 20.400000000000002, "phase": "grip_blue", "kind": "phase_start", "data": {"target": [0.652, 0.066, 0.05]}}
+{"t_monotonic": 5.437844312749803, "sim_time": 20.900000000000002, "phase": "grip_blue", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}
+{"t_monotonic": 5.815336029976606, "sim_time": 21.650000000000002, "phase": "grip_blue", "kind": "gripper", "data": {"close": true, "width_m": 0.013894643634557724}}
+{"t_monotonic": 5.815414488781244, "sim_time": 21.650000000000002, "phase": "slide_blue_-y", "kind": "phase_start", "data": {"target": [0.652, -0.072, 0.05]}}
+{"t_monotonic": 6.3146468908526, "sim_time": 22.6, "phase": "slide_blue_-y", "kind": "phase_end", "data": {"reached": true, "steps": 19, "stalled": false}}
+{"t_monotonic": 6.695663468912244, "sim_time": 23.35, "phase": "slide_blue_-y", "kind": "gripper", "data": {"close": false, "width_m": 0.07996286451816559}}
+{"t_monotonic": 6.695700988639146, "sim_time": 23.35, "phase": "lift_blue", "kind": "phase_start", "data": {"target": [0.652, -0.072, 0.12]}}
+{"t_monotonic": 6.87108281487599, "sim_time": 23.700000000000003, "phase": "lift_blue", "kind": "phase_end", "data": {"reached": true, "steps": 7, "stalled": false}}
+{"t_monotonic": 6.871613604016602, "sim_time": 23.700000000000003, "phase": "above_red", "kind": "phase_start", "data": {"target": [0.549, 0.062, 0.12]}}
+{"t_monotonic": 7.759571314789355, "sim_time": 25.5, "phase": "above_red", "kind": "phase_end", "data": {"reached": true, "steps": 36, "stalled": false}}
+{"t_monotonic": 7.760122813750058, "sim_time": 25.5, "phase": "grip_red", "kind": "phase_start", "data": {"target": [0.549, 0.062, 0.05]}}
+{"t_monotonic": 8.00378134381026, "sim_time": 26.0, "phase": "grip_red", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}
+{"t_monotonic": 8.36777389375493, "sim_time": 26.75, "phase": "grip_red", "kind": "gripper", "data": {"close": true, "width_m": 0.014042492024600506}}
+{"t_monotonic": 8.367808273993433, "sim_time": 26.75, "phase": "slide_red_+x", "kind": "phase_start", "data": {"target": [0.618, 0.062, 0.05]}}
+{"t_monotonic": 8.63014268875122, "sim_time": 27.25, "phase": "slide_red_+x", "kind": "phase_end", "data": {"reached": true, "steps": 10, "stalled": false}}
+{"t_monotonic": 9.008582752663642, "sim_time": 28.0, "phase": "slide_red_+x", "kind": "gripper", "data": {"close": false, "width_m": 0.07996293157339096}}
+{"t_monotonic": 9.008622212801129, "sim_time": 28.0, "phase": "lift_red", "kind": "phase_start", "data": {"target": [0.618, 0.062, 0.12]}}
+{"t_monotonic": 9.186009414028376, "sim_time": 28.35, "phase": "lift_red", "kind": "phase_end", "data": {"reached": true, "steps": 7, "stalled": false}}

@@ -1,0 +1,2 @@
+outputs/maniskill_spatial/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
+outputs/maniskill_spatial/**/*.npz filter=lfs diff=lfs merge=lfs -text

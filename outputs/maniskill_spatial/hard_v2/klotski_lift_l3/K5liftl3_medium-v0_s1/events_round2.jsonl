@@ -1,0 +1,2 @@
+{"t_monotonic": 0.0001477990299463272, "sim_time": 21.5, "phase": "above_high_edge", "kind": "phase_start", "data": {"target": [0.39, 0.056, 0.16]}}
+{"t_monotonic": 0.8276570411399007, "sim_time": 23.0, "phase": "above_high_edge", "kind": "phase_end", "data": {"reached": false, "steps": 30, "stalled": true}}

@@ -1,0 +1,66 @@
+# Example task in the maniskill3-spatial-benchmark YAML format: one target, one distractor, a 3 cm platform.
+# Used by docs/eval_on_maniskill.md to validate the SPAR <-> ManiSkill adapter.
+env_id: SparPutRedCubeOnTray-v1
+type: custom
+max_episode_steps: 400
+task_index: 9001
+task_description: "put the red cube on the tray"
+
+robot:
+  uid: panda_wristcam
+  base_pose: [-0.615, 0, 0]
+
+camera:
+  base_camera:
+    eye: [0.3, 0, 0.6]
+    target: [-0.1, 0, 0.1]
+    fov: 1.5708
+    width: 256
+    height: 256
+  render_resolution: 512
+
+objects:
+  - name: obj_red
+    type: cube
+    half_size: 0.02
+    color: [0.9, 0.1, 0.1, 1]
+    role: target
+    spawn:
+      x: [-0.10, 0.10]
+      y: [-0.15, -0.05]
+      z: 0.02
+
+  - name: obj_green
+    type: cube
+    half_size: 0.02
+    color: [0.1, 0.8, 0.1, 1]
+    role: distractor
+    spawn:
+      x: [-0.10, 0.10]
+      y: [-0.15, -0.05]
+      z: 0.02
+
+  - name: tray
+    type: box
+    half_sizes: [0.06, 0.06, 0.015]
+    color: [0.6, 0.4, 0.2, 1]
+    role: container
+    body_type: static
+    spawn:
+      x: 0.0
+      y: 0.10
+      z: 0.015
+
+success:
+  type: all_in_container
+  targets: [obj_red]
+  container: tray
+  xy_threshold: 0.05
+
+# The loader requires these two blocks; SPAR does not use them (no solver, no demonstrations).
+solver:
+  type: none
+data:
+  num_episodes: 0
+  fps: 20
+  control_mode: pd_ee_delta_pose

@@ -1,0 +1,14 @@
+# PIPELINE CHECK ONLY (no model calls): regex planner + 2D target prompts projected from the simulator's object
+# meshes by run_episode.py --gt-prompts PICK PLACE. Privileged, like the LIBERO oracle ablation; never a result.
+method_id: spar_rule+gt_prompts_maniskill
+agent:
+  targeting:
+    source: annotations
+    annotations_file: "(computed per episode by run_episode.py --gt-prompts)"
+perception:
+  view_dir_xy: [-1.0, 0.0]
+skills_config: configs/skills/pick_place.yaml
+robot_config: examples/maniskill/configs/maniskill_panda.yaml
+benchmark:
+  maniskill:
+    max_steps: 400

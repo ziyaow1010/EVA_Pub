@@ -1,0 +1,18 @@
+# SPAR pick-and-place agent on ManiSkill3, planner = Claude through the local Claude Code CLI.
+# Settings not listed here are the defaults in src/spar/config.py.
+method_id: spar_claude_code_maniskill
+agent:
+  planner:
+    kind: claude_code
+    model: claude-opus-5-5   # pinned id (the alias "opus" moves with the CLI)
+    cli_path: /root/.local/bin/claude
+    local_work_dir: /tmp/spar_agent_io   # must be a local disk
+perception:
+  view_dir_xy: [-1.0, 0.0]   # side camera's horizontal view direction in the base frame (check_backend.py prints it)
+skills_config: configs/skills/pick_place.yaml
+robot_config: examples/maniskill/configs/maniskill_panda.yaml
+benchmark:
+  maniskill:                 # read by examples/maniskill/run_episode.py only
+    max_steps: 400           # control-step budget after settling; omit to use the task's max_episode_steps
+    side_camera: base_camera
+    wrist_camera: hand_camera

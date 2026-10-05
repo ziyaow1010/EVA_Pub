@@ -1,0 +1,5 @@
+/opt/conda/envs/SB/lib/python3.10/contextlib.py:135: UserWarning: CUDA reports that you have 8 available devices, and you have used fork_rng without explicitly specifying which devices are being used. For safety, we initialize *every* CUDA device by default, which can be quite slow if you have a lot of CUDAs. If you know that you are only making use of a few CUDA devices, set the environment variable CUDA_VISIBLE_DEVICES or the 'devices' keyword argument of fork_rng with the set of devices you are actually using. For example, if you are using CPU only, set device.upper()_VISIBLE_DEVICES= or devices=[]; if you are using device 0 only, set CUDA_VISIBLE_DEVICES=0 or devices=[0].  To initialize all devices and suppress this warning, set the 'devices' keyword argument to `range(torch.cuda.device_count())`.
+  return next(self.gen)
+[1/2] K5liftl3_medium-v0_s0 success=True failure=None steps=601 model_calls=4
+[2/2] K5liftl3_medium-v0_s1 success=True failure=None steps=613 model_calls=3
+done: 2/2 successes (task success flag at the end of the episode)

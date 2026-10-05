@@ -1,0 +1,1755 @@
+{
+  "episode_id": "SokobanE1cl1single-v0_s1",
+  "method_id": "spar_open_claude_code_maniskill",
+  "env_id": "SokobanE1cl1single-v0",
+  "instruction": "Push every crate onto a green target pad. Drive the red handled block into a crate to move it one square; a crate only moves away from the block, and never into a wall or another crate.",
+  "seed": 1,
+  "config_hash": "1a4edd6589562bdf",
+  "config_path": "/workspace/ghsun/000_ziyao_spar/examples/maniskill/configs/spar_maniskill_open_claude_code.yaml",
+  "code": {
+    "git_commit": "1fec9ba134d4a2a09e2d6ec7de3f0d930e75cc54",
+    "git_dirty": true
+  },
+  "targeting_source": "planner",
+  "task_id": "SokobanE1cl1single-v0",
+  "agent": "open",
+  "usage": {
+    "agent_calls": 3,
+    "latency_s": 88.79947530990466,
+    "tokens_in": 12,
+    "tokens_out": 7233,
+    "cost_usd": 0.6835924,
+    "calls": [
+      {
+        "agent_calls": 1,
+        "latency_s": 19.694248019717634,
+        "backend": "claude_code_cli",
+        "tokens_in": 4,
+        "tokens_out": 1423,
+        "cost_usd": 0.12803799999999999,
+        "num_turns": 3,
+        "kind": "step_r0_0"
+      },
+      {
+        "agent_calls": 1,
+        "latency_s": 58.086876307148486,
+        "backend": "claude_code_cli",
+        "tokens_in": 4,
+        "tokens_out": 5026,
+        "cost_usd": 0.4028884,
+        "num_turns": 3,
+        "kind": "step_r0_1"
+      },
+      {
+        "agent_calls": 1,
+        "latency_s": 11.018350983038545,
+        "backend": "claude_code_cli",
+        "tokens_in": 4,
+        "tokens_out": 784,
+        "cost_usd": 0.15266600000000002,
+        "num_turns": 4,
+        "kind": "step_r1_0"
+      }
+    ]
+  },
+  "timing_s": {
+    "step_r0_0": 20.479325675871223,
+    "step_r0_1": 58.92027285788208,
+    "step_r1_0": 12.570913226809353,
+    "agent_total": 94.2166071687825,
+    "env_setup_excluded": 0.11209598276764154,
+    "episode_total": 94.34734778665006
+  },
+  "rounds": [
+    {
+      "round": 0,
+      "observation": "obs_round0_side_obs0004.npz",
+      "objects": [
+        {
+          "id": "o1",
+          "pixel": [
+            268.86622073578593,
+            96.85929707211172
+          ],
+          "top_z_m": 0.413,
+          "height_above_table_m": 0.412,
+          "top_centre_xy_m": [
+            0.642,
+            0.012
+          ],
+          "bounds_min_m": [
+            0.627,
+            -0.025,
+            0.228
+          ],
+          "bounds_max_m": [
+            0.7,
+            0.049,
+            0.416
+          ],
+          "narrow_axis_xy": [
+            -1.0,
+            0.07
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            0.07,
+            1.0
+          ],
+          "wide_width_m": 0.074
+        },
+        {
+          "id": "o2",
+          "pixel": [
+            354.03263157894736,
+            21.2459649122807
+          ],
+          "top_z_m": 0.388,
+          "height_above_table_m": 0.387,
+          "top_centre_xy_m": [
+            0.564,
+            0.097
+          ],
+          "bounds_min_m": [
+            0.554,
+            0.066,
+            0.344
+          ],
+          "bounds_max_m": [
+            0.572,
+            0.13,
+            0.389
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            -0.03
+          ],
+          "narrow_width_m": 0.019,
+          "wide_axis_xy": [
+            -0.03,
+            -1.0
+          ],
+          "wide_width_m": 0.063
+        },
+        {
+          "id": "o3",
+          "pixel": [
+            253.61820851688694,
+            271.8568281938326
+          ],
+          "top_z_m": 0.027,
+          "height_above_table_m": 0.026,
+          "top_centre_xy_m": [
+            0.623,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.527,
+            -0.038,
+            0.011
+          ],
+          "bounds_max_m": [
+            0.712,
+            0.036,
+            0.027
+          ],
+          "narrow_axis_xy": [
+            0.0,
+            -1.0
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            1.0,
+            0.0
+          ],
+          "wide_width_m": 0.185
+        },
+        {
+          "id": "o4",
+          "pixel": [
+            308.04043545878693,
+            161.19440124416795
+          ],
+          "top_z_m": 0.254,
+          "height_above_table_m": 0.253,
+          "top_centre_xy_m": [
+            0.616,
+            0.061
+          ],
+          "bounds_min_m": [
+            0.573,
+            0.052,
+            0.237
+          ],
+          "bounds_max_m": [
+            0.652,
+            0.069,
+            0.254
+          ],
+          "narrow_axis_xy": [
+            -0.1,
+            -0.99
+          ],
+          "narrow_width_m": 0.015,
+          "wide_axis_xy": [
+            -0.99,
+            0.1
+          ],
+          "wide_width_m": 0.08
+        },
+        {
+          "id": "o5",
+          "pixel": [
+            255.5,
+            259.04347826086956
+          ],
+          "top_z_m": 0.031,
+          "height_above_table_m": 0.03,
+          "top_centre_xy_m": [
+            0.617,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.596,
+            -0.019,
+            0.013
+          ],
+          "bounds_max_m": [
+            0.636,
+            0.017,
+            0.031
+          ],
+          "narrow_axis_xy": [
+            0.0,
+            -1.0
+          ],
+          "narrow_width_m": 0.036,
+          "wide_axis_xy": [
+            1.0,
+            0.0
+          ],
+          "wide_width_m": 0.039
+        },
+        {
+          "id": "o6",
+          "pixel": [
+            215.44162436548223,
+            16.68020304568528
+          ],
+          "top_z_m": 0.392,
+          "height_above_table_m": 0.391,
+          "top_centre_xy_m": [
+            0.577,
+            -0.038
+          ],
+          "bounds_min_m": [
+            0.572,
+            -0.041,
+            0.362
+          ],
+          "bounds_max_m": [
+            0.581,
+            -0.035,
+            0.393
+          ],
+          "narrow_axis_xy": [
+            -0.58,
+            0.81
+          ],
+          "narrow_width_m": 0.002,
+          "wide_axis_xy": [
+            0.81,
+            0.58
+          ],
+          "wide_width_m": 0.01
+        }
+      ],
+      "step": {
+        "assessment": "There is one corridor with one crate. Going +x it holds the red block (centre about x 0.561), then the crate (o5, x 0.617), then the green pad (x 0.673). The squares are about 0.056 m apart. The red block sits against the corridor's closed end, so nothing can get behind it to push. It has to be gripped by its handle, which sticks up above the walls (top z 0.027). The arm currently hides the handle in the image.",
+        "task_done": false,
+        "success_criteria": [
+          "The crate's centre is on the green pad: within about 1.5 cm of (0.673, 0.0), and the crate lies fully inside the pad area",
+          "The crate moved only along +x, away from the red block, and is not pressed into the end wall",
+          "The gripper is open and lifted clear of the board at the end"
+        ],
+        "strategy": "Lower the open gripper over the red block's handle, with the fingers closing along y and the fingertips just above the wall tops. Close on the handle. Drag the block straight along +x down the corridor so it drives the crate one square onto the pad. Then open the gripper and lift clear.",
+        "measure": [],
+        "calculation": "The red block's centre is about 0.617 - 0.056 = 0.561, and y is 0. Tool z 0.038 puts the fingertips at 0.0285, just above the walls (0.027). Fully open, the fingers sit at y \u00b10.04, just outside the walls' outer faces at \u00b10.037. The red block's front is at about 0.581 and the crate's back at 0.594, a 0.013 gap. For the crate to move 0.056 (0.617 \u2192 0.673), the block must move 0.056 + 0.013 \u2248 0.066, so the tool goes from x 0.561 to 0.627. The crate's front then ends at 0.693, short of the end wall at about 0.70.",
+        "waypoints": [
+          {
+            "name": "above_handle",
+            "position_m": [
+              0.561,
+              0,
+              0.1
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "open",
+            "precision": "coarse",
+            "if_blocked": "abort",
+            "must_hold": false,
+            "purpose": "clear point above red block"
+          },
+          {
+            "name": "grip_handle",
+            "position_m": [
+              0.561,
+              0,
+              0.038
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "closed",
+            "precision": "fine",
+            "if_blocked": "abort",
+            "must_hold": true,
+            "purpose": "close on the handle"
+          },
+          {
+            "name": "push_crate",
+            "position_m": [
+              0.627,
+              0,
+              0.038
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "open",
+            "precision": "fine",
+            "if_blocked": "continue",
+            "must_hold": false,
+            "purpose": "drag block +x one square, pushing crate onto pad, then release"
+          },
+          {
+            "name": "lift_clear",
+            "position_m": [
+              0.627,
+              0,
+              0.12
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "open",
+            "precision": "coarse",
+            "if_blocked": "abort",
+            "must_hold": false,
+            "purpose": "retreat"
+          }
+        ],
+        "status": "ok"
+      },
+      "measurements": {
+        "pad": {
+          "what": "green target pad centre",
+          "xyz_m": [
+            0.673,
+            -0.0,
+            0.01
+          ],
+          "height_above_table_m": 0.009,
+          "surface_normal": [
+            0.02,
+            -0.0,
+            1.0
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 2521,
+            "longest_direction": [
+              1.0,
+              0.02,
+              -0.02
+            ],
+            "extent_along_it_m": 0.086,
+            "second_direction": [
+              0.02,
+              -1.0,
+              0.01
+            ],
+            "extent_along_second_m": 0.087,
+            "thickness_m": 0.029
+          }
+        },
+        "red": {
+          "what": "visible top of red handled block",
+          "xyz_m": [
+            0.557,
+            -0.015,
+            0.019
+          ],
+          "height_above_table_m": 0.018,
+          "surface_normal": [
+            0.02,
+            -0.2,
+            0.98
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 1117,
+            "longest_direction": [
+              0.66,
+              0.73,
+              0.17
+            ],
+            "extent_along_it_m": 0.088,
+            "second_direction": [
+              0.75,
+              -0.65,
+              -0.1
+            ],
+            "extent_along_second_m": 0.066,
+            "thickness_m": 0.033
+          },
+          "object": {
+            "top_z_m": 0.027,
+            "height_above_table_m": 0.026,
+            "top_centre_xy_m": [
+              0.622,
+              -0.001
+            ],
+            "bounds_min_m": [
+              0.527,
+              -0.039,
+              0.011
+            ],
+            "bounds_max_m": [
+              0.712,
+              0.037,
+              0.027
+            ],
+            "narrow_axis_xy": [
+              -0.0,
+              1.0
+            ],
+            "narrow_width_m": 0.076,
+            "wide_axis_xy": [
+              1.0,
+              0.0
+            ],
+            "wide_width_m": 0.185
+          }
+        },
+        "red2": {
+          "what": "red block, other visible spot",
+          "xyz_m": [
+            0.57,
+            0.013,
+            0.019
+          ],
+          "height_above_table_m": 0.018,
+          "surface_normal": [
+            0.13,
+            0.2,
+            0.97
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 1201,
+            "longest_direction": [
+              0.13,
+              0.97,
+              -0.18
+            ],
+            "extent_along_it_m": 0.092,
+            "second_direction": [
+              0.94,
+              -0.07,
+              0.32
+            ],
+            "extent_along_second_m": 0.074,
+            "thickness_m": 0.033
+          },
+          "object": {
+            "top_z_m": 0.027,
+            "height_above_table_m": 0.026,
+            "top_centre_xy_m": [
+              0.622,
+              -0.001
+            ],
+            "bounds_min_m": [
+              0.527,
+              -0.039,
+              0.011
+            ],
+            "bounds_max_m": [
+              0.712,
+              0.037,
+              0.027
+            ],
+            "narrow_axis_xy": [
+              -0.0,
+              1.0
+            ],
+            "narrow_width_m": 0.076,
+            "wide_axis_xy": [
+              1.0,
+              0.0
+            ],
+            "wide_width_m": 0.185
+          }
+        },
+        "crate_top": {
+          "what": "crate top surface",
+          "xyz_m": [
+            0.63,
+            0.002,
+            0.031
+          ],
+          "height_above_table_m": 0.03,
+          "surface_normal": [
+            0.4,
+            0.01,
+            0.91
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 1877,
+            "longest_direction": [
+              0.96,
+              0.09,
+              -0.26
+            ],
+            "extent_along_it_m": 0.078,
+            "second_direction": [
+              0.09,
+              -1.0,
+              -0.02
+            ],
+            "extent_along_second_m": 0.074,
+            "thickness_m": 0.034
+          },
+          "object": {
+            "top_z_m": 0.031,
+            "height_above_table_m": 0.03,
+            "top_centre_xy_m": [
+              0.616,
+              -0.001
+            ],
+            "bounds_min_m": [
+              0.594,
+              -0.021,
+              0.013
+            ],
+            "bounds_max_m": [
+              0.636,
+              0.019,
+              0.031
+            ],
+            "narrow_axis_xy": [
+              -0.01,
+              1.0
+            ],
+            "narrow_width_m": 0.04,
+            "wide_axis_xy": [
+              1.0,
+              0.01
+            ],
+            "wide_width_m": 0.041
+          }
+        }
+      },
+      "overlay": "overlay_marks_r0.png",
+      "execution": [
+        {
+          "name": "above_handle",
+          "reached": true,
+          "steps": 36,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.561,
+            -0.0,
+            0.1
+          ],
+          "position_error_m": 0.0,
+          "gripper_during_move": "open"
+        },
+        {
+          "name": "grip_handle",
+          "reached": true,
+          "steps": 9,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.56,
+            -0.0,
+            0.04
+          ],
+          "position_error_m": 0.002,
+          "gripper_during_move": "open",
+          "gripper_now": "closed",
+          "finger_gap_after_m": 0.011,
+          "something_between_fingers": true
+        },
+        {
+          "name": "push_crate",
+          "reached": true,
+          "steps": 9,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.624,
+            -0.0,
+            0.039
+          ],
+          "position_error_m": 0.004,
+          "gripper_during_move": "closed",
+          "gripper_now": "open",
+          "finger_gap_after_m": 0.08
+        },
+        {
+          "name": "lift_clear",
+          "reached": true,
+          "steps": 9,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.627,
+            -0.0,
+            0.107
+          ],
+          "position_error_m": 0.013,
+          "gripper_during_move": "open"
+        }
+      ],
+      "events": "events_round0.jsonl",
+      "control_steps": 63,
+      "returned_home": true
+    },
+    {
+      "round": 1,
+      "observation": "obs_round1_side_obs0005.npz",
+      "objects": [
+        {
+          "id": "o1",
+          "pixel": [
+            273.55047263391293,
+            96.87227214377407
+          ],
+          "top_z_m": 0.412,
+          "height_above_table_m": 0.411,
+          "top_centre_xy_m": [
+            0.641,
+            0.013
+          ],
+          "bounds_min_m": [
+            0.626,
+            -0.024,
+            0.229
+          ],
+          "bounds_max_m": [
+            0.699,
+            0.052,
+            0.416
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            -0.05
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            0.05,
+            1.0
+          ],
+          "wide_width_m": 0.077
+        },
+        {
+          "id": "o2",
+          "pixel": [
+            353.56290630975144,
+            20.78738049713193
+          ],
+          "top_z_m": 0.387,
+          "height_above_table_m": 0.386,
+          "top_centre_xy_m": [
+            0.56,
+            0.097
+          ],
+          "bounds_min_m": [
+            0.55,
+            0.068,
+            0.342
+          ],
+          "bounds_max_m": [
+            0.568,
+            0.129,
+            0.388
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            -0.01
+          ],
+          "narrow_width_m": 0.018,
+          "wide_axis_xy": [
+            -0.01,
+            -1.0
+          ],
+          "wide_width_m": 0.061
+        },
+        {
+          "id": "o3",
+          "pixel": [
+            253.69007263922518,
+            273.27199354318
+          ],
+          "top_z_m": 0.027,
+          "height_above_table_m": 0.026,
+          "top_centre_xy_m": [
+            0.619,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.524,
+            -0.038,
+            0.011
+          ],
+          "bounds_max_m": [
+            0.712,
+            0.036,
+            0.027
+          ],
+          "narrow_axis_xy": [
+            0.0,
+            1.0
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            -1.0,
+            0.0
+          ],
+          "wide_width_m": 0.187
+        },
+        {
+          "id": "o4",
+          "pixel": [
+            255.09803921568627,
+            284.78921568627453
+          ],
+          "top_z_m": 0.031,
+          "height_above_table_m": 0.03,
+          "top_centre_xy_m": [
+            0.668,
+            -0.002
+          ],
+          "bounds_min_m": [
+            0.648,
+            -0.02,
+            0.014
+          ],
+          "bounds_max_m": [
+            0.686,
+            0.017,
+            0.031
+          ],
+          "narrow_axis_xy": [
+            0.02,
+            1.0
+          ],
+          "narrow_width_m": 0.036,
+          "wide_axis_xy": [
+            -1.0,
+            0.02
+          ],
+          "wide_width_m": 0.039
+        },
+        {
+          "id": "o5",
+          "pixel": [
+            255.5,
+            259.9511111111111
+          ],
+          "top_z_m": 0.074,
+          "height_above_table_m": 0.073,
+          "top_centre_xy_m": [
+            0.623,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.601,
+            -0.021,
+            0.019
+          ],
+          "bounds_max_m": [
+            0.637,
+            0.019,
+            0.074
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            0.03
+          ],
+          "narrow_width_m": 0.035,
+          "wide_axis_xy": [
+            -0.03,
+            1.0
+          ],
+          "wide_width_m": 0.04
+        },
+        {
+          "id": "o6",
+          "pixel": [
+            216.64102564102564,
+            17.915750915750916
+          ],
+          "top_z_m": 0.392,
+          "height_above_table_m": 0.391,
+          "top_centre_xy_m": [
+            0.578,
+            -0.037
+          ],
+          "bounds_min_m": [
+            0.573,
+            -0.04,
+            0.361
+          ],
+          "bounds_max_m": [
+            0.583,
+            -0.033,
+            0.393
+          ],
+          "narrow_axis_xy": [
+            -0.61,
+            0.79
+          ],
+          "narrow_width_m": 0.002,
+          "wide_axis_xy": [
+            0.79,
+            0.61
+          ],
+          "wide_width_m": 0.012
+        },
+        {
+          "id": "o7",
+          "pixel": [
+            316.25,
+            169.58333333333334
+          ],
+          "top_z_m": 0.252,
+          "height_above_table_m": 0.251,
+          "top_centre_xy_m": [
+            0.631,
+            0.07
+          ],
+          "bounds_min_m": [
+            0.618,
+            0.063,
+            0.235
+          ],
+          "bounds_max_m": [
+            0.642,
+            0.075,
+            0.252
+          ],
+          "narrow_axis_xy": [
+            -0.32,
+            -0.95
+          ],
+          "narrow_width_m": 0.009,
+          "wide_axis_xy": [
+            -0.95,
+            0.32
+          ],
+          "wide_width_m": 0.025
+        }
+      ],
+      "step": {
+        "assessment": "The block was dragged one square in +x and pushed the crate onto the pad. The crate (o4) is now centred at (0.668, -0.002), within 0.5 cm of the pad centre (0.673, 0.0). In the image it sits on the green pad, with green visible all around it. The red block (o5) is at x=0.623, right behind the crate. The gripper is open and the arm is back at its start pose. Every criterion holds.",
+        "task_done": true,
+        "success_criteria": [
+          "The crate's centre is within about 1.5 cm of the pad centre (0.673, 0.0), and the crate lies fully on the pad",
+          "The crate moved only along +x, away from the red block",
+          "The gripper is open and clear of the board"
+        ],
+        "strategy": "Nothing left to do; the crate is on the target pad.",
+        "measure": [],
+        "calculation": "Crate o4 is at (0.668, -0.002) and the pad centre is (0.673, 0), so the offset is 0.5 cm, under the 1.5 cm limit.",
+        "waypoints": [],
+        "status": "ok"
+      }
+    }
+  ],
+  "claimed_success": true,
+  "failure_category": null,
+  "model_versions": {
+    "agent": "claude_code_cli_agent_v1",
+    "agent_model": "opus"
+  },
+  "n_attempts": 1,
+  "attempts": [
+    {
+      "round": 0,
+      "observation": "obs_round0_side_obs0004.npz",
+      "objects": [
+        {
+          "id": "o1",
+          "pixel": [
+            268.86622073578593,
+            96.85929707211172
+          ],
+          "top_z_m": 0.413,
+          "height_above_table_m": 0.412,
+          "top_centre_xy_m": [
+            0.642,
+            0.012
+          ],
+          "bounds_min_m": [
+            0.627,
+            -0.025,
+            0.228
+          ],
+          "bounds_max_m": [
+            0.7,
+            0.049,
+            0.416
+          ],
+          "narrow_axis_xy": [
+            -1.0,
+            0.07
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            0.07,
+            1.0
+          ],
+          "wide_width_m": 0.074
+        },
+        {
+          "id": "o2",
+          "pixel": [
+            354.03263157894736,
+            21.2459649122807
+          ],
+          "top_z_m": 0.388,
+          "height_above_table_m": 0.387,
+          "top_centre_xy_m": [
+            0.564,
+            0.097
+          ],
+          "bounds_min_m": [
+            0.554,
+            0.066,
+            0.344
+          ],
+          "bounds_max_m": [
+            0.572,
+            0.13,
+            0.389
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            -0.03
+          ],
+          "narrow_width_m": 0.019,
+          "wide_axis_xy": [
+            -0.03,
+            -1.0
+          ],
+          "wide_width_m": 0.063
+        },
+        {
+          "id": "o3",
+          "pixel": [
+            253.61820851688694,
+            271.8568281938326
+          ],
+          "top_z_m": 0.027,
+          "height_above_table_m": 0.026,
+          "top_centre_xy_m": [
+            0.623,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.527,
+            -0.038,
+            0.011
+          ],
+          "bounds_max_m": [
+            0.712,
+            0.036,
+            0.027
+          ],
+          "narrow_axis_xy": [
+            0.0,
+            -1.0
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            1.0,
+            0.0
+          ],
+          "wide_width_m": 0.185
+        },
+        {
+          "id": "o4",
+          "pixel": [
+            308.04043545878693,
+            161.19440124416795
+          ],
+          "top_z_m": 0.254,
+          "height_above_table_m": 0.253,
+          "top_centre_xy_m": [
+            0.616,
+            0.061
+          ],
+          "bounds_min_m": [
+            0.573,
+            0.052,
+            0.237
+          ],
+          "bounds_max_m": [
+            0.652,
+            0.069,
+            0.254
+          ],
+          "narrow_axis_xy": [
+            -0.1,
+            -0.99
+          ],
+          "narrow_width_m": 0.015,
+          "wide_axis_xy": [
+            -0.99,
+            0.1
+          ],
+          "wide_width_m": 0.08
+        },
+        {
+          "id": "o5",
+          "pixel": [
+            255.5,
+            259.04347826086956
+          ],
+          "top_z_m": 0.031,
+          "height_above_table_m": 0.03,
+          "top_centre_xy_m": [
+            0.617,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.596,
+            -0.019,
+            0.013
+          ],
+          "bounds_max_m": [
+            0.636,
+            0.017,
+            0.031
+          ],
+          "narrow_axis_xy": [
+            0.0,
+            -1.0
+          ],
+          "narrow_width_m": 0.036,
+          "wide_axis_xy": [
+            1.0,
+            0.0
+          ],
+          "wide_width_m": 0.039
+        },
+        {
+          "id": "o6",
+          "pixel": [
+            215.44162436548223,
+            16.68020304568528
+          ],
+          "top_z_m": 0.392,
+          "height_above_table_m": 0.391,
+          "top_centre_xy_m": [
+            0.577,
+            -0.038
+          ],
+          "bounds_min_m": [
+            0.572,
+            -0.041,
+            0.362
+          ],
+          "bounds_max_m": [
+            0.581,
+            -0.035,
+            0.393
+          ],
+          "narrow_axis_xy": [
+            -0.58,
+            0.81
+          ],
+          "narrow_width_m": 0.002,
+          "wide_axis_xy": [
+            0.81,
+            0.58
+          ],
+          "wide_width_m": 0.01
+        }
+      ],
+      "step": {
+        "assessment": "There is one corridor with one crate. Going +x it holds the red block (centre about x 0.561), then the crate (o5, x 0.617), then the green pad (x 0.673). The squares are about 0.056 m apart. The red block sits against the corridor's closed end, so nothing can get behind it to push. It has to be gripped by its handle, which sticks up above the walls (top z 0.027). The arm currently hides the handle in the image.",
+        "task_done": false,
+        "success_criteria": [
+          "The crate's centre is on the green pad: within about 1.5 cm of (0.673, 0.0), and the crate lies fully inside the pad area",
+          "The crate moved only along +x, away from the red block, and is not pressed into the end wall",
+          "The gripper is open and lifted clear of the board at the end"
+        ],
+        "strategy": "Lower the open gripper over the red block's handle, with the fingers closing along y and the fingertips just above the wall tops. Close on the handle. Drag the block straight along +x down the corridor so it drives the crate one square onto the pad. Then open the gripper and lift clear.",
+        "measure": [],
+        "calculation": "The red block's centre is about 0.617 - 0.056 = 0.561, and y is 0. Tool z 0.038 puts the fingertips at 0.0285, just above the walls (0.027). Fully open, the fingers sit at y \u00b10.04, just outside the walls' outer faces at \u00b10.037. The red block's front is at about 0.581 and the crate's back at 0.594, a 0.013 gap. For the crate to move 0.056 (0.617 \u2192 0.673), the block must move 0.056 + 0.013 \u2248 0.066, so the tool goes from x 0.561 to 0.627. The crate's front then ends at 0.693, short of the end wall at about 0.70.",
+        "waypoints": [
+          {
+            "name": "above_handle",
+            "position_m": [
+              0.561,
+              0,
+              0.1
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "open",
+            "precision": "coarse",
+            "if_blocked": "abort",
+            "must_hold": false,
+            "purpose": "clear point above red block"
+          },
+          {
+            "name": "grip_handle",
+            "position_m": [
+              0.561,
+              0,
+              0.038
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "closed",
+            "precision": "fine",
+            "if_blocked": "abort",
+            "must_hold": true,
+            "purpose": "close on the handle"
+          },
+          {
+            "name": "push_crate",
+            "position_m": [
+              0.627,
+              0,
+              0.038
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "open",
+            "precision": "fine",
+            "if_blocked": "continue",
+            "must_hold": false,
+            "purpose": "drag block +x one square, pushing crate onto pad, then release"
+          },
+          {
+            "name": "lift_clear",
+            "position_m": [
+              0.627,
+              0,
+              0.12
+            ],
+            "approach": [
+              0,
+              0,
+              -1
+            ],
+            "closing_axis": [
+              0,
+              1,
+              0
+            ],
+            "gripper_after_arrival": "open",
+            "precision": "coarse",
+            "if_blocked": "abort",
+            "must_hold": false,
+            "purpose": "retreat"
+          }
+        ],
+        "status": "ok"
+      },
+      "measurements": {
+        "pad": {
+          "what": "green target pad centre",
+          "xyz_m": [
+            0.673,
+            -0.0,
+            0.01
+          ],
+          "height_above_table_m": 0.009,
+          "surface_normal": [
+            0.02,
+            -0.0,
+            1.0
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 2521,
+            "longest_direction": [
+              1.0,
+              0.02,
+              -0.02
+            ],
+            "extent_along_it_m": 0.086,
+            "second_direction": [
+              0.02,
+              -1.0,
+              0.01
+            ],
+            "extent_along_second_m": 0.087,
+            "thickness_m": 0.029
+          }
+        },
+        "red": {
+          "what": "visible top of red handled block",
+          "xyz_m": [
+            0.557,
+            -0.015,
+            0.019
+          ],
+          "height_above_table_m": 0.018,
+          "surface_normal": [
+            0.02,
+            -0.2,
+            0.98
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 1117,
+            "longest_direction": [
+              0.66,
+              0.73,
+              0.17
+            ],
+            "extent_along_it_m": 0.088,
+            "second_direction": [
+              0.75,
+              -0.65,
+              -0.1
+            ],
+            "extent_along_second_m": 0.066,
+            "thickness_m": 0.033
+          },
+          "object": {
+            "top_z_m": 0.027,
+            "height_above_table_m": 0.026,
+            "top_centre_xy_m": [
+              0.622,
+              -0.001
+            ],
+            "bounds_min_m": [
+              0.527,
+              -0.039,
+              0.011
+            ],
+            "bounds_max_m": [
+              0.712,
+              0.037,
+              0.027
+            ],
+            "narrow_axis_xy": [
+              -0.0,
+              1.0
+            ],
+            "narrow_width_m": 0.076,
+            "wide_axis_xy": [
+              1.0,
+              0.0
+            ],
+            "wide_width_m": 0.185
+          }
+        },
+        "red2": {
+          "what": "red block, other visible spot",
+          "xyz_m": [
+            0.57,
+            0.013,
+            0.019
+          ],
+          "height_above_table_m": 0.018,
+          "surface_normal": [
+            0.13,
+            0.2,
+            0.97
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 1201,
+            "longest_direction": [
+              0.13,
+              0.97,
+              -0.18
+            ],
+            "extent_along_it_m": 0.092,
+            "second_direction": [
+              0.94,
+              -0.07,
+              0.32
+            ],
+            "extent_along_second_m": 0.074,
+            "thickness_m": 0.033
+          },
+          "object": {
+            "top_z_m": 0.027,
+            "height_above_table_m": 0.026,
+            "top_centre_xy_m": [
+              0.622,
+              -0.001
+            ],
+            "bounds_min_m": [
+              0.527,
+              -0.039,
+              0.011
+            ],
+            "bounds_max_m": [
+              0.712,
+              0.037,
+              0.027
+            ],
+            "narrow_axis_xy": [
+              -0.0,
+              1.0
+            ],
+            "narrow_width_m": 0.076,
+            "wide_axis_xy": [
+              1.0,
+              0.0
+            ],
+            "wide_width_m": 0.185
+          }
+        },
+        "crate_top": {
+          "what": "crate top surface",
+          "xyz_m": [
+            0.63,
+            0.002,
+            0.031
+          ],
+          "height_above_table_m": 0.03,
+          "surface_normal": [
+            0.4,
+            0.01,
+            0.91
+          ],
+          "local_shape": {
+            "radius_m": 0.05,
+            "points": 1877,
+            "longest_direction": [
+              0.96,
+              0.09,
+              -0.26
+            ],
+            "extent_along_it_m": 0.078,
+            "second_direction": [
+              0.09,
+              -1.0,
+              -0.02
+            ],
+            "extent_along_second_m": 0.074,
+            "thickness_m": 0.034
+          },
+          "object": {
+            "top_z_m": 0.031,
+            "height_above_table_m": 0.03,
+            "top_centre_xy_m": [
+              0.616,
+              -0.001
+            ],
+            "bounds_min_m": [
+              0.594,
+              -0.021,
+              0.013
+            ],
+            "bounds_max_m": [
+              0.636,
+              0.019,
+              0.031
+            ],
+            "narrow_axis_xy": [
+              -0.01,
+              1.0
+            ],
+            "narrow_width_m": 0.04,
+            "wide_axis_xy": [
+              1.0,
+              0.01
+            ],
+            "wide_width_m": 0.041
+          }
+        }
+      },
+      "overlay": "overlay_marks_r0.png",
+      "execution": [
+        {
+          "name": "above_handle",
+          "reached": true,
+          "steps": 36,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.561,
+            -0.0,
+            0.1
+          ],
+          "position_error_m": 0.0,
+          "gripper_during_move": "open"
+        },
+        {
+          "name": "grip_handle",
+          "reached": true,
+          "steps": 9,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.56,
+            -0.0,
+            0.04
+          ],
+          "position_error_m": 0.002,
+          "gripper_during_move": "open",
+          "gripper_now": "closed",
+          "finger_gap_after_m": 0.011,
+          "something_between_fingers": true
+        },
+        {
+          "name": "push_crate",
+          "reached": true,
+          "steps": 9,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.624,
+            -0.0,
+            0.039
+          ],
+          "position_error_m": 0.004,
+          "gripper_during_move": "closed",
+          "gripper_now": "open",
+          "finger_gap_after_m": 0.08
+        },
+        {
+          "name": "lift_clear",
+          "reached": true,
+          "steps": 9,
+          "stopped_by_resistance": false,
+          "tool_position_m": [
+            0.627,
+            -0.0,
+            0.107
+          ],
+          "position_error_m": 0.013,
+          "gripper_during_move": "open"
+        }
+      ],
+      "events": "events_round0.jsonl",
+      "control_steps": 63,
+      "returned_home": true
+    },
+    {
+      "round": 1,
+      "observation": "obs_round1_side_obs0005.npz",
+      "objects": [
+        {
+          "id": "o1",
+          "pixel": [
+            273.55047263391293,
+            96.87227214377407
+          ],
+          "top_z_m": 0.412,
+          "height_above_table_m": 0.411,
+          "top_centre_xy_m": [
+            0.641,
+            0.013
+          ],
+          "bounds_min_m": [
+            0.626,
+            -0.024,
+            0.229
+          ],
+          "bounds_max_m": [
+            0.699,
+            0.052,
+            0.416
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            -0.05
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            0.05,
+            1.0
+          ],
+          "wide_width_m": 0.077
+        },
+        {
+          "id": "o2",
+          "pixel": [
+            353.56290630975144,
+            20.78738049713193
+          ],
+          "top_z_m": 0.387,
+          "height_above_table_m": 0.386,
+          "top_centre_xy_m": [
+            0.56,
+            0.097
+          ],
+          "bounds_min_m": [
+            0.55,
+            0.068,
+            0.342
+          ],
+          "bounds_max_m": [
+            0.568,
+            0.129,
+            0.388
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            -0.01
+          ],
+          "narrow_width_m": 0.018,
+          "wide_axis_xy": [
+            -0.01,
+            -1.0
+          ],
+          "wide_width_m": 0.061
+        },
+        {
+          "id": "o3",
+          "pixel": [
+            253.69007263922518,
+            273.27199354318
+          ],
+          "top_z_m": 0.027,
+          "height_above_table_m": 0.026,
+          "top_centre_xy_m": [
+            0.619,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.524,
+            -0.038,
+            0.011
+          ],
+          "bounds_max_m": [
+            0.712,
+            0.036,
+            0.027
+          ],
+          "narrow_axis_xy": [
+            0.0,
+            1.0
+          ],
+          "narrow_width_m": 0.073,
+          "wide_axis_xy": [
+            -1.0,
+            0.0
+          ],
+          "wide_width_m": 0.187
+        },
+        {
+          "id": "o4",
+          "pixel": [
+            255.09803921568627,
+            284.78921568627453
+          ],
+          "top_z_m": 0.031,
+          "height_above_table_m": 0.03,
+          "top_centre_xy_m": [
+            0.668,
+            -0.002
+          ],
+          "bounds_min_m": [
+            0.648,
+            -0.02,
+            0.014
+          ],
+          "bounds_max_m": [
+            0.686,
+            0.017,
+            0.031
+          ],
+          "narrow_axis_xy": [
+            0.02,
+            1.0
+          ],
+          "narrow_width_m": 0.036,
+          "wide_axis_xy": [
+            -1.0,
+            0.02
+          ],
+          "wide_width_m": 0.039
+        },
+        {
+          "id": "o5",
+          "pixel": [
+            255.5,
+            259.9511111111111
+          ],
+          "top_z_m": 0.074,
+          "height_above_table_m": 0.073,
+          "top_centre_xy_m": [
+            0.623,
+            -0.001
+          ],
+          "bounds_min_m": [
+            0.601,
+            -0.021,
+            0.019
+          ],
+          "bounds_max_m": [
+            0.637,
+            0.019,
+            0.074
+          ],
+          "narrow_axis_xy": [
+            1.0,
+            0.03
+          ],
+          "narrow_width_m": 0.035,
+          "wide_axis_xy": [
+            -0.03,
+            1.0
+          ],
+          "wide_width_m": 0.04
+        },
+        {
+          "id": "o6",
+          "pixel": [
+            216.64102564102564,
+            17.915750915750916
+          ],
+          "top_z_m": 0.392,
+          "height_above_table_m": 0.391,
+          "top_centre_xy_m": [
+            0.578,
+            -0.037
+          ],
+          "bounds_min_m": [
+            0.573,
+            -0.04,
+            0.361
+          ],
+          "bounds_max_m": [
+            0.583,
+            -0.033,
+            0.393
+          ],
+          "narrow_axis_xy": [
+            -0.61,
+            0.79
+          ],
+          "narrow_width_m": 0.002,
+          "wide_axis_xy": [
+            0.79,
+            0.61
+          ],
+          "wide_width_m": 0.012
+        },
+        {
+          "id": "o7",
+          "pixel": [
+            316.25,
+            169.58333333333334
+          ],
+          "top_z_m": 0.252,
+          "height_above_table_m": 0.251,
+          "top_centre_xy_m": [
+            0.631,
+            0.07
+          ],
+          "bounds_min_m": [
+            0.618,
+            0.063,
+            0.235
+          ],
+          "bounds_max_m": [
+            0.642,
+            0.075,
+            0.252
+          ],
+          "narrow_axis_xy": [
+            -0.32,
+            -0.95
+          ],
+          "narrow_width_m": 0.009,
+          "wide_axis_xy": [
+            -0.95,
+            0.32
+          ],
+          "wide_width_m": 0.025
+        }
+      ],
+      "step": {
+        "assessment": "The block was dragged one square in +x and pushed the crate onto the pad. The crate (o4) is now centred at (0.668, -0.002), within 0.5 cm of the pad centre (0.673, 0.0). In the image it sits on the green pad, with green visible all around it. The red block (o5) is at x=0.623, right behind the crate. The gripper is open and the arm is back at its start pose. Every criterion holds.",
+        "task_done": true,
+        "success_criteria": [
+          "The crate's centre is within about 1.5 cm of the pad centre (0.673, 0.0), and the crate lies fully on the pad",
+          "The crate moved only along +x, away from the red block",
+          "The gripper is open and clear of the board"
+        ],
+        "strategy": "Nothing left to do; the crate is on the target pad.",
+        "measure": [],
+        "calculation": "Crate o4 is at (0.668, -0.002) and the pad centre is (0.673, 0), so the offset is 0.5 cm, under the 1.5 cm limit.",
+        "waypoints": [],
+        "status": "ok"
+      }
+    }
+  ],
+  "sim_time_s": 6.95,
+  "evaluation": {
+    "success": true,
+    "success_once": true,
+    "evaluator": "maniskill_info_success"
+  },
+  "success": true,
+  "verifier_vs_evaluator": "agree",
+  "sim_steps": 139,
+  "step_budget": 1600,
+  "budget_exhausted": false
+}

@@ -1,0 +1,10 @@
+{"t_monotonic": 4.4269952923059464e-05, "sim_time": 55.45, "phase": "above_behind_peg", "kind": "phase_start", "data": {"target": [0.543, 0.049, 0.1]}}
+{"t_monotonic": 0.916084760800004, "sim_time": 57.2, "phase": "above_behind_peg", "kind": "phase_end", "data": {"reached": true, "steps": 35, "stalled": false}}
+{"t_monotonic": 1.291386472992599, "sim_time": 57.95, "phase": "above_behind_peg", "kind": "gripper", "data": {"close": true, "width_m": 0.0}}
+{"t_monotonic": 1.2914267927408218, "sim_time": 57.95, "phase": "down_behind_peg", "kind": "phase_start", "data": {"target": [0.543, 0.049, 0.035]}}
+{"t_monotonic": 1.5330599308945239, "sim_time": 58.400000000000006, "phase": "down_behind_peg", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 1.5336442687548697, "sim_time": 58.400000000000006, "phase": "push_to_exit", "kind": "phase_start", "data": {"target": [0.622, 0.049, 0.035]}}
+{"t_monotonic": 2.078428089618683, "sim_time": 59.400000000000006, "phase": "push_to_exit", "kind": "phase_end", "data": {"reached": false, "steps": 20, "stalled": true}}
+{"t_monotonic": 2.0790480989962816, "sim_time": 59.400000000000006, "phase": "lift_clear", "kind": "phase_start", "data": {"target": [0.622, 0.049, 0.12]}}
+{"t_monotonic": 2.888329592999071, "sim_time": 60.900000000000006, "phase": "lift_clear", "kind": "phase_end", "data": {"reached": false, "steps": 30, "stalled": true}}
+{"t_monotonic": 3.2801616759970784, "sim_time": 61.650000000000006, "phase": "lift_clear", "kind": "gripper", "data": {"close": false, "width_m": 0.07995365560054779}}

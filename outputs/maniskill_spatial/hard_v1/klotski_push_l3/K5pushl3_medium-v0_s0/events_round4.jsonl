@@ -1,0 +1,14 @@
+{"t_monotonic": 0.00011997902765870094, "sim_time": 50.95, "phase": "above_peg", "kind": "phase_start", "data": {"target": [0.569, 0.065, 0.1]}}
+{"t_monotonic": 0.3142551123164594, "sim_time": 51.550000000000004, "phase": "above_peg", "kind": "phase_end", "data": {"reached": true, "steps": 12, "stalled": false}}
+{"t_monotonic": 0.3148540500551462, "sim_time": 51.550000000000004, "phase": "down_to_peg", "kind": "phase_start", "data": {"target": [0.569, 0.065, 0.045]}}
+{"t_monotonic": 0.5518121211789548, "sim_time": 52.0, "phase": "down_to_peg", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
+{"t_monotonic": 0.9458249979652464, "sim_time": 52.75, "phase": "down_to_peg", "kind": "gripper", "data": {"close": true, "width_m": 0.01420606393367052}}
+{"t_monotonic": 0.9458738579414785, "sim_time": 52.75, "phase": "raise_slightly", "kind": "phase_start", "data": {"target": [0.569, 0.065, 0.049]}}
+{"t_monotonic": 1.220242703333497, "sim_time": 53.25, "phase": "raise_slightly", "kind": "phase_end", "data": {"reached": false, "steps": 10, "stalled": true}}
+{"t_monotonic": 1.2208413612097502, "sim_time": 53.25, "phase": "slide_to_exit", "kind": "phase_start", "data": {"target": [0.643, 0.065, 0.049]}}
+{"t_monotonic": 1.5387475020252168, "sim_time": 53.800000000000004, "phase": "slide_to_exit", "kind": "phase_end", "data": {"reached": true, "steps": 11, "stalled": false}}
+{"t_monotonic": 1.5393312112428248, "sim_time": 53.800000000000004, "phase": "set_down", "kind": "phase_start", "data": {"target": [0.641, 0.065, 0.044]}}
+{"t_monotonic": 1.5953072882257402, "sim_time": 53.900000000000006, "phase": "set_down", "kind": "phase_end", "data": {"reached": true, "steps": 2, "stalled": false}}
+{"t_monotonic": 1.9904613923281431, "sim_time": 54.650000000000006, "phase": "set_down", "kind": "gripper", "data": {"close": false, "width_m": 0.07995506376028061}}
+{"t_monotonic": 1.9905017320998013, "sim_time": 54.650000000000006, "phase": "lift_clear", "kind": "phase_start", "data": {"target": [0.641, 0.065, 0.13]}}
+{"t_monotonic": 2.2318947790190578, "sim_time": 55.1, "phase": "lift_clear", "kind": "phase_end", "data": {"reached": true, "steps": 9, "stalled": false}}
