@@ -1,8 +1,9 @@
 """Typed, validated SPAR configuration.
 
-An experiment YAML has the sections `agent`, `perception`, `skills`, `robot` and an opaque `benchmark` section
-(read only by the benchmark harness). `robot` and `skills` may be given inline or as file references (`robot_config:`,
-`skills_config:`). Unknown keys are errors, so a misplaced setting cannot be silently ignored.
+An experiment YAML has the sections `agent`, `perception`, `skills`, `robot`, an opaque `benchmark` section
+(read only by the benchmark harness) and an opaque `real` section (hardware of a real robot cell, read only by
+`spar_real`). `robot`, `skills` and `real` may be given inline or as file references (`robot_config:`,
+`skills_config:`, `real_config:`). Unknown keys are errors, so a misplaced setting cannot be silently ignored.
 """
 from __future__ import annotations
 
@@ -148,7 +149,7 @@ class GripperOccupancy:
 @dataclass
 class RobotConfig:
     name: str = "robot"
-    backend: str = "libero"
+    backend: str = "libero"  # libero | xarm
     base_frame: str = "base"
     tcp_definition: str = ""
     gripper_max_width_m: float = 0.08
@@ -180,6 +181,9 @@ class SparConfig:
     # Open-vocabulary agent (spar.open). {"enabled": true} runs it instead of the pick-and-place agent; other keys
     # override spar.open.agent.DEFAULTS. Empty for the pick-and-place method, and then not part of its hash.
     open_agent: Dict[str, Any] = field(default_factory=dict)
+    # Real robot cell (arm address, cameras, calibration file); read by spar_real only. Empty in simulation, and
+    # then not part of the hash.
+    real: Dict[str, Any] = field(default_factory=dict)
     source_path: Optional[str] = None
 
     # -- construction -----------------------------------------------------------------------------------
@@ -201,6 +205,10 @@ class SparConfig:
             if "skills" in d:
                 raise ConfigError(f"{p}: give either skills or skills_config, not both")
             d["skills"] = yaml.safe_load(resolve_path(d.pop("skills_config")).read_text())
+        if "real_config" in d:
+            if "real" in d:
+                raise ConfigError(f"{p}: give either real or real_config, not both")
+            d["real"] = yaml.safe_load(resolve_path(d.pop("real_config")).read_text())
         d["source_path"] = str(p)
         return cls.from_dict(d, where=str(p))
 
@@ -227,8 +235,9 @@ class SparConfig:
     def hash(self) -> str:
         d = self.as_dict()
         d.pop("source_path", None)
-        if not d.get("open_agent"):
-            d.pop("open_agent", None)
+        for optional in ("open_agent", "real"):
+            if not d.get(optional):
+                d.pop(optional, None)
         return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     def grounding_params(self) -> Dict[str, Any]:

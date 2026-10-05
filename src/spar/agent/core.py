@@ -108,17 +108,39 @@ class SparAgent:
         if plan.status != "ok" or not plan.ordered_skill_calls:
             return self._done(tr, t_start, False,
                               "unsupported" if plan.status == "unsupported" else "relation_or_planning_error")
-        call = plan.ordered_skill_calls[0]
-        if call.skill_name != "pick_place":
-            return self._done(tr, t_start, False, "unsupported", f"skill {call.skill_name} not executable yet")
+        calls = plan.ordered_skill_calls
+        if any(c.skill_name != "pick_place" for c in calls):
+            bad = next(c.skill_name for c in calls if c.skill_name != "pick_place")
+            return self._done(tr, t_start, False, "unsupported", f"skill {bad} not executable yet")
         q = {o.object_id: o for o in plan.object_queries}
-        pick_id, place_id = call.semantic_targets["pick"], call.semantic_targets["place"]
-        if pick_id not in q or place_id not in q:
+        if any(c.semantic_targets["pick"] not in q or c.semantic_targets["place"] not in q for c in calls):
             return self._done(tr, t_start, False, "relation_or_planning_error", "skill call references unknown ids")
+        # Execute every move of the plan, in the planner's order. Each move grounds its targets in a fresh
+        # observation; the plan's 2D prompts still hold for objects that have not been moved.
+        tr["steps"] = []
+        claims = []
+        for k, call in enumerate(calls):
+            if k > 0:
+                if self.robot.budget_exhausted():
+                    return self._done(tr, t_start, False, "timeout", f"budget used up before move {k + 1}")
+                obs = self._observe_for_planner()
+            n0 = len(tr["attempts"])
+            claimed, failure = self._run_call(call, k, q, plan, obs, prompts, task_id, instruction, tr)
+            tr["steps"].append({"step": k, "pick": call.semantic_targets["pick"], "place": call.semantic_targets["place"],
+                                "claimed_success": claimed, "failure_category": failure,
+                                "attempts": list(range(n0, len(tr["attempts"])))})
+            claims.append(claimed)
+            if claimed is False:
+                return self._done(tr, t_start, False, failure, f"move {k + 1} of {len(calls)} failed")
+        return self._done(tr, t_start, True if all(c is True for c in claims) else None, None)
 
+    def _run_call(self, call, k, q, plan, obs, prompts, task_id, instruction, tr) -> Tuple[Optional[bool], Optional[str]]:
+        """Ground, execute and verify one pick_place call with the closed-loop retries. Returns (claimed, failure)."""
+        pick_id, place_id = call.semantic_targets["pick"], call.semantic_targets["place"]
         locator = self._make_locator(plan, pick_id, place_id, prompts, tr)
         if locator is None:
-            return self._done(tr, t_start, False, "segmentation_error", "no target prompts")
+            tr["failure_detail"] = "no target prompts"
+            return False, "segmentation_error"
         slot_of = {pick_id: "pick", place_id: "place"}
         self.queries = {"pick": q[pick_id], "place": q[place_id]}
         grounder = self._grounder(lambda req, cam_id, o: locator.locate(slot_of[req.object_id], q[req.object_id],
@@ -137,7 +159,7 @@ class SparAgent:
 
         failure, last_pick_xyz, claimed = "verification_error_or_unknown", None, False
         for attempt in range(self.cfg.agent.closed_loop.max_attempts):
-            att: Dict[str, Any] = {"attempt": attempt}
+            att: Dict[str, Any] = {"attempt": attempt, "step": k}
             tr["attempts"].append(att)
             if attempt > 0:
                 if self.robot.budget_exhausted():
@@ -146,8 +168,8 @@ class SparAgent:
                     break
                 self._go_home()
                 obs = self._observe_for_planner()
-                att["observation"] = self.rec.save_observation(obs, f"retry{attempt}")
-                if not self._reseed(obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz):
+                att["observation"] = self.rec.save_observation(obs, f"s{k}_retry{attempt}")
+                if not self._reseed(obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz, q[pick_id]):
                     att["outcome"] = "could_not_relocate_target"
                     failure = "grasp_failure"
                     break
@@ -157,7 +179,7 @@ class SparAgent:
                 break
         if self.robot.budget_exhausted() and claimed is False:
             failure = "timeout"
-        return self._done(tr, t_start, claimed, None if claimed is not False else failure)
+        return claimed, None if claimed is not False else failure
 
     # ----------------------------------------------------------------------------------------------- helpers
     def _observe_for_planner(self) -> Observation:
@@ -212,7 +234,7 @@ class SparAgent:
         return self.go_home.execute(cmd, self.robot, np.inf)
 
     # ------------------------------------------------------------------------------------------------ retries
-    def _reseed(self, obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz) -> bool:
+    def _reseed(self, obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz, pick_query=None) -> bool:
         """Re-locate the pick target for a retry: model planners look again; otherwise project the last 3D
         estimate (and the drop location) into the new image and check the height."""
         if not isinstance(locator, PromptLocator):
@@ -221,8 +243,10 @@ class SparAgent:
             p2 = self.planner.plan(task_id, instruction, obs)
             self._add_usage(tr, p2.usage or {"agent_calls": 1})
             byid = {o.object_id: o for o in p2.object_queries}
-            c0 = p2.ordered_skill_calls[0].semantic_targets if p2.ordered_skill_calls else {}
-            pk = byid.get(c0.get("pick"))
+            picks = [byid.get(c.semantic_targets.get("pick")) for c in p2.ordered_skill_calls]
+            picks = [o for o in picks if o is not None]
+            same = [o for o in picks if pick_query is not None and o.object_id == pick_query.object_id]
+            pk = (same or picks or [None])[0]
             if pk is not None and pk.point_hint_px:
                 locator.set_point("pick", pk.point_hint_px)
                 att["reseed"] = {"source": "agent_replan", "pick_px": pk.point_hint_px}
@@ -254,7 +278,7 @@ class SparAgent:
     def _attempt(self, grounder, locator, reqs, obs, att, tr, attempt) -> Tuple[str, Optional[str], Optional[bool]]:
         """One perceive -> look -> relocate -> compile -> execute -> verify cycle.
         Returns (outcome in {success_claimed, retry, final}, failure_category, claimed_success)."""
-        tag = f"a{attempt}"
+        tag = f"a{attempt}" if not att.get("step") else f"s{att['step']}a{attempt}"
         timing = tr["timing_s"]
         t = time.monotonic()
         g = {k: grounder.ground(r, obs) for k, r in reqs.items()}

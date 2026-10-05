@@ -44,7 +44,18 @@ agent = SparAgent(SparConfig.from_yaml("configs/experiments/libero_object_claude
 trace = agent.run("pick up the ketchup and place it in the basket")
 trace["claimed_success"], trace["attempts"], trace["usage"]
 ```
-`robot` is any `spar.backends.RobotBackend` (LIBERO driver included; a real robot implements the same interface).
+`robot` is any `spar.backends.RobotBackend`: the LIBERO driver, or `XArmBackend` for a UFACTORY arm with RealSense
+cameras.
+
+## Real robot
+
+```bash
+pip install -e ".[real]"
+spar-real calibrate --config configs/experiments/uf850_claude_code.yaml --markerless   # camera poses; nothing moves
+spar-real run       --config configs/experiments/uf850_claude_code.yaml "put the corn in the bowl" --dry-run
+spar-real run       --config configs/experiments/uf850_claude_code.yaml "put the corn in the bowl"
+```
+Setup, calibration method and safety behaviour: `docs/setup/real_robot.md`.
 
 ## Experiment configs
 
@@ -65,8 +76,9 @@ Unknown config keys are errors. Credentials come from the environment, never fro
 | `src/spar/planning` | shared prompt and plan schema (`VLMPlanner`); backends: Claude API, Claude Code CLI, any OpenAI-compatible server (vLLM); `RulePlanner` |
 | `src/spar/perception` | geometric grounding, class-agnostic depth segmentation, active perception |
 | `src/spar/skills` | `Skill` base class and registry: `pick_place`, `pick`, `place`, `look`, `go_home`, `move_to` |
-| `src/spar/backends` | `RobotBackend` interface, LIBERO driver |
+| `src/spar/backends` | `RobotBackend` interface; drivers: LIBERO, UFACTORY xArm/850 (`xarm.py`), RealSense (`realsense.py`) |
 | `src/spar_bench` | LIBERO environment, evaluator, oracle, runner, suite, report, CLI |
+| `src/spar_real` | real robot cell: hand-eye calibration, cell construction, runner, `spar-real` CLI |
 
 `spar` never imports `spar_bench`: success labels, simulator state and oracle masks are unreachable from the
 method (enforced by `tests/benchmark_isolation`).
@@ -80,6 +92,7 @@ $LIBERO_PY -m pytest -m libero tests/integration        # end-to-end LIBERO epis
 
 ## Status
 
-Validated on LIBERO-Object pick-and-place only. Skills for contact and articulated tasks (push, press, pull, rotate)
+Validated on LIBERO-Object pick-and-place only. The real-robot path (UFACTORY 850) has been run end to end
+without motion (perception, planning and skill compilation on live cameras); it has not yet executed a grasp. Skills for contact and articulated tasks (push, press, pull, rotate)
 are not implemented; they will be added with the LIBERO-Goal tasks that need them. Results (held-out
 LIBERO-Object, LIBERO-PRO, LIBERO-plus) and their caveats are in `docs/results.md`. Docs: `docs/architecture.md`, `docs/adding_a_skill.md`, `docs/method/frames_and_units.md`.

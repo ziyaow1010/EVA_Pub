@@ -1,0 +1,31 @@
+# Real robot: UFACTORY 850, Claude through the local Claude Code CLI plans and points at the targets.
+#   spar-real status    --config configs/experiments/uf850_claude_code.yaml
+#   spar-real calibrate --config configs/experiments/uf850_claude_code.yaml
+#   spar-real run       --config configs/experiments/uf850_claude_code.yaml "put the carrot in the bowl" --dry-run
+method_id: spar_uf850_claude_code
+agent:
+  planner:
+    kind: claude_code
+    model: opus
+    cli_path: /home/zheyu/.local/bin/claude
+    local_work_dir: /tmp/spar_agent_io
+  # Always confirm the grasp from above with the wrist camera. Measured on this cell (2026-10-05): the side view
+  # sees only the camera-facing part of an object's top (a 5.2 cm wide toy measured 2.9 cm), and the wrist depth
+  # at 0.4 m is several times less noisy than the side depth at 0.9 m.
+  active_perception:
+    mode: always
+perception:
+  # Wall-clock age. The planner takes tens of seconds between the image and the grasp, and nothing else moves
+  # in the cell meanwhile.
+  max_observation_age_s: 300
+  # pixel sizes for the 640x360 geometry image (about 2 mm per pixel at 1 m; LIBERO's is about 3 mm)
+  mask_erosion_px: 2
+  ring_px: 9
+  obstacle_exclusion_px: 4
+  min_points: 40
+  # Grasp a few mm shallower than in simulation: at 11 mm above the table the fingers brushed it (chili, 2026-10-05)
+  grasp_depth_m: 0.025
+  finger_table_clearance_m: 0.016
+skills_config: configs/skills/pick_place_uf850.yaml
+robot_config: configs/robot/uf850_xarm_gripper.yaml
+real_config: configs/real/uf850_lab.yaml

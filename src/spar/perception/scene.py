@@ -120,7 +120,9 @@ def point_depth_component(obs: Observation, uv, table_z: Optional[float] = None,
 def box_depth_components(obs: Observation, box, table_z: Optional[float] = None, min_height_m: float = 0.01,
                          depth_edge_m: float = 0.015, min_inside_frac: float = 0.7) -> Tuple[Optional[np.ndarray], Dict]:
     """Class-agnostic segmentation of a container/support from a box: the union of above-support depth components
-    that lie mostly inside the box (front wall, liner and back wall of a basket are separate components)."""
+    that lie mostly inside the box (front wall, liner and back wall of a basket are separate components). When the
+    container's region is joined to a neighbour's (two bowls touching in the image), no component lies mostly
+    inside; then the parts inside the box of the components that overlap it substantially are used."""
     if table_z is None:
         table_z = estimate_table_z(obs)
     lab, above, _ = _depth_components(obs.cameras["side"], table_z, min_height_m, depth_edge_m)
@@ -134,10 +136,18 @@ def box_depth_components(obs: Observation, box, table_z: Optional[float] = None,
         if (comp & inbox).sum() / comp.sum() >= min_inside_frac:
             keep |= comp
             kept += 1
+    clipped = False
+    box_px = max(int((inbox & above).sum()), 1)
+    if (keep & inbox).sum() < 0.25 * box_px:  # only specks qualified: the container is joined to a neighbour
+        for c in np.unique(lab[inbox & (lab > 0)]):
+            if ((lab == c) & inbox).sum() >= 0.25 * box_px:
+                keep |= lab == c
+                kept += 1
+        clipped = kept > 0
     if kept == 0:
         return None, {"error": f"no above-support component inside box {box}", "table_z_m": table_z}
     mask = ndimage.binary_dilation(keep, iterations=1) & above & inbox
-    return mask, {"component_px": int(mask.sum()), "components": kept, "table_z_m": table_z}
+    return mask, {"component_px": int(mask.sum()), "components": kept, "clipped_to_box": clipped, "table_z_m": table_z}
 
 
 def backproject_mask(cam, mask: np.ndarray) -> np.ndarray:

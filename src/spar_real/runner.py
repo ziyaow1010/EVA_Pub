@@ -1,0 +1,166 @@
+"""Run the agent on the real cell, and take diagnostic snapshots of what it would see."""
+from __future__ import annotations
+
+import datetime
+import logging
+import os
+from typing import Any, Callable, Dict, Optional
+
+import numpy as np
+
+from spar import SparAgent, SparConfig
+from spar.geometry import apply_T, invert_T, project
+from spar.perception.scene import estimate_table_z
+from spar.planning import make_planner
+from spar.trace import EpisodeRecorder, code_version
+from spar_real.cell import build_backend, side_view_dir_xy
+
+log = logging.getLogger("spar_real")
+
+
+def operator_gate(mode: str, ask: Callable[[str], bool]) -> Optional[Callable]:
+    """Motion gate for the backend. mode: "none" | "first" (ask before the first arm move, with its target) |
+    "step" (ask before every arm move and gripper action)."""
+    if mode == "none":
+        return None
+    moves = {"n": 0}
+
+    def gate(kind: str, T) -> bool:
+        if mode == "first" and (T is None or moves["n"] > 0):
+            return True
+        moves["n"] += T is not None
+        where = "" if T is None else f" to TCP xyz {np.round(T[:3, 3], 3).tolist()} m"
+        return ask(f"{kind}{where}?")
+    return gate
+
+
+def prepare(cfg: SparConfig, dry_run: bool):
+    """Backend for an episode, with the perception settings that depend on the calibration filled in."""
+    backend, cal = build_backend(cfg, calibrated=True)
+    cfg.perception.view_dir_xy = side_view_dir_xy(backend)
+    if dry_run:  # perceive, plan and compile once; nothing moves, so nothing that needs motion is attempted
+        cfg.agent.active_perception.mode = "off"
+        cfg.agent.recovery.relocate_obstacle = False
+        cfg.agent.closed_loop.max_attempts = 1
+    return backend, cal
+
+
+def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/real", dry_run: bool = False,
+                    gate: str = "first", ask: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+    """Execute one instruction on the real robot (or, with dry_run, everything except the motion).
+
+    Returns the episode record (also written to <out_root>/<timestamp>/episode.json). There is no evaluator:
+    `claimed_success` is the agent's own verdict from its cameras.
+    """
+    backend, cal = prepare(cfg, dry_run)
+    ep_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ("_dry" if dry_run else "")
+    recorder = EpisodeRecorder(os.path.join(out_root, ep_id))
+    try:
+        if not dry_run:
+            backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
+            backend.enable_motion()
+        planner = make_planner(cfg.agent.planner)
+        if cfg.open_agent.get("enabled"):
+            from spar.open import OpenAgent
+            agent = OpenAgent(cfg, backend, planner, recorder=recorder)
+        else:
+            agent = SparAgent(cfg, backend, planner=planner, recorder=recorder)
+        trace = agent.run(instruction, task_id="real")
+    except KeyboardInterrupt:
+        backend.stop("interrupted")
+        raise
+    finally:
+        fault = backend.fault
+        backend.close()
+    rec = {"episode_id": ep_id, "method_id": cfg.method_id, "instruction": instruction, "dry_run": dry_run,
+           "config_hash": cfg.hash(), "config_path": cfg.source_path, "code": code_version(),
+           "calibration_id": cal["calibration_id"], "backend_fault": fault, **trace}
+    rec["episode_json"] = recorder.finish(rec)
+    return rec
+
+
+def summarize(rec: Dict[str, Any]) -> str:
+    """A few lines a person reads after a run."""
+    lines = [f"episode {rec['episode_id']}: {rec['instruction']!r}"]
+    plan = rec.get("plan") or {}
+    for o in plan.get("object_queries", []):
+        lines.append(f"  object {o['object_id']} ({o['role']}): {o['description']}")
+    gd = rec.get("grasp_decision")
+    if gd:
+        lines.append(f"  grasp: {gd['strategy']}, approach {gd['approach']}, placement {gd['placement']}")
+    for k, g in (rec.get("grounding") or {}).items():
+        pose = g.get("pose") or {}
+        xyz = np.round(pose.get("position_m", [np.nan] * 3), 3).tolist()
+        lines.append(f"  {k}: {g['status']} xyz {xyz} {g.get('message') or ''}".rstrip())
+    cmd = rec.get("command")
+    if cmd:
+        for k, p in cmd["key_poses"].items():
+            lines.append(f"  key pose {k}: xyz {np.round(p['position_m'], 3).tolist()} m, quat xyzw "
+                         f"{np.round(p['quaternion_xyzw'], 3).tolist()}")
+    for st in rec.get("steps") or []:
+        lines.append(f"  move {st['step'] + 1}: {st['pick']} -> {st['place']}: claimed_success={st['claimed_success']} "
+                     f"attempts={len(st['attempts'])}" + (f" failure={st['failure_category']}" if st['failure_category'] else ""))
+    if rec.get("dry_run"):
+        lines.append("  dry run: nothing was moved" + ("" if cmd else " (no executable command was produced)"))
+    else:
+        lines.append(f"  claimed_success={rec.get('claimed_success')} failure={rec.get('failure_category')} "
+                     f"attempts={rec.get('n_attempts')}")
+    if rec.get("failure_detail"):
+        lines.append(f"  detail: {rec['failure_detail']}")
+    if rec.get("backend_fault"):
+        lines.append(f"  ARM FAULT: {rec['backend_fault']}")
+    lines.append(f"  record: {rec.get('episode_json')}")
+    return "\n".join(lines)
+
+
+def snapshot(cfg: SparConfig, out_dir: str) -> Dict[str, Any]:
+    """Save what the agent would see right now: images, depth, and the base frame drawn into the side image
+    (a quick visual check of the calibration). Nothing moves."""
+    from PIL import Image, ImageDraw
+    backend, cal = build_backend(cfg, calibrated=True)
+    os.makedirs(out_dir, exist_ok=True)
+    try:
+        obs = backend.observe()
+        info: Dict[str, Any] = {"calibration_id": cal["calibration_id"], "out_dir": out_dir,
+                                "tcp_xyz_m": np.round(obs.robot.tcp_pose.position_m, 4).tolist(),
+                                "gripper_width_m": round(obs.robot.gripper_width_m, 4)}
+        for name, cam in obs.cameras.items():
+            if cam.rgb is None:
+                continue
+            Image.fromarray(cam.rgb).save(os.path.join(out_dir, f"{name}_rgb.png"))
+            np.savez_compressed(os.path.join(out_dir, f"{name}.npz"), rgb=cam.rgb, depth_m=cam.depth_m,
+                                K=cam.rgb_intrinsics.K(), T_base_camera=cam.T_base_camera)
+            d = np.nan_to_num(cam.depth_m, nan=0.0)
+            hi = np.nanpercentile(cam.depth_m, 98) if cam.validity_mask.any() else 1.0
+            Image.fromarray((255 * np.clip(d / hi, 0, 1)).astype(np.uint8)).save(
+                os.path.join(out_dir, f"{name}_depth.png"))
+            info[f"{name}_valid_depth"] = round(float(cam.validity_mask.mean()), 3)
+        side = obs.cameras["side"]
+        table_z = estimate_table_z(obs)
+        info["table_z_m"] = round(table_z, 4)
+        im = Image.fromarray(side.rgb).convert("RGB")
+        draw = ImageDraw.Draw(im)
+        T_cam_base = invert_T(side.T_base_camera)
+
+        def px(p):
+            pc = apply_T(T_cam_base, np.asarray(p, float)[None])
+            return None if pc[0, 2] <= 0.05 else tuple(project(pc, side.rgb_intrinsics)[0])
+
+        for x in np.arange(0.2, 0.81, 0.1):  # 10 cm grid on the table, in the base frame
+            a, b = px([x, -0.4, table_z]), px([x, 0.4, table_z])
+            if a and b:
+                draw.line([a, b], fill=(120, 120, 255), width=1)
+                draw.text(a, f"x={x:.1f}", fill=(60, 60, 255))
+        for y in np.arange(-0.4, 0.41, 0.1):
+            a, b = px([0.2, y, table_z]), px([0.8, y, table_z])
+            if a and b:
+                draw.line([a, b], fill=(120, 255, 120), width=1)
+                draw.text(b, f"y={y:+.1f}", fill=(0, 140, 0))
+        tcp = px(obs.robot.tcp_pose.position_m)
+        if tcp:
+            draw.ellipse([tcp[0] - 5, tcp[1] - 5, tcp[0] + 5, tcp[1] + 5], outline=(255, 0, 0), width=2)
+            draw.text((tcp[0] + 8, tcp[1] - 6), "TCP", fill=(255, 0, 0))
+        im.save(os.path.join(out_dir, "side_base_frame.png"))
+        return info
+    finally:
+        backend.close()

@@ -1,0 +1,359 @@
+"""Calibration procedure for the cell: move the wrist camera around a printed board, solve both camera poses,
+measure the depth bias of each camera, and write the calibration file. The mathematics is in `handeye.py`.
+
+The operator's part: print the board (`spar-real board`), lay it flat on the table where the robot works, in view
+of the fixed camera, and bring the wrist camera above it (hand-guide the arm or jog it in UFACTORY Studio) so that
+it looks down at the sheet from roughly 35-45 cm. The rest is automatic and takes about two minutes.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+from spar.backends.xarm import T_to_pose_mm, XArmBackend
+from spar.config import SparConfig
+from spar.geometry import apply_T, backproject, invert_T, make_T
+from spar.types import CameraIntrinsics
+from spar_real import handeye
+from spar_real.board import MarkerBoard, average_detections
+from spar_real.cell import build_backend, default_calibration_path, prior_T, real_section, save_calibration
+
+log = logging.getLogger("spar_real.calibrate")
+
+# (tilt from the vertical, azimuth of the tilt, roll about the optical axis) in degrees, and radius scale.
+# The first views are small motions that keep the board in the image even if the nominal camera pose is a few
+# centimetres off; the solution from them places the wider views.
+VIEW_SPECS: List[Tuple[float, float, float, float]] = [
+    (0, 0, 20, 1.0), (0, 0, -20, 1.0), (12, 0, 0, 1.0), (12, 90, 0, 1.0), (12, 180, 0, 1.0), (12, 270, 0, 1.0),
+    (22, 45, 12, 1.0), (22, 135, -12, 1.0), (22, 225, 12, 1.0), (22, 315, -12, 1.0),
+    (30, 0, 0, 0.9), (30, 90, 0, 0.9), (30, 180, 0, 0.9), (30, 270, 0, 0.9), (0, 0, 0, 1.15),
+]
+REFINE_AFTER = 6  # views after which the nominal camera pose is replaced by the measured one
+MIN_MARKERS = 2
+FINGER_CLEARANCE_M = 0.12  # fingertips stay at least this far above the board
+SETTLE_FRAMES = 3
+
+
+def view_camera_pose(centre: np.ndarray, up: np.ndarray, T_base_cam0: np.ndarray, radius: float, tilt_deg: float,
+                     azimuth_deg: float, roll_deg: float) -> np.ndarray:
+    """Camera pose on a sphere around `centre`, looking at it. The image orientation is that of the first view
+    (smallest rotation that points the optical axis at the centre), then rolled about the optical axis."""
+    up = up / np.linalg.norm(up)
+    e1 = np.array([1.0, 0.0, 0.0]) - up * up[0]
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(up, e1)
+    t, a = np.radians(tilt_deg), np.radians(azimuth_deg)
+    d = np.cos(t) * up + np.sin(t) * (np.cos(a) * e1 + np.sin(a) * e2)
+    z0, z1 = T_base_cam0[:3, 2], -d
+    axis = np.cross(z0, z1)
+    s, c = np.linalg.norm(axis), float(z0 @ z1)
+    R_min = np.eye(3) if s < 1e-9 else Rotation.from_rotvec(axis / s * np.arctan2(s, c)).as_matrix()
+    R = R_min @ T_base_cam0[:3, :3] @ Rotation.from_euler("z", np.radians(roll_deg)).as_matrix()
+    return make_T(R, centre + radius * d)
+
+
+def deproject(uv: np.ndarray, depth_m: np.ndarray, valid: np.ndarray, K: CameraIntrinsics, window: int = 2
+              ) -> np.ndarray:
+    """Camera-frame points of pixels from the depth around them (median in a small window); NaN rows without depth."""
+    out = np.full((len(uv), 3), np.nan)
+    h, w = depth_m.shape
+    for k, (u, v) in enumerate(uv):
+        ui, vi = int(round(u)), int(round(v))
+        if not (window <= ui < w - window and window <= vi < h - window):
+            continue
+        ok = valid[vi - window:vi + window + 1, ui - window:ui + window + 1]
+        if ok.sum() * 2 > ok.size:
+            z = float(np.median(depth_m[vi - window:vi + window + 1, ui - window:ui + window + 1][ok]))
+            out[k] = [(u - K.cx) / K.fx * z, (v - K.cy) / K.fy * z, z]
+    return out
+
+
+def measured_marker_side(board: MarkerBoard, detection: Dict[int, np.ndarray], cap) -> Optional[float]:
+    """Marker side length measured with the depth image (checks the print scale), or None."""
+    sides = []
+    for c in detection.values():
+        p = deproject(c, cap.depth_m, cap.valid, cap.K_native)
+        if np.isfinite(p).all():
+            sides += [np.linalg.norm(p[i] - p[(i + 1) % 4]) for i in range(4)]
+    return float(np.median(sides)) if len(sides) >= 4 else None
+
+
+def _detect(board: MarkerBoard, camera, n: int = SETTLE_FRAMES):
+    """Detection averaged over n images, and a native-resolution RGB-D capture of the same static view."""
+    dets = [board.detect(camera.capture_rgb()) for _ in range(n)]
+    return average_detections(dets), camera.capture_native()
+
+
+def _controller_boundary_ok(arm, T_base_ctrl: np.ndarray, margin_mm: float = 10.0) -> bool:
+    """Inside the controller's own safety boundary, when one is set (a move into it would stop with an error)."""
+    try:
+        code, st = arm.get_reduced_states(is_radian=True)
+    except Exception:
+        return True
+    if code != 0 or not st or len(st) < 2 or len(st[1]) != 6 or not (st[0] or (len(st) > 5 and st[5])):
+        return True
+    xmax, xmin, ymax, ymin, zmax, zmin = st[1]
+    x, y, z = T_base_ctrl[:3, 3] * 1000.0
+    return (xmin + margin_mm <= x <= xmax - margin_mm and ymin + margin_mm <= y <= ymax - margin_mm
+            and zmin + margin_mm <= z <= zmax - margin_mm)
+
+
+def _feasible(backend: XArmBackend, T_base_flange: np.ndarray, board_z: float) -> Optional[str]:
+    """None when the flange pose can be used as a view, else the reason it cannot."""
+    tcp = T_base_flange @ backend.T_flange_tcp
+    if not backend._in_workspace(tcp):
+        return "fingertips outside the workspace"
+    if tcp[2, 3] < board_z + FINGER_CLEARANCE_M:
+        return "fingertips too close to the board"
+    T_ctrl = T_base_flange @ backend._T_flange_ctrl
+    if not _controller_boundary_ok(backend.arm, T_ctrl):
+        return "outside the controller's safety boundary"
+    code, _ = backend.arm.get_inverse_kinematics(T_to_pose_mm(T_ctrl), input_is_radian=True, return_is_radian=True)
+    return None if code == 0 else f"no inverse kinematics solution (code {code})"
+
+
+def run_calibration(cfg: SparConfig, board: MarkerBoard, confirm: Callable[[str], bool], out_path=None,
+                    speed_mm_s: float = 60.0, radius_m: Optional[float] = None, say: Callable[[str], None] = print
+                    ) -> Dict[str, Any]:
+    """Run the whole procedure and write the calibration file. Returns the calibration document.
+    `confirm(question)` is asked once, before the arm moves."""
+    real = real_section(cfg)
+    specs = real["cameras"]
+    if "wrist" not in specs or specs["wrist"]["mount"] != "flange":
+        raise ValueError("the calibration needs a wrist camera (real.cameras.wrist with mount: flange)")
+    X = prior_T(specs["wrist"])
+    if X is None:
+        raise ValueError("real.cameras.wrist needs prior_xyz_m / prior_rpy_rad (nominal pose on the flange)")
+    backend, _ = build_backend(cfg, calibrated=False)
+    try:
+        return _calibrate(cfg, backend, board, X, confirm, out_path, speed_mm_s, radius_m, say)
+    except KeyboardInterrupt:
+        backend.stop("interrupted")
+        raise
+    finally:
+        backend.close()
+
+
+def _calibrate(cfg, backend: XArmBackend, board, X, confirm, out_path, speed_mm_s, radius_m, say) -> Dict[str, Any]:
+    wrist, side = backend.mounts["wrist"].camera.start(), backend.mounts["side"].camera.start()
+    K_w = wrist.intrinsics_native
+
+    # --- start view: both cameras must see the board before anything moves
+    F0 = backend.flange_T_base()
+    det0, cap0 = _detect(board, wrist)
+    if len(det0) < MIN_MARKERS:
+        raise RuntimeError(f"the wrist camera sees {len(det0)} board markers; bring it above the board, looking "
+                           f"down from 35-45 cm, and try again")
+    side_det, side_cap = _detect(board, side, n=5)
+    if len(side_det) < MIN_MARKERS:
+        raise RuntimeError(f"the fixed camera sees {len(side_det)} board markers; move the board into its view "
+                           f"(and out from under the arm's shadow) and try again")
+    scale = measured_marker_side(board, det0, cap0)
+    if scale is not None:
+        say(f"marker side measured with depth: {1000 * scale:.1f} mm (board model: {1000 * board.marker_m:.1f} mm)")
+        if abs(scale / board.marker_m - 1) > 0.03:
+            raise RuntimeError(f"the printed markers measure about {1000 * scale:.0f} mm, not "
+                               f"{1000 * board.marker_m:.0f} mm; measure one with a ruler and pass --marker-mm")
+    C0, _ = handeye.board_pose(*board.correspondences(det0), K_w)
+    W = F0 @ X @ C0  # board in the base frame according to the nominal camera pose
+    centre = apply_T(W, board.centre[None])[0]
+    up = -W[:3, 2] if W[2, 2] < 0 else W[:3, 2]
+    if up[2] < 0.9:
+        raise RuntimeError(f"the board does not look flat on the table (normal {up.round(2).tolist()}); check "
+                           f"the wrist camera's nominal pose in the config")
+    radius = radius_m or float(np.clip(np.linalg.norm(C0[:3, 3]), 0.36, 0.45))
+    say(f"board centre at about x={centre[0]:.3f} y={centre[1]:.3f} z={centre[2]:.3f} m in the base frame; "
+        f"the wrist camera is {np.linalg.norm(C0[:3, 3]):.2f} m from it")
+    if not confirm(f"The arm will move the wrist camera through up to {len(VIEW_SPECS)} poses on a sphere of "
+                   f"{radius:.2f} m around the board, tilting up to 30 deg, at {speed_mm_s:.0f} mm/s, and return. "
+                   f"Keep the space clear and a hand on the emergency stop. Start?"):
+        raise RuntimeError("cancelled by the operator")
+
+    backend.P.linear_speed_mm_s = speed_mm_s
+    backend.enable_motion()
+    T_start = backend.tcp_T_base()
+    flange, views, caps = [F0], [board.correspondences(det0)], [(det0, cap0)]
+    T_base_cam0 = F0 @ X
+    for k, (tilt, az, roll, rs) in enumerate(VIEW_SPECS):
+        if k == REFINE_AFTER and len(views) >= 4:
+            try:
+                X1, W1, st = handeye.calibrate_eye_in_hand(flange, views, K_w, X0=X)
+                if st["rms_px"] < 3.0:
+                    X, W = X1, W1
+                    centre = apply_T(W, board.centre[None])[0]
+                    say(f"camera pose after {len(views)} views: rms {st['rms_px']:.2f} px; planning wider views")
+            except ValueError as e:
+                log.warning("intermediate solution skipped: %s", e)
+        F_target = view_camera_pose(centre, up, T_base_cam0, radius * rs, tilt, az, roll) @ invert_T(X)
+        why = _feasible(backend, F_target, centre[2])
+        if why:
+            say(f"view {k + 1}: skipped ({why})")
+            continue
+        ok, _ = backend.servo_to(F_target @ backend.T_flange_tcp, 0.003, 0.02, 400, False)
+        if backend.fault:
+            raise RuntimeError(f"stopped: {backend.fault}")
+        if not ok:
+            say(f"view {k + 1}: pose not reached, skipped")
+            continue
+        det, cap = _detect(board, wrist)
+        if len(det) < MIN_MARKERS:
+            say(f"view {k + 1}: only {len(det)} markers visible, skipped")
+            continue
+        flange.append(backend.flange_T_base())
+        views.append(board.correspondences(det))
+        caps.append((det, cap))
+        say(f"view {k + 1}: tilt {tilt:.0f} az {az:.0f} roll {roll:.0f} -> {len(det)} markers")
+    backend.servo_to(T_start, 0.003, 0.02, 400, False)
+    if len(views) < 8:
+        raise RuntimeError(f"only {len(views)} usable views; clear the space around the board and try again")
+
+    # --- wrist camera
+    X, W, st_w = handeye.calibrate_eye_in_hand(flange, views, K_w, X0=X)
+    biases = []
+    for F, (det, cap) in zip(flange, caps):
+        o, p = board.correspondences(det)
+        b = handeye.depth_bias(invert_T(F @ X) @ W, o, p, cap.depth_m, cap.valid)
+        if b:
+            biases.append(b)
+    bias_w = float(np.median([b["bias_m"] for b in biases])) if biases else 0.0
+    cams = {"wrist": {"serial": wrist.serial, "parent": "flange", "T_parent_camera": X, "depth_bias_m": bias_w,
+                      "depth_bias_distance_m": float(np.median([b["distance_m"] for b in biases])) if biases else None,
+                      "stats": st_w}}
+
+    # --- fixed camera: the same board, now with a known base pose (the arm is back at the start)
+    side_det2, side_cap2 = _detect(board, side, n=5)
+    if len(side_det2) >= len(side_det):
+        side_det, side_cap = side_det2, side_cap2
+    o, p = board.correspondences(side_det)
+    T_base_side, st_s = handeye.fixed_camera_pose(W, o, p, side.intrinsics_native)
+    b = handeye.depth_bias(invert_T(T_base_side) @ W, o, p, side_cap.depth_m, side_cap.valid)
+    cams["side"] = {"serial": side.serial, "parent": "base", "T_parent_camera": T_base_side,
+                    "depth_bias_m": b["bias_m"] if b else 0.0, "depth_bias_distance_m": b["distance_m"] if b else None,
+                    "stats": {**st_s, "markers": len(side_det), "depth_bias_spread_m": b["spread_m"] if b else None}}
+
+    # --- what the table looks like through the result (the base is bolted to it, so it should be level)
+    centre = apply_T(W, board.centre[None])[0]
+    table = table_plane(side_cap, T_base_side, centre, cams["side"]["depth_bias_m"])
+    board_tilt = float(np.degrees(np.arccos(min(abs(W[2, 2]), 1.0))))
+    extra = {"board": {"marker_m": board.marker_m, "gap_m": board.gap_m, "cols": board.cols, "rows": board.rows,
+                       "dictionary": board.dictionary, "centre_base_m": centre.round(5).tolist(),
+                       "tilt_deg": board_tilt},
+             "table": table, "arm_ip": real_section(cfg)["arm"]["ip"],
+             "flange_poses": [T.round(6).tolist() for T in flange]}
+    doc = save_calibration(out_path or default_calibration_path(cfg), cams, extra)
+    report(doc, say)
+    return doc
+
+
+def table_plane(cap, T_base_camera: np.ndarray, around: np.ndarray, depth_bias_m: float = 0.0,
+                radius_m: float = 0.35) -> Dict[str, Any]:
+    """Plane of the table near a point, from a camera's depth, in the base frame: height and tilt."""
+    pts = apply_T(T_base_camera, backproject(cap.depth_m - depth_bias_m, cap.K, cap.valid)[0])
+    pts = pts[np.linalg.norm(pts[:, :2] - around[:2], axis=1) < radius_m]
+    if len(pts) < 500:
+        return {"points": int(len(pts))}
+    if len(pts) > 20000:
+        pts = pts[np.random.default_rng(0).choice(len(pts), 20000, replace=False)]
+    n, d, inl = handeye.fit_plane(pts)
+    z_at = float((d - n[:2] @ around[:2]) / n[2])
+    return {"points": int(len(pts)), "inlier_fraction": float(inl.mean()), "z_m": z_at,
+            "tilt_deg": float(np.degrees(np.arccos(min(n[2], 1.0)))), "normal": n.round(5).tolist(),
+            "rms_mm": float(1000 * np.sqrt(np.mean(((pts[inl] @ n) - d) ** 2)))}
+
+
+def report(doc: Dict[str, Any], say: Callable[[str], None] = print) -> List[str]:
+    """Print the calibration's quality figures; returns the warnings."""
+    warn = []
+    w, s = doc["cameras"]["wrist"], doc["cameras"]["side"]
+    st = w["stats"]
+    say(f"wrist camera: {st['views']} views, reprojection rms {st['rms_px']:.2f} px, board origin scatter "
+        f"{st['board_origin_scatter_mm']:.1f} mm, depth bias {1000 * w['depth_bias_m']:+.1f} mm")
+    say(f"  T_flange_camera xyz {np.round(np.asarray(w['T_parent_camera'])[:3, 3], 4).tolist()} m, rpy "
+        f"{Rotation.from_matrix(np.asarray(w['T_parent_camera'])[:3, :3]).as_euler('xyz').round(4).tolist()} rad")
+    say(f"fixed camera: {s['stats']['markers']} markers at {s['stats']['board_distance_m']:.2f} m, reprojection rms "
+        f"{s['stats']['rms_px']:.2f} px, depth bias {1000 * s['depth_bias_m']:+.1f} mm")
+    say(f"  T_base_camera xyz {np.round(np.asarray(s['T_parent_camera'])[:3, 3], 4).tolist()} m")
+    t, b = doc.get("table", {}), doc.get("board", {})
+    if "tilt_deg" in t:
+        say(f"table seen by the fixed camera: z = {1000 * t['z_m']:+.1f} mm at the board, tilt {t['tilt_deg']:.2f} "
+            f"deg; board from the wrist camera: z = {1000 * b['centre_base_m'][2]:+.1f} mm, tilt "
+            f"{b['tilt_deg']:.2f} deg")
+        if abs(t["z_m"] - b["centre_base_m"][2]) > 0.004:
+            warn.append("the two cameras disagree on the table height by more than 4 mm")
+        if t["tilt_deg"] > 1.0:
+            warn.append("the table looks tilted by more than 1 deg through the fixed camera")
+    if st["rms_px"] > 1.5:
+        warn.append("wrist reprojection error above 1.5 px")
+    if st["second_axis_deg"] < 8:
+        warn.append("the views tilt mostly about one axis; the wrist camera pose is weakly constrained")
+    if s["stats"]["rms_px"] > 1.5:
+        warn.append("fixed-camera reprojection error above 1.5 px")
+    for c in (w, s):
+        if abs(c["depth_bias_m"]) > 0.01:
+            warn.append(f"depth bias of camera {c['serial']} above 10 mm")
+    for m in warn:
+        say(f"WARNING: {m}")
+    say(f"calibration {doc['calibration_id']}: " + ("check the warnings before using it" if warn else "ok"))
+    return warn
+
+
+def check_calibration(cfg: SparConfig, board: Optional[MarkerBoard] = None, hover: bool = False,
+                      confirm: Optional[Callable[[str], bool]] = None, say: Callable[[str], None] = print
+                      ) -> Dict[str, Any]:
+    """Compare what the two calibrated cameras say about the same scene, without the solver.
+
+    Always: the table plane through the fixed camera (height, tilt). With a board in view of a camera: where
+    that camera's depth puts the marker corners in the base frame; with both cameras seeing it, the distance
+    between the two answers. `hover=True` moves the fingertips to 5 cm above the board centre for a look.
+    """
+    backend, cal = build_backend(cfg, calibrated=True)
+    out: Dict[str, Any] = {"calibration_id": cal["calibration_id"]}
+    try:
+        F = backend.flange_T_base()
+        corners = {}
+        for name, m in backend.mounts.items():
+            cam = m.camera.start()
+            T = m.T_parent_camera if m.parent == "base" else F @ m.T_parent_camera
+            cap = cam.capture_native()
+            if name == "side":
+                tcp = (F @ backend.T_flange_tcp)[:3, 3]
+                out["table"] = table_plane(cap, T, np.array([tcp[0], tcp[1], 0.0]), m.depth_bias_m)
+                if "tilt_deg" in out["table"]:
+                    say(f"table through the fixed camera: z = {1000 * out['table']['z_m']:+.1f} mm under the "
+                        f"gripper, tilt {out['table']['tilt_deg']:.2f} deg, flatness {out['table']['rms_mm']:.1f} mm")
+            if board is not None:
+                det = average_detections([board.detect(cam.capture_rgb()) for _ in range(SETTLE_FRAMES)])
+                corners[name] = {i: apply_T(T, deproject(c, cap.depth_m - m.depth_bias_m, cap.valid, cap.K_native))
+                                 for i, c in det.items()}
+                say(f"camera {name}: {len(det)} board markers")
+        both = [i for i in corners.get("side", {}) if i in corners.get("wrist", {})]
+        if both:
+            d = np.concatenate([corners["side"][i] - corners["wrist"][i] for i in both])
+            d = d[np.isfinite(d).all(1)]
+            if len(d):
+                out["cross_camera_mm"] = {"mean": (1000 * d.mean(0)).round(1).tolist(),
+                                          "rms": float(1000 * np.sqrt(np.mean(np.sum(d ** 2, 1)))), "corners": len(d)}
+                say(f"same corners through both cameras: offset {out['cross_camera_mm']['mean']} mm (x, y, z), "
+                    f"rms {out['cross_camera_mm']['rms']:.1f} mm over {len(d)} corners")
+        if hover:
+            seen = corners.get("side") or corners.get("wrist")
+            if not seen:
+                raise RuntimeError("hover needs the board in view of a camera")
+            pts = np.concatenate(list(seen.values()))
+            c = np.nanmean(pts, axis=0)
+            T = backend.tcp_T_base()
+            T[:3, 3] = [c[0], c[1], c[2] + 0.05]
+            if confirm is None or not confirm(f"Move the fingertips to 5 cm above the board centre "
+                                              f"({c.round(3).tolist()})?"):
+                raise RuntimeError("cancelled by the operator")
+            backend.P.linear_speed_mm_s = min(backend.P.linear_speed_mm_s, 60.0)
+            backend.enable_motion()
+            ok, _ = backend.servo_to(T, 0.003, 0.05, 400, False)
+            out["hover_reached"] = ok
+            say("fingertips are 5 cm above the board centre: check by eye" if ok else "hover pose not reached")
+        return out
+    finally:
+        backend.close()
