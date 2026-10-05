@@ -3,6 +3,8 @@
     spar run    --config configs/experiments/libero_object_claude_code.yaml --task-id 0 --init-state 0
     spar suite  --manifest benchmarks/splits/dev_claude_code_full.json --out outputs/runs/dev
     spar report --runs outputs/runs/dev --output outputs/report
+    spar eval   --out outputs/runs/eval_v1 --suites libero_10,libero_goal --init-states 10-14
+    spar eval-report --runs outputs/runs/eval_v1 --output outputs/report/eval_v1
     spar check-config --config configs/experiments/libero_object_claude_code.yaml
     spar skills
 """
@@ -30,6 +32,19 @@ def _cmd_suite(a):
     tasks = [int(x) for x in a.task_ids.split(",")] if a.task_ids else None
     r = run_suite(a.manifest, a.out, config=a.config, limit=a.limit, resume=not a.no_resume, task_ids=tasks)
     return 0 if r["completed"] == r["episodes"] else 1
+
+
+def _cmd_eval(a):
+    from spar_bench.evaluate import parse_ids, run_eval
+    i, _, k = a.shard.partition("/")
+    return run_eval(a.config, a.suites.split(","), parse_ids(a.tasks), parse_ids(a.init_states), a.out,
+                    shard=(int(i), int(k or 1)), status_only=a.status)
+
+
+def _cmd_eval_report(a):
+    from spar_bench.eval_analysis import eval_report
+    eval_report(a.runs, a.output)
+    return 0
 
 
 def _cmd_report(a):
@@ -71,6 +86,19 @@ def main(argv=None) -> int:
     s.add_argument("--no-resume", action="store_true")
     s.add_argument("--task-ids", default=None, help="comma-separated task ids (split a manifest across jobs)")
     s.set_defaults(fn=_cmd_suite)
+    v = sub.add_parser("eval", help="multi-suite evaluation: suites x tasks x initial states, resumable, quota-aware")
+    v.add_argument("--config", default="configs/experiments/libero_open_claude_code.yaml")
+    v.add_argument("--suites", default="libero_spatial,libero_object,libero_goal,libero_10")
+    v.add_argument("--tasks", default="0-9")
+    v.add_argument("--init-states", default="10-14")
+    v.add_argument("--out", required=True)
+    v.add_argument("--shard", default="0/1", help="i/k: run every k-th remaining episode, starting at i")
+    v.add_argument("--status", action="store_true", help="print the number of remaining episodes and exit")
+    v.set_defaults(fn=_cmd_eval)
+    ve = sub.add_parser("eval-report", help="full analysis of a `spar eval` output directory")
+    ve.add_argument("--runs", required=True)
+    ve.add_argument("--output", required=True)
+    ve.set_defaults(fn=_cmd_eval_report)
     p = sub.add_parser("report", help="aggregate episode.json files")
     p.add_argument("--runs", required=True)
     p.add_argument("--output", required=True)

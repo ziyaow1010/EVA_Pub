@@ -1,0 +1,30 @@
+#!/bin/bash
+# Run `spar eval` to completion on a rate-limited model account.
+#   scripts/slurm/eval_chain.sh <out_dir> <shards> [spar eval args except --out/--shard...]
+# Submits <shards> SLURM jobs, waits for them, and while episodes remain: after a session limit waits for the reset
+# (spar eval writes <out>/_wait_until.json), then resubmits. Resumable; stops when nothing is left, or when two rounds
+# in a row finish no episode. Progress goes to <out>/STATUS.txt. Never poll from the chat: run it in the background.
+OUT=$1; K=$2; shift 2
+ROOT=${SPAR_ROOT:-/beacon-homes/ziyaow/robot_agent}
+mkdir -p $OUT
+PY="$ROOT/scripts/libero_env.sh"
+status(){ (source $PY >/dev/null 2>&1; cd $ROOT && PYTHONPATH=$ROOT/src $LIBERO_PY -m spar_bench.cli eval --status --out $OUT "$@" 2>/dev/null | tail -1); }
+last=-1; stuck=0
+while true; do
+  left=$(status "$@"); echo "$(date -Is) remaining=$left" >> $OUT/STATUS.txt
+  [ "$left" = "0" ] && { echo "complete" >> $OUT/STATUS.txt; break; }
+  if [ "$left" = "$last" ]; then stuck=$((stuck+1)); else stuck=0; fi
+  [ $stuck -ge 2 ] && { echo "stuck: no progress in two rounds" >> $OUT/STATUS.txt; exit 3; }
+  last=$left
+  jobs=""
+  for ((i=0;i<K;i++)); do
+    jobs="$jobs $(SPAR_ROOT=$ROOT sbatch --parsable --job-name=eval_$(basename $OUT)_$i $ROOT/scripts/slurm/job.sbatch \
+      "\$LIBERO_PY -m spar_bench.cli eval --out $OUT --shard $i/$K $*")"
+  done
+  for j in $jobs; do while [ -n "$(squeue -h -j $j 2>/dev/null)" ]; do sleep 60; done; done
+  if [ -f $OUT/_wait_until.json ]; then
+    t=$(python3 -c "import json;print(int(json.load(open('$OUT/_wait_until.json'))['resume_after_epoch']))")
+    now=$(date +%s)
+    if [ $t -gt $now ]; then echo "$(date -Is) session limit: waiting $((t-now))s for the reset" >> $OUT/STATUS.txt; sleep $((t-now)); fi
+  fi
+done
