@@ -344,3 +344,8 @@ One episode per task, Claude Opus through the Claude Code CLI. Feasibility check
 - Claimed vs judged: an agent's claim that disagrees with the judge is only counted as an agent fault when its own
   evidence contradicts the claim; the judge's hidden definitions (reference points, thresholds) are not visible to a
   zero-demonstration agent.
+- Goal tasks 7-9 rerun: stove, bowl on plate, wine bottle all succeed (standard). The bottle held at step 120 and was
+  knocked off afterwards (final state fails; the agent had judged the task not done and kept moving). LIBERO-Goal
+  initial state 2 in total: **8/10 standard, 7/10 final state**.
+- After v7: dropped the benchmark-derived tolerances from `articulated_parts` and added one line to
+  `container_placement` (tilted, or bottom above the container floor = not inside). Not re-run.
