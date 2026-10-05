@@ -121,6 +121,39 @@ def test_program_aborts_when_the_agent_said_a_block_or_an_empty_grasp_means_fail
     assert "aborted" in exec_log[1]["skipped"] and closed and len(robot.moves) == 1
 
 
+def test_open_agent_keeps_gripper_state_between_programs():
+    class CarryThenRelease(ScriptedModel):
+        def _ask(self, system, images_b64, text, schema):
+            answer, usage = super()._ask(system, images_b64, text, schema)
+            if "difficulty" in schema["properties"]:
+                return answer, usage
+            n = len(self.calls)
+            if n in (3, 4):
+                answer["task_done"] = False
+                answer["waypoints"] = [{
+                    "name": "carry" if n == 3 else "release",
+                    "position_m": [0.5, 0.0, 0.3], "approach": [0, 0, -1],
+                    "closing_axis": [0, 1, 0], "gripper_after_arrival": "closed" if n == 3 else "open",
+                    "precision": "coarse", "if_blocked": "continue", "must_hold": False,
+                }]
+            elif n == 5:
+                answer["task_done"] = True
+            return answer, usage
+
+    robot = FakeRobot()
+    cfg = SparConfig.from_dict({"open_agent": {"enabled": True}})
+    trace = OpenAgent(cfg, robot, CarryThenRelease()).run("carry the cube, then release it")
+    assert trace["claimed_success"] is True
+    carry = trace["rounds"][1]["execution"][0]
+    release = trace["rounds"][2]["execution"][0]
+    assert carry["gripper_during_move"] == "closed"
+    assert release["gripper_during_move"] == "closed"
+    assert release["gripper_now"] == "open"
+    assert robot.grips == [True, False]  # close once, retain the grip across rounds, then release
+    assert robot.moves[4][1] is True  # the first carry move after returning home
+    assert robot.moves[-1][1] is False  # return home open after releasing
+
+
 def test_program_validation_reports_problems_the_agent_can_fix():
     R = np.diag([1.0, -1.0, -1.0])
     ws = {"x": [0.2, 1.0], "y": [-0.6, 0.6], "z": [-0.1, 0.8]}

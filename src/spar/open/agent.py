@@ -135,7 +135,7 @@ SYSTEM = (
     "- closing_axis [x, y, z]: the line along which the two fingers close. What you grip must lie between the "
     "fingers along this line: across a bar, handle, rim or the narrow width of an object. Not parallel to approach.\n"
     "- gripper_after_arrival: 'open' or 'closed'. The gripper keeps its state while moving and switches after "
-    "arriving. It starts open.\n"
+    "arriving. It starts open in the first round; later rounds keep the state reported in the feedback.\n"
     "- precision: 'coarse' (within 2 cm, for moving through free space: faster) or 'fine' (within 4 mm, for "
     "grasping, contact and placing).\n"
     "- if_blocked: what it means if the tool is stopped before arriving. 'continue' when being stopped is part of "
@@ -215,7 +215,8 @@ class OpenAgent:
                 return self._done(tr, t0, False, "timeout", "step budget exhausted")
             if program is None:
                 return self._done(tr, t0, False, "relation_or_planning_error", rnd.get("program_problems", "no program"))
-            exec_log, ex, closed = run_program(self.robot, program)
+            start_closed = prev["gripper_still_closed"] if prev is not None else False
+            exec_log, ex, closed = run_program(self.robot, program, start_closed=start_closed)
             rnd["execution"] = exec_log
             rnd["events"] = self.rec.write_events(ex.events, f"round{n}")
             rnd["control_steps"] = int(sum(e.get("steps", 0) for e in exec_log))
