@@ -108,13 +108,18 @@ class SparAgent:
         if plan.status != "ok" or not plan.ordered_skill_calls:
             return self._done(tr, t_start, False,
                               "unsupported" if plan.status == "unsupported" else "relation_or_planning_error")
-        calls = plan.ordered_skill_calls
+        # Simulation (no `real:` section) runs the first call only, as validated on LIBERO; the real cell runs every
+        # call the planner made, in order.
+        calls = plan.ordered_skill_calls if self.cfg.real else plan.ordered_skill_calls[:1]
         if any(c.skill_name != "pick_place" for c in calls):
             bad = next(c.skill_name for c in calls if c.skill_name != "pick_place")
             return self._done(tr, t_start, False, "unsupported", f"skill {bad} not executable yet")
         q = {o.object_id: o for o in plan.object_queries}
         if any(c.semantic_targets["pick"] not in q or c.semantic_targets["place"] not in q for c in calls):
             return self._done(tr, t_start, False, "relation_or_planning_error", "skill call references unknown ids")
+        if not self.cfg.real:
+            claimed, failure = self._run_call(calls[0], 0, q, plan, obs, prompts, task_id, instruction, tr)
+            return self._done(tr, t_start, claimed, failure)
         # Execute every move of the plan, in the planner's order. Each move grounds its targets in a fresh
         # observation; the plan's 2D prompts still hold for objects that have not been moved.
         tr["steps"] = []
@@ -159,7 +164,7 @@ class SparAgent:
 
         failure, last_pick_xyz, claimed = "verification_error_or_unknown", None, False
         for attempt in range(self.cfg.agent.closed_loop.max_attempts):
-            att: Dict[str, Any] = {"attempt": attempt, "step": k}
+            att: Dict[str, Any] = {"attempt": attempt, "step": k} if self.cfg.real else {"attempt": attempt}
             tr["attempts"].append(att)
             if attempt > 0:
                 if self.robot.budget_exhausted():
@@ -168,8 +173,9 @@ class SparAgent:
                     break
                 self._go_home()
                 obs = self._observe_for_planner()
-                att["observation"] = self.rec.save_observation(obs, f"s{k}_retry{attempt}")
-                if not self._reseed(obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz, q[pick_id]):
+                att["observation"] = self.rec.save_observation(obs, f"s{k}_retry{attempt}" if k else f"retry{attempt}")
+                if not self._reseed(obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz,
+                                    q[pick_id] if self.cfg.real else None):
                     att["outcome"] = "could_not_relocate_target"
                     failure = "grasp_failure"
                     break
@@ -223,7 +229,7 @@ class SparAgent:
         src = self.cfg.agent.targeting.source
         pr = prompts if src == "annotations" else prompts_from_plan(plan, pick_id, place_id)
         tr["target_prompts"] = pr
-        return PromptLocator(pr) if pr else None
+        return PromptLocator(pr, joined_container_fallback=bool(self.cfg.real)) if pr else None
 
     def _grounder(self, seg_fn, source, **overrides) -> GeometricGrounder:
         params = dict(self.cfg.grounding_params(), **overrides)
@@ -243,10 +249,13 @@ class SparAgent:
             p2 = self.planner.plan(task_id, instruction, obs)
             self._add_usage(tr, p2.usage or {"agent_calls": 1})
             byid = {o.object_id: o for o in p2.object_queries}
-            picks = [byid.get(c.semantic_targets.get("pick")) for c in p2.ordered_skill_calls]
-            picks = [o for o in picks if o is not None]
-            same = [o for o in picks if pick_query is not None and o.object_id == pick_query.object_id]
-            pk = (same or picks or [None])[0]
+            if pick_query is None:  # one-call plans: the first call's pick target
+                c0 = p2.ordered_skill_calls[0].semantic_targets if p2.ordered_skill_calls else {}
+                pk = byid.get(c0.get("pick"))
+            else:  # several calls: the replanned call that picks the same object
+                picks = [byid.get(c.semantic_targets.get("pick")) for c in p2.ordered_skill_calls]
+                picks = [o for o in picks if o is not None]
+                pk = ([o for o in picks if o.object_id == pick_query.object_id] or picks or [None])[0]
             if pk is not None and pk.point_hint_px:
                 locator.set_point("pick", pk.point_hint_px)
                 att["reseed"] = {"source": "agent_replan", "pick_px": pk.point_hint_px}

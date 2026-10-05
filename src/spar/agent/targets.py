@@ -30,12 +30,14 @@ class PromptLocator:
 
     source = "prompt_depth_component"
 
-    def __init__(self, prompts: Dict[str, list]):
+    def __init__(self, prompts: Dict[str, list], joined_container_fallback: bool = False):
         self.prompts = dict(prompts)
+        self.joined_container_fallback = joined_container_fallback  # see box_depth_components
 
     def locate(self, slot, query, obs, camera="side"):
         if self.prompts.get(f"{slot}_bbox"):
-            return box_depth_components(obs, self.prompts[f"{slot}_bbox"])
+            return box_depth_components(obs, self.prompts[f"{slot}_bbox"],
+                                        joined_fallback=self.joined_container_fallback)
         if self.prompts.get(slot) is None:
             return None, {"error": f"no prompt for {slot}"}
         return point_depth_component(obs, self.prompts[slot], camera_id=camera)
