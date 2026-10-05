@@ -27,6 +27,7 @@ import numpy as np
 from spar.backends.base import RobotBackend
 from spar.config import SparConfig
 from spar.geometry import T_to_pose, quat_xyzw_to_R
+from spar.open.knowledge import catalog, load_library, render, valid
 from spar.open.measure import measure_point, scene_objects, scene_summary
 from spar.open.program import WAYPOINT_SCHEMA, run_program, validate_program
 from spar.perception.scene import estimate_table_z
@@ -37,28 +38,60 @@ from spar.trace import NullRecorder
 
 log = logging.getLogger("spar.open")
 
-DEFAULTS = {"max_rounds": 3, "max_waypoints": 24, "max_points": 8, "view_px": 1024}
+DEFAULTS = {"max_rounds": 3, "max_waypoints": 24, "max_points": 8, "view_px": 1024,
+            # triage: one short call before the first plan rates the task and picks knowledge entries for it; off =
+            # every entry is put into the prompt and the agent always lists its challenges
+            "triage": True}
 
-STEP_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "assessment": {"type": "string"},
-        "task_done": {"type": "boolean"},
-        "success_criteria": {"type": "array", "items": {"type": "string"}},
-        "strategy": {"type": "string"},
-        "measure": {"type": "array", "items": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}, "what": {"type": "string"},
-                           "point": {"type": "array", "items": {"type": "number"}}},
-            "required": ["id", "what", "point"], "additionalProperties": False}},
-        "calculation": {"type": "string"},
-        "waypoints": {"type": "array", "items": WAYPOINT_SCHEMA},
-        "status": {"type": "string", "enum": ["ok", "impossible"]},
-    },
-    "required": ["assessment", "task_done", "success_criteria", "strategy", "measure", "calculation", "waypoints",
-                 "status"],
-    "additionalProperties": False,
+_STEP_PROPERTIES = {
+    "assessment": {"type": "string"},
+    "task_done": {"type": "boolean"},
+    "success_criteria": {"type": "array", "items": {"type": "string"}},
+    "challenges": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"difficulty": {"type": "string"}, "how_the_plan_handles_it": {"type": "string"}},
+        "required": ["difficulty", "how_the_plan_handles_it"], "additionalProperties": False}},
+    "strategy": {"type": "string"},
+    "measure": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "what": {"type": "string"},
+                       "point": {"type": "array", "items": {"type": "number"}}},
+        "required": ["id", "what", "point"], "additionalProperties": False}},
+    "request_knowledge": {"type": "array", "items": {"type": "string"}},
+    "calculation": {"type": "string"},
+    "waypoints": {"type": "array", "items": WAYPOINT_SCHEMA},
+    "status": {"type": "string", "enum": ["ok", "impossible"]},
 }
+
+
+def step_schema(with_challenges: bool) -> Dict[str, Any]:
+    props = {k: v for k, v in _STEP_PROPERTIES.items() if with_challenges or k != "challenges"}
+    props["request_knowledge"] = {"type": "array", "items": {"type": "string", "enum": list(load_library())}}
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def triage_schema() -> Dict[str, Any]:
+    props = {"task": {"type": "string"},
+             "difficulty": {"type": "string", "enum": ["simple", "moderate", "hard"]},
+             "hard_points": {"type": "array", "items": {"type": "string"}},
+             "knowledge": {"type": "array", "items": {"type": "string", "enum": list(load_library())}}}
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+TRIAGE_SYSTEM = (
+    "You prepare a robot manipulation task for planning. From the instruction, the image and the object table say:\n"
+    "- task: what has to happen physically (which objects, which parts move, the end state), one or two sentences.\n"
+    "- difficulty: 'simple' when one free-standing object of ordinary size is picked up and put on or into a clear, "
+    "open target, with nothing tall or tight nearby, no part that moves on a rail or hinge, and nothing to push; "
+    "'moderate' when exactly one thing makes it harder (a tight or tall surrounding, a thin, flat or slippery "
+    "object, a far target, a part that moves, a relation that must be met precisely); 'hard' when several of these "
+    "combine or the task has several steps.\n"
+    "- hard_points: up to 3 short lines on what could go wrong in this scene (empty when simple).\n"
+    "- knowledge: ids of the entries below that apply to this task (none when simple). Pick only an entry that "
+    "answers a specific difficulty you can name in this scene, usually 1 to 3 and never more than 3; leave out "
+    "entries that merely might help.\n"
+    "Knowledge entries (id: when it applies):\n{catalog}\nBe brief."
+)
 
 SYSTEM = (
     "You control a robot arm and must work out by yourself how to do a manipulation task. The robot is a 7-joint "
@@ -69,8 +102,8 @@ SYSTEM = (
     "- The task instruction and an image from a fixed camera. Free-standing objects are numbered on the image, and "
     "a table gives each one's measured geometry in the robot base frame (metres): top centre, top height, bounds, "
     "and its narrow and wide axes with their widths. The numbers carry no identity and are reassigned every round: "
-    "match them to what you see. The robot's own arm can appear in the table. "
-    "Large fixtures and thin flat things are not in the table.\n"
+    "match them to what you see. The robot's own arm can appear in the table. Large fixtures and thin flat things "
+    "are not in the table.\n"
     "- Facts about the robot, the gripper's size and the coordinate frame.\n"
     "- You cannot judge distances from an image. For anything not in the table (a handle, a knob, a door edge, a "
     "spot on a surface, a flat object) request a measurement: list it in measure with an id and its image point "
@@ -78,13 +111,17 @@ SYSTEM = (
     "whole image. Each point returns its 3D position, surface normal and local shape (longest direction and "
     "extents). Mark points on the visible surface of the thing itself, away from its edges; two points along a "
     "bar give its axis; a point on the face a part is mounted on gives, by its normal, the direction a drawer "
-    "moves. Ask only for what your calculation needs, at most {max_points} points.\n\n"
+    "moves. Ask only for what your calculation needs, at most {max_points} points.\n"
+    "- Knowledge: guidance on manipulation. Entries chosen for this task are at the end of these instructions; the "
+    "others are listed there by id, and you can ask for any of them in request_knowledge (with empty waypoints) "
+    "when a failure or a new difficulty calls for it.\n\n"
     "WHAT YOU ANSWER\n"
-    "- success_criteria: the conditions that must hold at the end, in checkable terms. Read the instruction "
-    "strictly: every object and every relation it names. Aim for the unambiguous version of each relation (centred "
-    "on the target, fully inside, clearly to the stated side with a gap), not a borderline one. Open, close, "
-    "turn on, press and the like mean all the way: move the part until its end stop holds it, by commanding a "
-    "little past the expected travel with if_blocked='continue'.\n"
+    "- success_criteria: the conditions that must hold at the end, in checkable terms with numbers where a number "
+    "can be measured. Read the instruction strictly: every object and every relation it names, at the level the "
+    "full task needs.\n"
+    "- challenges (when asked for): what is hard in this task in this scene and how the plan deals with each, one "
+    "line each, 2 to 4 items. Think about what keeps the part under control, what the whole hand will touch, "
+    "reach, and how the end state will be judged.\n"
     "- strategy: which part moves along what path (carried, slid, pulled or pushed along a rail, turned about a "
     "hinge or an axis, pressed), where the gripper takes hold or makes contact, and the order of actions. Two or "
     "three sentences.\n"
@@ -105,31 +142,40 @@ SYSTEM = (
     "the plan (pushing a part to its end stop, pressing down); 'abort' when it means the plan has failed (an "
     "approach or a carry that should have been free).\n"
     "- must_hold: true on a closing waypoint if the rest of the program depends on something being held; the "
-    "program then aborts when the fingers close on nothing.\n\n"
+    "program then aborts when the fingers close on nothing or the grip is lost on the way.\n\n"
     "HOW MOTION BEHAVES\n"
     "- The tool moves in a straight line to the next waypoint while turning to the new orientation. Add waypoints "
-    "where a straight line would hit something, and approximate an arc (a door on a hinge, a knob) with several "
-    "short segments around the measured axis.\n"
-    "- Approach a grip from a clear side: a waypoint a few centimetres back along the approach, then the grip.\n"
-    "- A closed gripper holding a part drags it along its rail or hinge. Fingers can also push; then put them "
-    "behind the thing, low enough to meet it, and move through its centre toward the goal.\n"
-    "- Grip at a depth where the fingers have real overlap with the object, and check the object's width against "
-    "the gripper's opening. The palm is wide along the closing axis and sits above the tool point: mind tall "
-    "neighbours and edges next to the grip.\n"
-    "- Carry things high enough to clear what they pass over, lower them until they almost rest, then open. "
-    "Something released on a slope or leaning will roll or fall: set it down the way it must stay.\n"
+    "where a straight line would hit something, and approximate an arc with several short segments.\n"
+    "- Approach a grip from a clear side: a waypoint a few centimetres back along the approach, then the grip. Grip "
+    "where the fingers have real overlap with the object, and check its width against the gripper's opening.\n"
+    "- A closed gripper holding a part drags it along its rail or hinge. Fingers can also push.\n"
+    "- Carry things high enough to clear what they pass over, lower them until they almost rest, then open.\n"
     "- Finish with the gripper open and the tool clear of what it handled. The arm then returns to its start "
     "pose by itself so the camera can see the result.\n"
     "- Each control step moves the tool about 1 cm; opening or closing takes 15 steps. You have {steps_left} "
     "steps left for the whole task: prefer one complete, economical program to several careful ones.\n\n"
     "LATER ROUNDS\n"
-    "You also get the image from before your last program, the program, what happened at each waypoint, and the "
-    "object table now. Check every success criterion against the image and the measured positions. Set "
-    "task_done=true only if all of them hold (then leave measure and waypoints empty). Otherwise say in assessment "
-    "what went wrong, using the log, and plan only what is still missing; things have moved, so use the new table "
-    "and measure again where needed.\n"
-    "Set status=impossible only if the task cannot be done with this robot at all. Be brief everywhere."
+    "You also get the image from before your last program, the program, what happened at each waypoint (reached or "
+    "not, stopped by resistance, and, while the gripper is closed, the finger gap on arrival: near zero means the "
+    "part is no longer held) and the object table now. Things have moved: use the new table and measure again "
+    "where needed. Find the physical cause of a failure from the log and the two images. If an attempt failed "
+    "with a mechanism, do not repeat it with small numeric changes: change what causes the failure (the contact or "
+    "grip, the approach direction, the order, free a blocked path first). Plan only what is still missing.\n"
+    "Before declaring the task done: your eyes on the image are not a measurement. For every criterion about a "
+    "position, a distance or a relation, find the number in the table or request a measurement (waypoints empty) "
+    "and write it in assessment next to its threshold. A value within about 2 cm of its threshold, or a part that "
+    "is hard to see, counts as not yet satisfied. Cross-check the log against the claim: a move stopped earlier "
+    "than planned, a large position error, or a move meant to reach an end stop that was never stopped by "
+    "resistance is evidence that something unplanned happened: explain or act on it. Set task_done=true only when "
+    "every criterion holds by measurement and nothing in the log contradicts it (then leave measure and waypoints "
+    "empty). Set status=impossible only if the task cannot be done with this robot at all. Be brief everywhere."
 )
+
+
+def contact_trouble(log: List[Dict[str, Any]]) -> bool:
+    """The execution went wrong in a way that is about contact: the program aborted, or a grip closed on nothing."""
+    return any("aborted" in str(e.get("skipped", "")) or e.get("lost_grip") or e.get("something_between_fingers") is False
+               for e in log)
 
 
 class OpenAgent:
@@ -150,6 +196,7 @@ class OpenAgent:
                               "timing_s": {}, "rounds": [], "claimed_success": None, "failure_category": None,
                               "model_versions": {"agent": self.model.agent_id, "agent_model": self.model.model}}
         self.T_home = self.robot.tcp_T_base()
+        self.difficulty, self.hard_points, self.knowledge, self.triage = "hard", [], [], None
         prev: Optional[Dict[str, Any]] = None
         for n in range(self.opt["max_rounds"] + 1):  # the last iteration only reviews
             obs, view = self._observe()
@@ -177,6 +224,9 @@ class OpenAgent:
             home_cmd.parameters.update({"gripper_closed": closed, "pos_tol_m": 0.02, "rot_tol_rad": 0.2})
             home, _ = get_skill("go_home").execute(home_cmd, self.robot, np.inf)
             rnd["returned_home"] = home.status.value == "succeeded"
+            if contact_trouble(exec_log) and "blocked_moves" not in self.knowledge:  # retrieve by the log, not by asking
+                self.knowledge = valid(self.knowledge + ["blocked_moves"])
+                rnd["knowledge_added_by_log"] = ["blocked_moves"]
             prev = {"view": view, "step": step, "execution": exec_log, "gripper_still_closed": closed}
         return self._done(tr, t0, False, "manipulation_pose_error")
 
@@ -195,9 +245,9 @@ class OpenAgent:
                 "to_cam": (cam_w / 1000.0, cam_h / 1000.0) if norm else (1.0 / k, 1.0 / k)}
         return obs, view
 
-    def _ask(self, system, images, text, tr, key):
+    def _ask(self, system, images, text, tr, key, schema):
         t = time.monotonic()
-        data, usage = self.model._ask(system, [encode_png_b64(i) for i in images], text, STEP_SCHEMA)
+        data, usage = self.model._ask(system, [encode_png_b64(i) for i in images], text, schema)
         tr["timing_s"][key] = time.monotonic() - t
         tot = tr["usage"]
         for k in ("agent_calls", "latency_s", "tokens_in", "tokens_out", "cost_usd"):
@@ -218,6 +268,31 @@ class OpenAgent:
             d.text((u + 10, v - 8), name, fill=(255, 255, 0))
         return np.asarray(im)
 
+    def _system(self, grid, steps_left) -> str:
+        """The core instructions, then the knowledge entries chosen for this task, then the ids of the others."""
+        parts = [SYSTEM.format(w=grid[0], h=grid[1], max_points=self.opt["max_points"],
+                               steps_left="an unlimited number of" if steps_left is None else steps_left)]
+        if self.knowledge:
+            parts.append("KNOWLEDGE FOR THIS TASK\n" + render(self.knowledge))
+        rest = [i for i in load_library() if i not in self.knowledge]
+        if rest:
+            parts.append("MORE KNOWLEDGE (ask by id in request_knowledge)\n" + catalog(rest))
+        return "\n\n".join(parts)
+
+    def _triage(self, text, image, tr, rnd) -> bool:
+        """Rate the task and pick knowledge entries. False when the model call failed."""
+        if not self.opt["triage"]:  # baseline: all knowledge, challenges asked for
+            self.difficulty, self.knowledge = "hard", list(load_library())
+            return True
+        data = self._ask(TRIAGE_SYSTEM.format(catalog=catalog()), [image], text, tr, "triage", triage_schema())
+        if data is None:
+            return False
+        self.triage = rnd["triage"] = tr["triage"] = data
+        self.difficulty = data["difficulty"]
+        self.hard_points = list(data.get("hard_points") or [])
+        self.knowledge = [] if self.difficulty == "simple" else valid(data.get("knowledge") or [])
+        return True
+
     def _plan_round(self, instruction, obs, view, prev, rnd, tr):
         """Step calls until the agent declares the task done or delivers a valid program.
         Returns (step, program); step is None when a model call failed."""
@@ -229,29 +304,41 @@ class OpenAgent:
                  for o in objects]
         rnd["objects"] = objects
         steps_left = self.robot.steps_left()
-        system = SYSTEM.format(w=g[0], h=g[1], max_points=self.opt["max_points"],
-                               steps_left="an unlimited number of" if steps_left is None else steps_left)
         marks = {o["id"]: o["pixel"] for o in objects}
         text = (f"Instruction: {instruction}\n\nRobot and frame:\n"
                 f"{json.dumps(scene_summary(obs, self.cfg.robot, self.T_home))}"
                 f"\n\nObject table (numbered on the image):\n{json.dumps(table)}")
         if prev is None:
             images, text = [self._labelled(view, marks)], text + "\n\nThis is the first round. Image 1 is the scene now."
+            if not self._triage(text, images[0], tr, rnd):
+                return None, None
         else:
             images = [prev["view"]["image"], self._labelled(view, marks)]
-            last = {k: prev["step"][k] for k in ("success_criteria", "strategy", "waypoints")}
+            last = {k: prev["step"][k] for k in ("success_criteria", "challenges", "strategy", "waypoints") if k in prev["step"]}
             text += (f"\n\nImage 1: the scene before your last program. Image 2: the scene now.\n\nYour last answer:\n"
                      f"{json.dumps(last)}\n\nWhat happened at each waypoint:\n{json.dumps(prev['execution'])}\n\n"
                      f"The gripper is now {'closed' if prev['gripper_still_closed'] else 'open'} and the arm is back "
                      f"at its start pose.")
+        if self.difficulty != "simple" and self.hard_points:
+            text += f"\n\nPoints to watch in this scene (difficulty {self.difficulty}): {json.dumps(self.hard_points)}"
         measured: Dict[str, Any] = {}
         step = None
-        for call in range(4):  # ask -> [measure -> ask] -> [repair -> ask]
-            step = self._ask(system, images, text, tr, f"step_r{rnd['round']}_{call}")
+        for call in range(4):  # ask -> [measure / knowledge -> ask] -> [repair -> ask]
+            step = self._ask(self._system(g, steps_left), images, text, tr, f"step_r{rnd['round']}_{call}",
+                             step_schema(self.difficulty != "simple"))
             rnd["step"] = step
-            if step is None or step["task_done"] or step["status"] == "impossible":
+            asks = bool(step and step["measure"] and not step["waypoints"] and call < 2)
+            if step is None or (step["task_done"] and not asks) or step["status"] == "impossible":
                 return step, None
-            if step["measure"] and not step["waypoints"] and call < 2:
+            new_k = valid(step.get("request_knowledge") or []) if not step["waypoints"] else []
+            new_k = [i for i in new_k if i not in self.knowledge]
+            if new_k and call < 3:
+                self.knowledge = valid(self.knowledge + new_k)
+                rnd.setdefault("knowledge_requests", []).append(new_k)
+                text += "\n\nThe guidance you asked for is now in the instructions: " + ", ".join(new_k) + "."
+                if not asks:
+                    continue
+            if asks:  # also while reviewing: a verdict that needs a measurement waits for it
                 for kp in step["measure"][: self.opt["max_points"]]:
                     p = kp.get("point") or []
                     if len(p) != 2:
@@ -276,6 +363,7 @@ class OpenAgent:
         return step, None
 
     def _done(self, tr, t0, claimed, failure, detail: str = ""):
+        tr["knowledge"] = list(getattr(self, "knowledge", []))
         tr["claimed_success"] = claimed
         tr["failure_category"] = failure
         if detail:

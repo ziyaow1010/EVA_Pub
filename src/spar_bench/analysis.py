@@ -63,6 +63,8 @@ def report(runs: str, output: str) -> dict:
             tim["sim_time_s"].append(r["sim_time_s"])
         succ_sim = [r["sim_time_s"] for r in rs if r["success"]]
         summary[m] = {"episodes": n + n_inf, "successes": k, "success_rate": k / max(n + n_inf, 1),
+                      "successes_final_state": sum(bool(r.get("evaluation", {}).get("success_final_state", r["success"]))
+                                                   for r in rs),
                       "wilson95": [lo, hi], "task_bootstrap95": [blo, bhi], "oracle_components": oracle,
                       "failures": dict(fails), "per_task": {t: v for t, v in per_task.items()},
                       "timing_mean_s": {kk: float(np.mean(v)) for kk, v in tim.items()},

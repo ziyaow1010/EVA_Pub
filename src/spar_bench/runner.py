@@ -74,7 +74,13 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
     trace = agent.run(sim.instruction, task_id=key, prompts=prompts)
 
     # official success: LIBERO's own BDDL goal predicate on simulator state, read after the agent has finished
-    ev = {"success": evaluator.success(), "evaluator": "libero_bddl_check_success", **evaluator.task_info()}
+    # Two readings of the same predicate. `success` follows the standard LIBERO protocol (the goal held at some control
+    # step within the budget, which is what published VLA numbers use); `success_final_state` is the stricter reading
+    # (it still holds after the agent has finished and the arm is back at its start pose).
+    final = evaluator.success()
+    first = evaluator.first_success_step()
+    ev = {"success": final or first is not None, "success_final_state": final, "first_success_step": first,
+          "evaluator": "libero_bddl_check_success_any_step", **evaluator.task_info()}
     claimed = trace.get("claimed_success")
     rec: Dict[str, Any] = {
         "episode_id": ep_id, "method_id": cfg.method_id, "task_id": key, "task_name": sim.task_name,

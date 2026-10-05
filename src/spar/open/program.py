@@ -144,6 +144,7 @@ def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = F
     Returns (log, execution, closed)."""
     ex = Execution(robot, dict(EXEC_PARAMS, **(params or {})))
     closed, log, aborted = start_closed, [], ""
+    holding = False  # a closing waypoint with must_hold succeeded and the gripper has not opened since
     for w in wps:
         if aborted or robot.budget_exhausted():
             log.append({"name": w.name, "skipped": aborted or "step budget exhausted"})
@@ -157,15 +158,23 @@ def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = F
                                  "tool_position_m": cur[:3, 3].round(3).tolist(),
                                  "position_error_m": round(float(np.linalg.norm(cur[:3, 3] - T[:3, 3])), 3),
                                  "gripper_during_move": "closed" if closed else "open"}
+        if closed:  # what the fingers still hold on arrival: a slipped grip shows here, not in the position error
+            gap = robot.gripper_width_m()
+            entry["finger_gap_on_arrival_m"] = round(float(gap), 3)
+            if holding and gap <= ex.P["empty_grasp_width_m"]:
+                entry["lost_grip"] = True
+                aborted = f"aborted: the grip was lost during the move to {w.name} (fingers closed on nothing)"
         want = w.gripper_after_arrival == "closed"
         if want != closed:
             width = ex.grip(w.name, want)
             closed = want
             entry["gripper_now"] = "closed" if closed else "open"
             entry["finger_gap_after_m"] = round(float(width), 3)
+            holding = False
             if closed:
                 entry["something_between_fingers"] = bool(width > ex.P["empty_grasp_width_m"])
                 if w.must_hold and not entry["something_between_fingers"]:
                     aborted = f"aborted: nothing between the fingers after closing at {w.name}"
+                holding = w.must_hold and entry["something_between_fingers"]
         log.append(entry)
     return log, ex, closed

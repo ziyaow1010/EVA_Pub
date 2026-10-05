@@ -63,15 +63,19 @@ class ScriptedModel(VLMPlanner):
     """Call 1 asks for one measurement, call 2 writes the program from the object table, call 3 reviews."""
     agent_id, model = "scripted", "none"
 
-    def __init__(self):
-        self.calls = []
+    def __init__(self, difficulty="simple", knowledge=()):
+        self.calls, self.systems, self.schemas = [], [], []
+        self.triage = {"task": "lift the cube", "difficulty": difficulty, "hard_points": [], "knowledge": list(knowledge)}
 
     def _ask(self, system, images_b64, text, schema):
         import json
+        if "difficulty" in schema["properties"]:  # the triage call
+            return dict(self.triage), {"agent_calls": 1}
+        self.systems.append(system); self.schemas.append(schema)
         self.calls.append((len(images_b64), text))
         n = len(self.calls)
-        ans = {"assessment": "", "task_done": n == 3, "success_criteria": ["cube in the air"], "strategy": "grip from above",
-               "measure": [], "calculation": "", "waypoints": [], "status": "ok"}
+        ans = {"assessment": "", "task_done": n == 3, "success_criteria": ["cube in the air"], "challenges": [], "strategy": "grip from above",
+               "measure": [], "request_knowledge": [], "calculation": "", "waypoints": [], "status": "ok"}
         if n == 1:
             ans["measure"] = [{"id": "top", "what": "cube top", "point": [63 * 3, 60 * 3]}]  # near the image centre
         if n == 2:
@@ -91,7 +95,7 @@ def test_open_agent_measures_marked_points_and_runs_the_models_program():
     cfg = SparConfig.from_dict({"open_agent": {"enabled": True}})
     robot, model = FakeRobot(), ScriptedModel()
     tr = OpenAgent(cfg, robot, model).run("lift the cube")
-    assert tr["claimed_success"] is True and tr["n_attempts"] == 1 and tr["usage"]["agent_calls"] == 3
+    assert tr["claimed_success"] is True and tr["n_attempts"] == 1 and tr["usage"]["agent_calls"] == 4  # triage + 3
     rnd = tr["rounds"][0]
     obj = rnd["objects"][0]
     assert abs(obj["top_z_m"] - 0.06) < 0.005 and np.allclose(obj["top_centre_xy_m"], [0.5, 0.0], atol=0.01)
@@ -129,3 +133,44 @@ def test_program_validation_reports_problems_the_agent_can_fix():
     assert any("parallel" in p for p in probs) and any("workspace" in p for p in probs) and any("reach" in p for p in probs)
     lean = dict(w, position_m=[0.82, 0, 0.12], approach=[0.34, 0, -0.94])
     assert validate_program([lean], R, ws, reach, 5)[1] == []  # leaning the wrist back restores reach
+
+
+def test_simple_task_gets_the_core_prompt_only_and_a_hard_one_gets_its_knowledge():
+    cfg = SparConfig.from_dict({"open_agent": {"enabled": True}})
+    simple = ScriptedModel("simple", ["grip_security"])  # entries picked for a simple task are ignored
+    OpenAgent(cfg, FakeRobot(), simple).run("lift the cube")
+    assert "KNOWLEDGE FOR THIS TASK" not in simple.systems[0] and "MORE KNOWLEDGE" in simple.systems[0]
+    assert "challenges" not in simple.schemas[0]["properties"]
+    hard = ScriptedModel("hard", ["grip_security", "nonexistent"])
+    tr = OpenAgent(cfg, FakeRobot(), hard).run("lift the cube")
+    assert "KNOWLEDGE FOR THIS TASK" in hard.systems[0] and "Keeping a secure hold" in hard.systems[0]
+    assert "challenges" in hard.schemas[0]["properties"] and tr["knowledge"] == ["grip_security"]
+    assert "grip_security" not in hard.systems[0].split("MORE KNOWLEDGE")[1]
+
+
+def test_agent_can_ask_for_more_knowledge_before_planning():
+    class Asking(ScriptedModel):
+        asked = False
+
+        def _ask(self, system, images_b64, text, schema):
+            if "difficulty" in schema["properties"] or self.asked:
+                return super()._ask(system, images_b64, text, schema)
+            self.asked = True  # the first planning call only asks for knowledge; the script starts after it
+            self.systems.append(system)
+            return {"assessment": "", "task_done": False, "success_criteria": [], "challenges": [], "strategy": "",
+                    "measure": [], "request_knowledge": ["hand_clearance"], "calculation": "", "waypoints": [],
+                    "status": "ok"}, {"agent_calls": 1}
+
+    cfg = SparConfig.from_dict({"open_agent": {"enabled": True}})
+    model = Asking()
+    OpenAgent(cfg, FakeRobot(), model).run("lift the cube")
+    assert "Clearance of the whole hand" not in model.systems[0] and "Clearance of the whole hand" in model.systems[1]
+
+
+def test_contact_trouble_in_the_log_retrieves_the_blocked_moves_entry():
+    from spar.open.agent import contact_trouble
+    ok = [{"name": "a", "reached": True}, {"name": "b", "reached": False, "stopped_by_resistance": True}]
+    assert not contact_trouble(ok)  # being stopped is normal for a push or a press
+    assert contact_trouble(ok + [{"name": "c", "skipped": "aborted: nothing between the fingers after closing at b"}])
+    assert contact_trouble([{"name": "g", "something_between_fingers": False}])
+    assert contact_trouble([{"name": "m", "lost_grip": True}])

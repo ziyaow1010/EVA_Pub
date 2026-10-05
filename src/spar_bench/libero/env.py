@@ -104,12 +104,14 @@ class LiberoSim:
             self.env = OffScreenRenderEnv(**kwargs)
         self.raw_obs: Dict[str, np.ndarray] = {}
         self.steps = 0
+        self.first_success_step: Optional[int] = None  # first control step at which LIBERO's goal predicate held
 
     def reset(self, seed: int):
         self.env.seed(seed)
         self.env.reset()
         self.raw_obs = self.env.set_init_state(self.init_states[self.spec.init_state_id])
         self.steps = 0
+        self.first_success_step = None
         self.max_steps = None
         for _ in range(self.spec.settle_steps):
             self.step(LIBERO_DUMMY_ACTION)
@@ -118,6 +120,10 @@ class LiberoSim:
     def step(self, action):
         self.raw_obs, _, _, _ = self.env.step(np.asarray(action, dtype=float))
         self.steps += 1
+        # The standard LIBERO evaluation (OpenVLA, openpi, ...) counts an episode as a success as soon as the goal
+        # predicate holds at any control step and stops there. The harness keeps running, so it records the step.
+        if self.first_success_step is None and self.env.check_success():
+            self.first_success_step = self.steps
 
     @property
     def sim(self):
@@ -135,7 +141,11 @@ class LiberoEvaluatorPort:
         self._s = shared
 
     def success(self) -> bool:
+        """The goal predicate on the final state."""
         return bool(self._s.env.check_success())
+
+    def first_success_step(self) -> Optional[int]:
+        return self._s.first_success_step
 
     def task_info(self) -> Dict[str, str]:
         return {"suite": self._s.spec.suite, "task_id": str(self._s.spec.task_id),

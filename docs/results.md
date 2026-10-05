@@ -303,3 +303,44 @@ One episode per task again; Goal on initial state 2, LIBERO-10 on initial state 
   put benchmark-specific answers into the prompt.
 - With one episode per task and different initial states per version, these numbers do not show whether v3 is
   better than v1; they show which mechanisms work and where the remaining failures are.
+
+### Open agent v4-v6 (2026-10-04, evening): challenges, measured verdicts, triage + knowledge library
+
+One episode per task, Claude Opus through the Claude Code CLI. Feasibility checks, not success rates.
+
+- v4 adds a `challenges` field and finger-gap feedback (`finger_gap_on_arrival_m`, `lost_grip` abort); v5 lets the
+  review round measure before `task_done` and adds a "before you declare done" rule; v6 replaces the single long
+  prompt by a core prompt plus a knowledge library (`src/spar/open/knowledge/`, one file per topic): a triage call
+  rates the task (simple / moderate / hard) and picks entries, the agent can ask for more by id, and entries are also
+  added from the execution log (`blocked_moves` after an aborted program or a grip that closed on nothing).
+- Full LIBERO-10, initial state 1, v6: **8/10** (tasks 0 1 2 3 4 6 7 8 succeed; 5 book and 9 microwave fail, both
+  claimed as success). Mean 4.4 calls (one is the triage call), 0.80 USD-equivalent, 219 s per episode. On the five
+  tasks shared with v3 (2 3 5 6 9) it is 3/5, as in v3: no measured gain there; the other five tasks are new.
+- LIBERO-Goal initial state 2: middle drawer fails in v3 and v4 (agent set a 12 cm threshold, 14 cm are needed, and
+  ignored "never stopped by resistance") and succeeds in v5 and v6; stove knob succeeded in v3/v5 and failed in v6
+  (fingers landed on the knob's wider base, then the budget ran out).
+- Causes of false success found: thresholds looser than the judge's (drawer 12 cm vs 14 cm; microwave door "within 5
+  degrees" vs about 0.3 degrees), verdicts from the image, ignored log evidence. Not explained: book in the caddy's
+  back compartment (the compartment is the right one and the book stands in it; the judge tests the object's
+  reference point against a region box).
+- Triage on LIBERO-10: all ten tasks were rated hard (they are multi-step by construction) and received the same
+  four entries; the prompt was therefore not shorter than v5 there. Selection was tightened afterwards (at most 3,
+  each tied to a nameable difficulty); not re-run.
+- Sonnet (one episode): 5 calls, 1.34 vs 0.55 USD-equivalent for Opus on LIBERO-10 task 2: not cheaper.
+
+### Open agent v7 and the evaluation protocol (2026-10-04, night)
+
+- **Evaluation now follows the standard LIBERO protocol**: `success` = the goal predicate held at any control step within
+  the budget (what published VLA numbers use); `success_final_state` = it still holds after the agent finished and
+  the arm is back at its start pose (stricter); `first_success_step` is recorded. Results above this entry have only the
+  final-state reading and are not directly comparable (they are stricter).
+- Full LIBERO-10, initial state 1: **10/10 standard, 9/10 final state**. Task 5 (book into the caddy's back
+  compartment) held at step 112 and was disturbed afterwards. `blocked_moves` was added from the execution log in 4
+  episodes, all successful. Triage rated all ten tasks hard. One initial state per task, so no success rate.
+- LIBERO-Goal, initial state 2, tasks 0-6: 5/7. Task 0 (middle drawer): the palm hit the plate on the way in, the plate
+  was shoved, the top drawer was opened by mistake, step budget exhausted. Task 6 (cream cheese into the bowl): the
+  box rested tilted on the rim with its bottom above the bowl floor and the agent still claimed success (its own
+  measurements contradicted the claim). Tasks 7-9 were cut by the session limit and rerun separately.
+- Claimed vs judged: an agent's claim that disagrees with the judge is only counted as an agent fault when its own
+  evidence contradicts the claim; the judge's hidden definitions (reference points, thresholds) are not visible to a
+  zero-demonstration agent.
