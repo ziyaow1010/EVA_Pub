@@ -349,3 +349,42 @@ One episode per task, Claude Opus through the Claude Code CLI. Feasibility check
   initial state 2 in total: **8/10 standard, 7/10 final state**.
 - After v7: dropped the benchmark-derived tolerances from `articulated_parts` and added one line to
   `container_placement` (tilted, or bottom above the container floor = not inside). Not re-run.
+
+### eval_v1 (v7 + gripper-state fix) and eval_v8: multi-suite evaluation and failure analysis (2026-10-05)
+
+`spar eval`, all four suites, standard step budgets, 0 demonstrations, Claude Code agent (`opus`). Reports:
+`outputs/report/eval_v1`, `outputs/report/eval_v8`; ground truth of every failed episode in `<report>/replay/`
+(`scripts/analyze_results/replay_episode.py`: replays the recorded programs without the model, 35 of 36 replays
+reproduce the recorded log step for step, and prints the numbers each BDDL goal atom uses).
+
+| run | code | episodes | standard | final state | Spatial | Object | Goal | Long | claimed but failed | calls/episode |
+|---|---|---|---|---|---|---|---|---|---|---|
+| eval_v1 | 60347a7 | 74 of 200 planned (init 10-11, stopped) | 62/74 = 83.8% | 59/74 | 17/20 | 19/20 | 15/20 | 11/14 | 6 | 4.6 |
+| eval_v8 | a5ef213 | 100 (init 15-16 all tasks, init 17 tasks 0-4) | 76/100 = 76.0% | 71/100 | 19/25 | 23/25 | 15/25 | 19/25 | 10 | 5.2 |
+
+- v8 = two lines in the core prompt (open/close to the end stop: command past it, at the stop only when stopped by
+  resistance short of the commanded point; place objects centred and verify on the object itself), duplicated
+  guidance removed from the knowledge entries, and a "think and write briefly" line.
+- **v8 is not better than v7.** The difference (83.8% vs 76.0%) is within sampling noise (Fisher exact p = 0.26) and
+  the comparison is confounded: other initial states, and another account for 93 of the 100 v8 episodes (the CLI does
+  not record the served model; API-equivalent cost per call rose from 0.18 to 0.30 USD with 19% more output tokens).
+  The brevity line did not shorten the output. Three v8 episodes ended with the agent declaring the task impossible
+  (none in eval_v1).
+- **Claimed but failed, by ground truth (16 episodes in the two runs):**
+  - part not at its stop (4): bottom drawer 2.5 mm and 27 mm short of closed, middle drawer 12.8 and 13.0 cm out where
+    LIBERO needs 14 of 16 cm. In v8 the agent followed the new rule in words and was still wrong: a push "stopped by
+    resistance" 5.6 cm before its target was read as the end stop, and a pull flagged as stopped 5 mm from its target
+    likewise. A resistance flag does not tell a stop from a jam, and the side camera did not show a 27 mm gap.
+  - off-centre against LIBERO's `On` (body origins within 3 cm in xy) (7): mugs on plates 3.1, 3.3 and 3.1 cm in two
+    episodes while the agent measured under 1 cm each time (a systematic offset between the visible cup body and the
+    model origin); cream cheese in the bowl 4.1, 5.3, 8.4 cm (the box stands tilted against the wall); bowls on the
+    plate 3.3 and 4.2 cm (agent: 2.8 cm).
+  - benchmark-defined regions (5): plate "in front of the stove" 11 cm beyond an 8 x 8 cm square; pudding "right of the
+    plate"; wine bottle outside the 4.4 cm wide rack strip (twice, by 1 cm and more); wine bottle tipped over on
+    the cabinet top, outside its region.
+  The agent's own distance estimates are off by 1 to 3 cm from a single side view, which is the size of the judge's
+  tolerance: this class is a measurement limit, not a prompt problem.
+- **Failures the agent recognised (6 in eval_v1, 14 in eval_v8):**
+  dominated by the hand landing on a neighbour during the first grasp (can, drawer wall, stove knob, cabinet handle,
+  microwave door, milk carton), rim grips slipping in the carry, and the step budget running out after failed
+  attempts (two eval_v1 episodes ended with the object above the target and the gripper still closed).
