@@ -63,3 +63,12 @@ def test_report_covers_both_readings_and_failures(tmp_path):
     assert "false positive" in text and "libero_goal_t01_i010_s10" in text  # the disturbed episode is named
     assert "aborted" in (tmp_path / "rep" / "failures.md").read_text()
     assert (tmp_path / "rep" / "episodes.csv").exists()
+
+
+def test_libero_pro_suites_use_the_budget_of_the_suite_they_perturb():
+    from spar_bench.evaluate import config_for_suite
+    cfg = config_for_suite("configs/experiments/libero_open_claude_code.yaml", "libero_goal_swap")
+    lib = cfg.benchmark["libero"]
+    assert lib["max_steps"] == 300 and lib["bddl_dir"].endswith("bddl_files/libero_goal_swap")
+    assert lib["init_dir"].endswith("init_files/libero_goal_swap") and lib["variant"] == "libero_pro"
+    assert "bddl_dir" not in config_for_suite("configs/experiments/libero_open_claude_code.yaml", "libero_goal").benchmark["libero"]

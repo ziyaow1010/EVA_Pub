@@ -34,6 +34,10 @@ log = logging.getLogger("spar_bench.eval")
 
 # control steps after settling, as in the standard LIBERO evaluation
 STANDARD_BUDGET = {"libero_spatial": 220, "libero_object": 280, "libero_goal": 300, "libero_10": 520}
+# LIBERO-PRO (Zhou et al., 2025) perturbed suites, named <suite>_<perturbation> as in its dataset: swap = initial
+# positions, task = another goal in the same scene, lan = reworded instruction, object = appearance
+PRO_PERTURBATIONS = ("swap", "task", "lan", "object")
+PRO_DATA = "third_party/LIBERO-PRO-data"
 EXIT_WAIT = 75  # EX_TEMPFAIL: stopped on a session limit, run again after _wait_until.json
 
 
@@ -48,15 +52,21 @@ def parse_ids(text: str) -> List[int]:
 
 def config_for_suite(base: str, suite: str) -> SparConfig:
     """The base experiment config with the suite and its standard step budget filled in."""
-    if suite not in STANDARD_BUDGET:
-        raise ValueError(f"unknown suite {suite!r}; choose from {sorted(STANDARD_BUDGET)}")
+    base_suite, _, pert = suite.rpartition("_")
+    pro = base_suite in STANDARD_BUDGET and pert in PRO_PERTURBATIONS
+    if suite not in STANDARD_BUDGET and not pro:
+        raise ValueError(f"unknown suite {suite!r}; choose from {sorted(STANDARD_BUDGET)}, or one of those with "
+                         f"a LIBERO-PRO perturbation suffix {PRO_PERTURBATIONS}")
     p = resolve_path(base)
     d = yaml.safe_load(p.read_text()) or {}
     d["robot"] = yaml.safe_load(resolve_path(d.pop("robot_config")).read_text())
     d["skills"] = yaml.safe_load(resolve_path(d.pop("skills_config")).read_text())
     d["source_path"] = str(p)
     lib = d.setdefault("benchmark", {}).setdefault("libero", {})
-    lib["suite"], lib["max_steps"] = suite, STANDARD_BUDGET[suite]
+    lib["suite"], lib["max_steps"] = suite, STANDARD_BUDGET[base_suite if pro else suite]
+    if pro:  # same step budget as the suite it perturbs
+        lib["variant"] = "libero_pro"
+        lib["bddl_dir"], lib["init_dir"] = f"{PRO_DATA}/bddl_files/{suite}", f"{PRO_DATA}/init_files/{suite}"
     return SparConfig.from_dict(d, where=f"{p} [{suite}]")
 
 
