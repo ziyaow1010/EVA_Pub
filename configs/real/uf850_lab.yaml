@@ -1,0 +1,32 @@
+# The cell: one UFACTORY 850, a fixed RealSense D435 facing the robot across the table ("side") and a D435 on the
+# gripper's camera bracket ("wrist"). Camera poses are not written here: `spar-real calibrate` measures them.
+arm:
+  ip: 192.168.1.230
+  tcp_in_flange_m: [0.0, 0.0, 0.172]
+  linear_speed_mm_s: 100        # the controller's reduced mode caps this at 100 mm/s
+  linear_acc_mm_s2: 500
+  motion_type: 0                # straight-line moves; an impossible one fails without moving
+  control_period_s: 0.1
+  max_duration_s: 600
+  # fixed-camera depth outside this base-frame box is ignored (robot pedestal, upper arm, wall, floor)
+  scene_bounds_m: {x: [0.12, 1.00], y: [-0.60, 0.60], z: [-0.10, 0.45]}
+  self_filter_radius_m: 0.12
+cameras:
+  side:
+    serial: "215222078407"
+    mount: base
+    downsample: 2               # 1280x720 colour for the planner, 640x360 RGB-D for geometry
+    frames: 5
+    min_depth_m: 0.30
+    max_depth_m: 2.00
+  wrist:
+    serial: "845112070404"
+    mount: flange
+    downsample: 2
+    frames: 5
+    min_depth_m: 0.20           # the fingertips (15 cm from the lens) are closer than the stereo range
+    max_depth_m: 1.20
+    # nominal pose of the D435 on UFACTORY's camera bracket (ufactory_vision); only the calibration's start
+    prior_xyz_m: [0.067052239, -0.0311387575, 0.021611456]
+    prior_rpy_rad: [-0.004202176, -0.00848499, 1.5898775]
+calibration_file: calibration/uf850_lab.yaml

@@ -19,14 +19,18 @@ dependencies = [
 [project.optional-dependencies]
 api = ["anthropic>=0.40"]
 dev = ["pytest>=7"]
+# Real robot cell (UFACTORY arm + RealSense). pyrealsense2 wheels need a recent glibc: on Ubuntu 22.04 / Jetson
+# use Python 3.10 with pyrealsense2==2.56.5.9235.
+real = ["xarm-python-sdk>=1.13", "pyrealsense2", "opencv-contrib-python-headless>=4.7"]
 # LIBERO / robosuite / mujoco are installed into the LIBERO environment by scripts/setup_libero.sh
 
 [project.scripts]
 spar = "spar_bench.cli:main"
+spar-real = "spar_real.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["spar*", "spar_bench*"]
+include = ["spar*", "spar_bench*", "spar_real*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
