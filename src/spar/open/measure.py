@@ -62,8 +62,52 @@ def measure_point(obs: Observation, uv, table_z: float, camera: str = "side", pa
     return out
 
 
+def _round_axis(op: np.ndarray, table_z: float) -> Optional[Dict[str, Any]]:
+    """The vertical axis of a round thing (can, bottle, bowl, cup) from the part of its surface the camera sees.
+
+    One view shows only the side facing the camera, so the middle of the visible points is not the middle of the
+    object. On a surface of revolution every point of one height lies at one distance from the axis: the axis is
+    the point that makes those distances most equal within thin height slices. Returns None when the visible
+    surface is not round (a box face, an edge, too small an arc)."""
+    from scipy.optimize import least_squares
+    op = op[op[:, 2] > table_z + 0.008]
+    if len(op) < 40:
+        return None
+    k = np.floor((op[:, 2] - op[:, 2].min()) / 0.006).astype(int)
+    keep = np.isin(k, [i for i in np.unique(k) if (k == i).sum() >= 8])
+    xy, k = op[keep, :2], k[keep]
+    if len(xy) < 40:
+        return None
+
+    def spread(c, xy, k):  # each point's distance from the axis minus the median distance of its slice
+        d = np.linalg.norm(xy - c, axis=1)
+        return d - np.array([np.median(d[k == i]) for i in np.unique(k)])[np.searchsorted(np.unique(k), k)]
+
+    c = xy.mean(0)
+    for _ in range(3):  # fit, then drop the slices that are not rings (a lid or a rim seen from above) and refit
+        if len(xy) < 40 or len(np.unique(k)) < 2:
+            return None
+        c = least_squares(spread, c, args=(xy, k), loss="soft_l1", f_scale=0.003).x
+        res = spread(c, xy, k)
+        bad = [i for i in np.unique(k) if np.sqrt(np.mean(res[k == i] ** 2)) > 0.004]
+        if not bad:
+            break
+        ok = ~np.isin(k, bad)
+        xy, k = xy[ok], k[ok]
+    else:
+        return None
+    d = np.linalg.norm(xy - c, axis=1)
+    ang = np.sort(np.arctan2(*(xy - c).T[::-1]))
+    arc = 2 * np.pi - float(np.max(np.diff(np.concatenate([ang, ang[:1] + 2 * np.pi]))))
+    radius = float(np.percentile(d, 95))
+    if not (0.012 <= radius <= 0.13) or arc < np.radians(90) or np.sqrt(np.mean(res ** 2)) > 0.003:
+        return None
+    return {"centre": c, "radius": radius}
+
+
 def _object_geometry(op: np.ndarray, table_z: float) -> Optional[Dict[str, Any]]:
-    """Size and pose of one depth region standing on the support (its visible part)."""
+    """Size and pose of one depth region standing on the support (its visible part; a round thing is completed
+    about its axis)."""
     op = op[np.isfinite(op).all(1)]
     if len(op) < 25:
         return None
@@ -81,27 +125,68 @@ def _object_geometry(op: np.ndarray, table_z: float) -> Optional[Dict[str, Any]]
             pr = (op[:, :2] - c0) @ ax
             obj[f"{name}_axis_xy"] = _r(ax, 2)
             obj[f"{name}_width_m"] = round(float(np.percentile(pr, 98) - np.percentile(pr, 2)), 3)
+    rnd = _round_axis(op, table_z)
+    if rnd is not None:  # the axis is the centre; the bounds become those of the whole round body
+        c, r = rnd["centre"], rnd["radius"]
+        obj["top_centre_xy_m"] = _r(c)
+        obj["round_diameter_m"] = round(2 * r, 3)
+        obj["bounds_min_m"] = _r([c[0] - r, c[1] - r, obj["bounds_min_m"][2]])
+        obj["bounds_max_m"] = _r([c[0] + r, c[1] + r, obj["bounds_max_m"][2]])
     return obj
+
+
+def _same_round_thing(a: Dict[str, Any], b: Dict[str, Any], pa: np.ndarray, pb_: np.ndarray) -> bool:
+    """Two depth regions belong to one round thing when both have the same axis, or when one has an axis and the
+    other is a piece of wall on its surface (something lying inside a bowl is not on its wall and stays separate)."""
+    ra, rb = "round_diameter_m" in a, "round_diameter_m" in b
+    if ra and rb:
+        return float(np.linalg.norm(np.subtract(a["top_centre_xy_m"], b["top_centre_xy_m"]))) < 0.015
+    if ra == rb:
+        return False
+    rnd, pts = (a, pb_) if ra else (b, pa)
+    pts = pts[np.isfinite(pts).all(1)]
+    r = rnd["round_diameter_m"] / 2
+    d = np.linalg.norm(pts[:, :2] - np.asarray(rnd["top_centre_xy_m"]), axis=1)
+    on_wall = (d > 0.6 * r) & (d < r + 0.006) & (pts[:, 2] < rnd["top_z_m"] + 0.005)
+    return bool(np.mean(on_wall) > 0.85)
 
 
 def scene_objects(obs: Observation, table_z: float, camera: str = "side", max_objects: int = 14) -> list:
     """Everything that stands on the support as a separate depth region, largest first: a numbered table the agent
     gets for free (no identity: the agent matches the numbers drawn on the image to what it sees). Fixtures that
     fill a large part of the image and flat things thinner than 1 cm are not listed; the agent marks points on
-    those itself."""
+    those itself. Depth regions that are parts of one round thing (the near wall and the far inner wall of a bowl
+    or cup, cut apart at the rim) share its axis and are listed as one object."""
     cam = obs.cameras[camera]
     lab, _, pb = _depth_components(cam, table_z, 0.01, 0.015)
     h, w = lab.shape
-    found = []
+    regions = []
     for c in range(1, int(lab.max()) + 1):
         mask = lab == c
-        n = int(mask.sum())
-        if not 25 <= n <= 0.2 * h * w:
-            continue
-        geo = _object_geometry(pb[mask], table_z)
-        if geo:
-            vs, us = np.nonzero(mask)
-            found.append((n, [float(us.mean()), float(vs.mean())], geo))
+        if 25 <= int(mask.sum()) <= 0.2 * h * w:
+            geo = _object_geometry(pb[mask], table_z)
+            if geo:
+                regions.append([mask, geo])
+    merged = True
+    while merged:  # join regions around one axis and measure the union again
+        merged = False
+        for i in range(len(regions)):
+            for j in range(i + 1, len(regions)):
+                a, b = regions[i][1], regions[j][1]
+                if _same_round_thing(a, b, pb[regions[i][0]], pb[regions[j][0]]):
+                    mask = regions[i][0] | regions[j][0]
+                    geo = _object_geometry(pb[mask], table_z)
+                    if geo and "round_diameter_m" in geo:
+                        regions[i] = [mask, geo]
+                        del regions[j]
+                        merged = True
+                        break
+            if merged:
+                break
+    found = []
+    for mask, geo in regions:
+        vs, us = np.nonzero(mask)
+        found.append((int(mask.sum()), [float(us.mean()), float(vs.mean())], geo))
     found.sort(key=lambda f: -f[0])
     return [dict({"id": f"o{i + 1}", "pixel": px}, **geo) for i, (_, px, geo) in enumerate(found[:max_objects])]
 

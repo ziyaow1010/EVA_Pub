@@ -120,6 +120,10 @@ class ClaudeCodePlanner(VLMPlanner):
             return None, usage
         u = res.get("usage", {})
         usage.update({"tokens_in": u.get("input_tokens"), "tokens_out": u.get("output_tokens"),
+                      "tokens_cache_read": u.get("cache_read_input_tokens"),
+                      "tokens_cache_write": u.get("cache_creation_input_tokens"),
+                      # the alias in `model` resolves per account and CLI version: keep what actually answered
+                      "served_models": sorted((res.get("modelUsage") or {}).keys()),
                       "cost_usd": res.get("total_cost_usd"), "num_turns": res.get("num_turns")})
         data = res.get("structured_output")
         if data is None:  # fall back to parsing the result text

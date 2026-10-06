@@ -207,3 +207,47 @@ def test_contact_trouble_in_the_log_retrieves_the_blocked_moves_entry():
     assert contact_trouble(ok + [{"name": "c", "skipped": "aborted: nothing between the fingers after closing at b"}])
     assert contact_trouble([{"name": "g", "something_between_fingers": False}])
     assert contact_trouble([{"name": "m", "lost_grip": True}])
+
+
+def test_round_things_are_centred_on_their_axis_and_boxes_are_left_alone():
+    """One view shows only the camera side of a can: its centre is the fitted axis, not the middle of that side."""
+    from spar.open.measure import _object_geometry
+    rng = np.random.default_rng(0)
+    ang = rng.uniform(np.radians(-60), np.radians(60), 600)  # the 120 degrees facing a camera at +x
+    z = rng.uniform(0.0, 0.08, 600)
+    can = np.stack([0.5 + 0.033 * np.cos(ang), 0.1 + 0.033 * np.sin(ang), z], 1) + rng.normal(0, 0.0007, (600, 3))
+    geo = _object_geometry(can, table_z=-0.01)
+    assert np.allclose(geo["top_centre_xy_m"], [0.5, 0.1], atol=0.004) and abs(geo["round_diameter_m"] - 0.066) < 0.006
+    assert geo["bounds_min_m"][0] < 0.47 and geo["bounds_max_m"][0] > 0.53  # completed to the whole body
+    face = np.stack([np.full(600, 0.53), rng.uniform(0.07, 0.13, 600), z], 1) + rng.normal(0, 0.0007, (600, 3))
+    assert "round_diameter_m" not in _object_geometry(face, table_z=-0.01)  # a flat face has no axis
+
+
+def test_until_blocked_runs_past_the_given_point_and_reports_where_the_stop_was():
+    """A drawer's stop is found by running into it: the log gives the travel, and says so when nothing stopped it."""
+    from spar.open.program import run_program
+
+    class Walled(FakeRobot):
+        wall_y = 0.13  # the tool cannot go beyond this
+
+        def servo_to(self, T, pos_tol_m, rot_tol_rad, max_steps, gripper_closed):
+            goal = T[:3, 3].copy()
+            step = np.clip(goal - self.T[:3, 3], -0.01 * max_steps, 0.01 * max_steps)
+            self.T[:3, 3] = self.T[:3, 3] + step
+            self.T[1, 3] = min(self.T[1, 3], self.wall_y)
+            return bool(np.linalg.norm(self.T[:3, 3] - goal) < pos_tol_m), max_steps
+
+    R = np.diag([1.0, -1.0, -1.0])
+    ws = {"x": [0.2, 1.0], "y": [-0.6, 0.6], "z": [-0.1, 0.8]}
+    w = {"name": "pull", "position_m": [0.4, 0.10, 0.3], "approach": [0, 0, -1], "closing_axis": [1, 0, 0],
+         "gripper_after_arrival": "closed", "precision": "fine", "if_blocked": "abort", "must_hold": False,
+         "until_blocked": True}
+    wps, problems = validate_program([w], R, ws, None, 5)
+    assert not problems and wps[0].until_blocked
+    log, _, _ = run_program(Walled(), wps)
+    assert log[0]["stopped_by_resistance"] and abs(log[0]["travel_m"] - 0.13) < 0.005
+    assert abs(log[0]["stopped_relative_to_given_point_m"] - 0.03) < 0.005 and "skipped" not in log[0]
+    free = Walled()
+    free.wall_y = 9.0
+    log, _, _ = run_program(free, wps)
+    assert not log[0]["stopped_by_resistance"] and abs(log[0]["travel_m"] - 0.20) < 0.021 and "note" in log[0]
