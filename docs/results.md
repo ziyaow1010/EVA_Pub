@@ -388,3 +388,53 @@ reproduce the recorded log step for step, and prints the numbers each BDDL goal 
   dominated by the hand landing on a neighbour during the first grasp (can, drawer wall, stove knob, cabinet handle,
   microwave door, milk carton), rim grips slipping in the carry, and the step budget running out after failed
   attempts (two eval_v1 episodes ended with the object above the target and the gripper still closed).
+
+### Open agent v9: object table fixed at the source, until_blocked (2026-10-06)
+
+Ground truth for the 174 recorded initial scenes (`perception_bias.py`, `object_table_accuracy.py`) showed why
+placements were judged off-centre: the free object table reported the middle of the surface the camera sees, not of
+the object. Bowls, cans and mugs were 2.6-3.6 cm off, which is LIBERO's 3 cm `On` tolerance, and hollow objects were
+split at the rim into two entries. LIBERO's model origins equal the geometry centre except for mugs (1.5-1.9 cm
+toward the handle). v9 (600fe26) fits the vertical axis of round objects and merges their regions (centre error:
+bowl 3.0 -> 0.1 cm, cans 2.6 -> 0.2, ramekin 2.6 -> 0.3, wine bottle 0.7 -> 0.1, mugs 2.9-3.6 -> 1.6-1.9; entries
+more than 2 cm off: 45% -> 16%; boxes and cartons unchanged at 1.1-1.4 cm), adds `until_blocked` waypoints, and
+records the served model.
+
+Paired evaluation on the 100 episodes of eval_v8 (same initial states, all calls `claude-opus-5-5` in v9; the model
+behind eval_v8 was not recorded):
+
+| run | standard | final state | Spatial | Object | Goal | Long | claimed but failed | calls/episode | USD-eq./episode |
+|---|---|---|---|---|---|---|---|---|---|
+| eval_v8 (a5ef213) | 76/100 | 71/100 | 19/25 | 23/25 | 15/25 | 19/25 | 10 | 5.2 | 1.51 |
+| eval_v9 (600fe26) | **89/100** | 87/100 | 22/25 | 25/25 | 20/25 | 22/25 | 3 | 4.1 | 0.74 |
+
+17 episodes failed in v8 and succeed in v9, 4 the other way, 7 fail in both (exact McNemar p = 0.007). The 11 v9
+failures by ground truth (`outputs/report/eval_v9/replay`): stove knob not turned (2), mug not in the microwave (2),
+bowl never out of the top drawer (Spatial task 4, 2), drawer + bowl (1), plate push (1); claimed but failed: middle
+drawer 9.2 cm out of the 14 needed, bowl 3.2 cm from the plate centre, pudding outside the fixed "right of the
+plate" square. A hand-volume collision check on approach moves was tried offline and not adopted: it catches about
+20 of 34 blocked moves but flags 13-16% of 387 free ones.
+
+### LIBERO-PRO, protocol of CaP-X / Guava (2026-10-06)
+
+Six conditions as in CaP-X (arXiv 2603.22435, Table 2) and Guava (arXiv 2606.18363, Table 3): libero-object,
+libero-goal, libero-spatial under initial-position perturbation (Pos = the official `*_swap` suites) and instruction
+perturbation (Task = `*_task`), data from the official LIBERO-PRO release. Open agent v9 (01215c2), one agent and one
+prompt for all conditions, 0 demonstrations, standard step budget of each suite, standard success reading.
+**5 trials per task here (initial states 0-4, 50 episodes per condition); the cited numbers use 50 trials per task.**
+
+| condition | SPAR open agent v9 | GPT-5.4 + Guava harness | Guava-4B | pi0.5 | CaP-Agent0 |
+|---|---|---|---|---|---|
+| object, Pos | **49/50 = 0.98** | 0.61 | 0.60 | 0.17 | 0.22 |
+| object, Task | **50/50 = 1.00** | 0.57 | 0.60 | 0.01 | 0.18 |
+| goal, Pos | **42/50 = 0.84** | 0.44 | 0.39 | 0.38 | 0.26 |
+| goal, Task | **41/50 = 0.82** | 0.47 | 0.38 | 0.00 | 0.17 |
+| spatial, Pos | **40/50 = 0.80** | 0.29 | 0.25 | 0.20 | 0.12 |
+| spatial, Task | **46/50 = 0.92** | 0.26 | 0.26 | 0.01 | 0.14 |
+| average Pos / Task | **0.87 / 0.91** | 0.45 / 0.44 | 0.41 / 0.41 | 0.25 / 0.01 | 0.20 / 0.16 |
+
+Other columns are as reported in the Guava paper (pi0.5 and CaP-Agent0 as reported by CaP-X); none were re-run by us.
+268/300 overall, 0.67 USD-equivalent and 3.5-5 calls per episode, no infrastructure failures. Final-state reading:
+49, 50, 41, 34, 40, 46. Failures cluster on "turn on the stove" after the swap (1/5: the knob is not found, once a
+reflection of the arm was taken for it), the plate push (2/5), placing on the cabinet top (2/5) and four spatial-swap
+episodes the agent claimed (ground truth pending: `outputs/report/liberopro_v9/replay`).
