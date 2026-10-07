@@ -124,7 +124,8 @@ def run_eval(config: str, suites: Sequence[str], tasks: Sequence[int], init_stat
         print(len(todo))
         return 0
     i0, k = shard
-    mine = [e for n, e in enumerate(todo) if n % k == i0]
+    # shards split the PLAN, not what is left: jobs that start at different times still get disjoint episodes
+    mine = remaining([e for n, e in enumerate(plan) if n % k == i0], out_dir)
     log.info("%d episodes planned, %d remaining, %d in shard %d/%d", len(plan), len(todo), len(mine), i0, k)
     cfgs: Dict[str, SparConfig] = {}
     planner = None

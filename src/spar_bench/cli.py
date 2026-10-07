@@ -92,7 +92,7 @@ def main(argv=None) -> int:
     v.add_argument("--tasks", default="0-9")
     v.add_argument("--init-states", default="10-14")
     v.add_argument("--out", required=True)
-    v.add_argument("--shard", default="0/1", help="i/k: run every k-th remaining episode, starting at i")
+    v.add_argument("--shard", default="0/1", help="i/k: run every k-th planned episode, starting at i (skipping finished ones)")
     v.add_argument("--status", action="store_true", help="print the number of remaining episodes and exit")
     v.set_defaults(fn=_cmd_eval)
     ve = sub.add_parser("eval-report", help="full analysis of a `spar eval` output directory")
