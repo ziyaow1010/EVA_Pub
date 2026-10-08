@@ -1,20 +1,58 @@
 # SPAR — Sparse Planning for Agentic Robotics
 
-SPAR is a robot manipulation agent with no VLA action head and no world-model video. A VLM plans the task once,
-metric 3D grounding turns its 2D target prompts into poses from RGB-D, and reusable skills execute a sparse
-contract (a few key poses) with closed-loop control. It uses zero task demonstrations.
+SPAR is a robot manipulation agent with no VLA action head, no task demonstrations and no task-specific training.
+A vision-language model decides what to do; every metric number it uses is measured from RGB-D, never guessed from
+pixels; and it acts through a sparse program of waypoints, a few model calls per episode instead of one per step.
+
+The repository holds two agents built on the same perception, control and robot interface:
+
+| agent | scope | status |
+|---|---|---|
+| **Open agent** (`spar.open`, version 9) | any tabletop task stated in language: pick and place, drawers, doors, knobs, pushing, multi-step tasks | current main method, evaluated on LIBERO and LIBERO-PRO |
+| **Pick-and-place agent** (`spar.agent`) | pick and place with a fixed skill contract | frozen (`method-v2-frozen`); the one that runs on the real robot |
+
+## Open agent
+
+There is no task-specific skill. The framework gives the model three things and leaves the rest to its reasoning:
 
 ```
 instruction + side RGB-D
-   │  plan (1 model call): objects, 2D point/box prompts, typed skill calls — never XYZ
-   ▼
- attempt loop (up to 3)
-   ground: prompt → depth-region mask → base-frame grasp pose / container opening
-   look:   if the side view is unreliable (tall or occluded object), move the wrist camera above the target and re-ground
-   relocate: if every grasp is blocked, move the blocking object to a free table spot
-   execute: pick_place skill — 2 agent-level key poses; ~9 internal segments, all logged
-   verify:  3D before/after check from the cameras → on failure: go home, re-observe, re-seed the target, retry
+   │
+   ▼  round (up to 3)
+ free perception     the image with every free-standing object numbered, and a table of their measured 3D geometry
+                     (position, size, orientation; round objects centred on their axis) in the robot base frame
+ perception on request   the model marks pixels on anything else (a handle, a knob, a spot on a surface) and gets
+                     the measured position, surface normal and local shape of each
+ triage + knowledge  the model names what the task involves and gets the matching short notes
+                     (src/spar/open/knowledge: articulated parts, containers, pushing, grip security, ...)
+ waypoint program    written by the model from those numbers: how many waypoints, where, gripper orientation,
+                     open/close, and a contract per waypoint: required precision, what to do if blocked,
+                     must-hold (abort if the grip is lost), until-blocked (run to the end stop and report travel)
+ execute             closed-loop control; the log records what each waypoint reached, resistance, finger gap
+   │
+   ▼  next round sees the scene before and after, the log and a new object table,
+      and either declares the task done (after measuring, not from the image) or tries again
 ```
+
+The method never sees benchmark success, simulator state or object identities: `spar` cannot import `spar_bench`
+(enforced by `tests/benchmark_isolation`).
+
+### Results (open agent v9, Claude Opus via the Claude Code CLI, zero demonstrations)
+
+| benchmark | episodes | success |
+|---|---|---|
+| LIBERO, four suites (Spatial / Object / Goal / Long) | 100 | 89% (22 / 25 / 20 / 22 of 25) |
+| LIBERO-PRO, position perturbation (Object / Goal / Spatial) | 150 | 0.98 / 0.84 / 0.80, mean 0.87 |
+| LIBERO-PRO, task perturbation (Object / Goal / Spatial) | 150 | 1.00 / 0.82 / 0.92, mean 0.91 |
+
+About 4 model calls per episode. Success follows the standard LIBERO protocol (the goal predicate held at some
+control step within the suite's step budget); the stricter final-state reading is reported next to it in
+`docs/results.md`, together with per-task numbers, the failure analysis and the comparison with published methods.
+These are partial-protocol numbers (25 episodes per suite, 5 trials per task on LIBERO-PRO). Runs at the standard
+size (LIBERO 50 trials per task, LIBERO-PRO, LIBERO-plus) are in progress and will replace them.
+
+Known weak spots: turning the stove knob, taking the bowl out of the top drawer, pushing the plate next to the
+cabinet. Most failures are a first attempt that fails mechanically and a retry that runs out of the step budget.
 
 ## Install
 
@@ -24,30 +62,57 @@ bash scripts/setup_libero.sh     # clones official LIBERO into third_party/ and 
 source scripts/libero_env.sh     # LIBERO python + CPU (Mesa EGL) rendering; sets $LIBERO_PY and PYTHONPATH
 ```
 LIBERO needs its own Python 3.8 environment (robosuite 1.4.0, mujoco 2.3.7); see `docs/setup/README.md`.
+The paths in `scripts/libero_env.sh`, `scripts/slurm/` and the `cli_path` of the configs are those of our cluster:
+set them for your machine.
 
 ## Use
 
+One episode, and a multi-suite evaluation (resumable, shardable, waits out model rate limits):
+
 ```bash
-spar check-config --config configs/experiments/libero_object_claude_code.yaml
-spar run    --config configs/experiments/libero_object_claude_code.yaml --task-id 0 --init-state 0
-spar suite  --manifest benchmarks/splits/dev_libero_object.json --config configs/experiments/libero_object_claude_code.yaml \
-            --out outputs/runs/dev                                                           # resumes if interrupted
-spar report --runs outputs/runs/dev --output outputs/report
-spar skills                                                                                  # skill contracts
+spar run  --config configs/experiments/libero_goal_open_claude_code.yaml --task-id 0 --init-state 0
+spar eval --out outputs/runs/my_eval --init-states 0-49                    # the four LIBERO suites, tasks 0-9
+spar eval --out outputs/runs/my_eval --shard 0/8 ...                       # one of 8 parallel jobs
+spar eval-report --runs outputs/runs/my_eval --output outputs/report/my_eval
 ```
 Inside the LIBERO environment, call the same commands as `$LIBERO_PY -m spar_bench.cli <command> ...`.
+`scripts/slurm/eval_chain.sh <out> <shards> [eval args]` submits the shards as SLURM jobs and resubmits until
+nothing is left.
 
-From Python:
+Perturbation benchmarks use the same command with other suite names:
+
+| benchmark | suites | needs |
+|---|---|---|
+| LIBERO-PRO: position, task, instruction | `libero_{object,goal,spatial,10}_{swap,task,lan}` | its bddl/init files in `third_party/LIBERO-PRO-data` |
+| LIBERO-PRO: appearance | `libero_*_object` | its fork of `libero`: `source scripts/libero_pro_env.sh` |
+| LIBERO-plus | `libero_*_plus`, with `--config configs/experiments/libero_plus_open_claude_code.yaml --init-states 0` and `--tasks all` or a subset file such as `benchmarks/splits/liberoplus_stratified_2016.json` | its fork, assets and env: `source scripts/libero_plus_env.sh` |
+
+Failure analysis without the model: `scripts/analyze_results/replay_episode.py` replays recorded episodes
+deterministically and explains every goal atom with the simulator's numbers;
+`scripts/analyze_results/object_table_accuracy.py` scores the object table against ground truth on recorded scenes.
+
+## Pick-and-place agent
+
+```
+plan (1 model call): objects, 2D point/box prompts, typed skill calls — never XYZ
+attempt loop (up to 3): ground prompt → grasp pose / container opening; look with the wrist camera if the side view
+is unreliable; relocate a blocking object; execute pick_place (2 key poses); verify in 3D; on failure re-observe and retry
+```
+
+```bash
+spar run   --config configs/experiments/libero_object_claude_code.yaml --task-id 0 --init-state 0
+spar suite --manifest benchmarks/splits/dev_libero_object.json --config configs/experiments/libero_object_claude_code.yaml \
+           --out outputs/runs/dev
+```
 ```python
 from spar import SparAgent, SparConfig
 agent = SparAgent(SparConfig.from_yaml("configs/experiments/libero_object_claude_code.yaml"), robot)
 trace = agent.run("pick up the ketchup and place it in the basket")
-trace["claimed_success"], trace["attempts"], trace["usage"]
 ```
 `robot` is any `spar.backends.RobotBackend`: the LIBERO driver, or `XArmBackend` for a UFACTORY arm with RealSense
-cameras.
+cameras. Held-out LIBERO-Object, LIBERO-PRO and LIBERO-plus results of this agent are in `docs/results.md`.
 
-## Real robot
+### Real robot (UFACTORY 850 + RealSense)
 
 ```bash
 pip install -e ".[real]"
@@ -55,16 +120,20 @@ spar-real calibrate --config configs/experiments/uf850_claude_code.yaml --marker
 spar-real run       --config configs/experiments/uf850_claude_code.yaml "put the corn in the bowl" --dry-run
 spar-real run       --config configs/experiments/uf850_claude_code.yaml "put the corn in the bowl"
 ```
-Setup, calibration method and safety behaviour: `docs/setup/real_robot.md`.
+Setup, calibration method and safety behaviour: `docs/setup/real_robot.md`. Quantitative real-robot results are not
+recorded in this repository yet.
 
 ## Experiment configs
 
-| config | planner | target prompts | purpose |
+| config | agent | planner | purpose |
 |---|---|---|---|
-| `libero_object_claude_code.yaml` | Claude via the local Claude Code CLI | planner | main method, no API key needed |
-| `libero_object_claude_api.yaml` | Claude via the Anthropic API | planner | main method with `ANTHROPIC_API_KEY` |
-| `libero_object_annotations.yaml` | rule (regex) | annotation file | ablation: perception and control without planner errors |
-| `libero_object_oracle.yaml` | rule (regex) | simulator masks | **oracle** ablation; never a main result |
+| `libero_open_claude_code.yaml` | open | Claude via the local Claude Code CLI | base config of `spar eval` (suite and step budget filled in per suite) |
+| `libero_plus_open_claude_code.yaml` | open | same | LIBERO-plus |
+| `libero_object_claude_code.yaml` | pick-and-place | Claude Code CLI | no API key needed |
+| `libero_object_claude_api.yaml` | pick-and-place | Anthropic API | with `ANTHROPIC_API_KEY` |
+| `libero_object_annotations.yaml` | pick-and-place | rule (regex) + annotation file | ablation: perception and control without planner errors |
+| `libero_object_oracle.yaml` | pick-and-place | rule + simulator masks | **oracle** ablation; never a main result |
+| `uf850_claude_code.yaml` | pick-and-place | Claude Code CLI | real robot |
 
 Unknown config keys are errors. Credentials come from the environment, never from config files.
 
@@ -72,16 +141,14 @@ Unknown config keys are errors. Credentials come from the environment, never fro
 
 | path | contents |
 |---|---|
-| `src/spar/agent` | `SparAgent` (episode controller), target locators |
-| `src/spar/planning` | shared prompt and plan schema (`VLMPlanner`); backends: Claude API, Claude Code CLI, any OpenAI-compatible server (vLLM); `RulePlanner` |
+| `src/spar/open` | open agent: `agent.py` (rounds), `measure.py` (object table, point measurement), `program.py` (waypoint programs and their contracts), `knowledge/` (short notes retrieved by triage) |
+| `src/spar/agent` | pick-and-place agent (`SparAgent`), target locators |
+| `src/spar/planning` | model backends: Claude API, Claude Code CLI, any OpenAI-compatible server (vLLM); `RulePlanner` |
 | `src/spar/perception` | geometric grounding, class-agnostic depth segmentation, active perception |
 | `src/spar/skills` | `Skill` base class and registry: `pick_place`, `pick`, `place`, `look`, `go_home`, `move_to` |
-| `src/spar/backends` | `RobotBackend` interface; drivers: LIBERO, UFACTORY xArm/850 (`xarm.py`), RealSense (`realsense.py`) |
-| `src/spar_bench` | LIBERO environment, evaluator, oracle, runner, suite, report, CLI |
+| `src/spar/backends` | `RobotBackend` interface; drivers: LIBERO, UFACTORY xArm/850, RealSense |
+| `src/spar_bench` | LIBERO environments (official, LIBERO-PRO, LIBERO-plus), evaluator, `spar eval`, reports, CLI |
 | `src/spar_real` | real robot cell: hand-eye calibration, cell construction, runner, `spar-real` CLI |
-
-`spar` never imports `spar_bench`: success labels, simulator state and oracle masks are unreachable from the
-method (enforced by `tests/benchmark_isolation`).
 
 ## Tests
 
@@ -90,9 +157,7 @@ python -m pytest tests                                  # unit tests, no simulat
 $LIBERO_PY -m pytest -m libero tests/integration        # end-to-end LIBERO episodes (about 45 s each on CPU)
 ```
 
-## Status
+## Docs
 
-Validated on LIBERO-Object pick-and-place only. The real-robot path (UFACTORY 850) has been run end to end
-without motion (perception, planning and skill compilation on live cameras); it has not yet executed a grasp. Skills for contact and articulated tasks (push, press, pull, rotate)
-are not implemented; they will be added with the LIBERO-Goal tasks that need them. Results (held-out
-LIBERO-Object, LIBERO-PRO, LIBERO-plus) and their caveats are in `docs/results.md`. Docs: `docs/architecture.md`, `docs/adding_a_skill.md`, `docs/method/frames_and_units.md`.
+`docs/results.md` (all results, version by version, with caveats), `docs/architecture.md`, `docs/adding_a_skill.md`,
+`docs/method/frames_and_units.md`, `docs/setup/`.
