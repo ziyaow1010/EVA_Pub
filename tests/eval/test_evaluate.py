@@ -83,3 +83,10 @@ def test_plan_with_a_subset_per_suite_and_stable_shards(tmp_path):
     d.mkdir(parents=True)
     (d / "episode.json").write_text(json.dumps({"success": True}))
     assert remaining(shard1, tmp_path) == shard1
+
+
+def test_weekly_limit_reset_is_parsed():
+    from spar_bench.evaluate import session_wait_epoch
+    t = session_wait_epoch("You've hit your weekly limit · resets Oct 13, 1pm (America/New_York)", now=0)
+    assert t is not None and t > 0
+    assert session_wait_epoch("You've hit your session limit · resets 3:10am (America/New_York)") is not None

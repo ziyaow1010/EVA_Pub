@@ -98,14 +98,17 @@ def episode_plan(suites: Sequence[str], tasks, init_states: Sequence[int]) -> Li
 
 
 def session_wait_epoch(error: str, now: Optional[float] = None) -> Optional[float]:
-    """Epoch seconds of the next reset named in a 'session limit · resets 10:40pm (America/New_York)' message."""
-    m = re.search(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([^)]+)\)", error or "", re.I)
+    """Epoch seconds of the next reset named in a 'session limit · resets 10:40pm (America/New_York)' or a
+    'weekly limit · resets Oct 13, 1pm (America/New_York)' message."""
+    m = re.search(r"resets\s+(?:([A-Z][a-z]{2}\s+\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*\(([^)]+)\)",
+                  error or "", re.I)
     if not m:
         return None
-    hh, mm, ap, tz = int(m.group(1)), m.group(2) or "00", m.group(3).lower(), m.group(4)
+    day, hh, mm, ap, tz = m.group(1), int(m.group(2)), m.group(3) or "00", m.group(4).lower(), m.group(5)
     now = time.time() if now is None else now
     try:
-        out = subprocess.run(["date", "-d", f"{hh}:{mm}{ap}", "+%s"], env={"TZ": tz, "PATH": "/usr/bin:/bin"},
+        when = f"{day} {hh}:{mm}{ap}" if day else f"{hh}:{mm}{ap}"
+        out = subprocess.run(["date", "-d", when, "+%s"], env={"TZ": tz, "PATH": "/usr/bin:/bin"},
                              capture_output=True, text=True, timeout=10, check=True).stdout.strip()
         t = float(out)
     except Exception:
