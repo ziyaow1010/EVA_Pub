@@ -34,6 +34,9 @@ class LiberoTaskSpec:
     bddl_dir: Optional[str] = None
     init_dir: Optional[str] = None
     max_steps: Optional[int] = None  # control-step budget after settling (standard LIBERO-Object eval: 280)
+    # Name in LIBERO's benchmark registry when it differs from the label `suite` (LIBERO-plus registers its 10,030
+    # perturbed tasks under the names of the four original suites).
+    benchmark: Optional[str] = None
 
 
 def _install_optional_stubs() -> None:
@@ -89,7 +92,7 @@ class LiberoSim:
             init_path = str(resolve_path(spec.init_dir or spec.bddl_dir) / (self.task_name + ".pruned_init"))
             self.init_states = torch.load(init_path)
         else:
-            suite = benchmark.get_benchmark_dict()[spec.suite]()
+            suite = benchmark.get_benchmark_dict()[spec.benchmark or spec.suite]()
             task = suite.get_task(spec.task_id)
             self.task_name = task.name
             self.instruction_raw = task.language

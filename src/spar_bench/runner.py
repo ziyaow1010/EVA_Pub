@@ -39,7 +39,7 @@ def run_episode(cfg: SparConfig, task_id: int, init_state: int, seed: int, out_r
     spec = LiberoTaskSpec(suite=lc.get("suite", "libero_object"), task_id=task_id, init_state_id=init_state,
                           camera=lc.get("camera", "agentview"), image_size=lc.get("image_size", 256),
                           settle_steps=lc.get("settle_steps", 10), bddl_dir=lc.get("bddl_dir"),
-                          init_dir=lc.get("init_dir"), max_steps=lc.get("max_steps"))
+                          init_dir=lc.get("init_dir"), max_steps=lc.get("max_steps"), benchmark=lc.get("benchmark"))
     key = f"{spec.suite}:{task_id}"
     oracle_needed = cfg.agent.targeting.source == "oracle"
     cache_key = (key, oracle_needed)

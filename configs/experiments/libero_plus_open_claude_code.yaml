@@ -1,0 +1,18 @@
+# Open-vocabulary agent on LIBERO-plus: same method settings as libero_open_claude_code.yaml. Run with
+#   SPAR_ENV_SCRIPT=libero_plus_env.sh ... spar eval --config <this file> --suites libero_spatial_plus,... --tasks all --init-states 0
+# (one trial per perturbed task, as in the LIBERO-plus protocol).
+method_id: spar_open_claude_code
+agent:
+  planner:
+    kind: claude_code
+    model: opus
+    cli_path: /beacon-homes/ziyaow/.local/bin/claude-2.1.283
+    local_work_dir: /tmp/cc_ziyaow/agent_io   # must be a local disk: the CLI hangs with an NFS working directory
+open_agent:
+  enabled: true
+  max_rounds: 3
+skills_config: configs/skills/pick_place.yaml
+robot_config: configs/robot/libero_panda.yaml
+benchmark:
+  libero:
+    suite: libero_goal_plus   # overridden per suite

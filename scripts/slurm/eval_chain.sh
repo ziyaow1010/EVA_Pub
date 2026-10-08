@@ -7,7 +7,7 @@
 OUT=$1; K=$2; shift 2
 ROOT=${SPAR_ROOT:-/beacon-homes/ziyaow/robot_agent}
 mkdir -p $OUT
-PY="$ROOT/scripts/libero_env.sh"
+PY="$ROOT/scripts/${SPAR_ENV_SCRIPT:-libero_env.sh}"
 status(){ (source $PY >/dev/null 2>&1; cd $ROOT && PYTHONPATH=$ROOT/src $LIBERO_PY -m spar_bench.cli eval --status --out $OUT "$@" 2>/dev/null | tail -1); }
 last=-1; stuck=0
 while true; do

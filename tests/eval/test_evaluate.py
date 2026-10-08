@@ -72,3 +72,14 @@ def test_libero_pro_suites_use_the_budget_of_the_suite_they_perturb():
     assert lib["max_steps"] == 300 and lib["bddl_dir"].endswith("bddl_files/libero_goal_swap")
     assert lib["init_dir"].endswith("init_files/libero_goal_swap") and lib["variant"] == "libero_pro"
     assert "bddl_dir" not in config_for_suite("configs/experiments/libero_open_claude_code.yaml", "libero_goal").benchmark["libero"]
+
+
+def test_plan_with_a_subset_per_suite_and_stable_shards(tmp_path):
+    plan = episode_plan(["a", "b"], {"a": [3, 7], "b": [1]}, [0])
+    assert [(e["suite"], e["task_id"]) for e in plan] == [("a", 3), ("a", 7), ("b", 1)]
+    # a shard is every k-th PLANNED episode: finishing one does not move the others between shards
+    shard1 = [e for n, e in enumerate(plan) if n % 2 == 1]
+    d = tmp_path / "a" / "a_t03_i000_s0"
+    d.mkdir(parents=True)
+    (d / "episode.json").write_text(json.dumps({"success": True}))
+    assert remaining(shard1, tmp_path) == shard1

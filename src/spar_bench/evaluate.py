@@ -38,6 +38,9 @@ STANDARD_BUDGET = {"libero_spatial": 220, "libero_object": 280, "libero_goal": 3
 # positions, task = another goal in the same scene, lan = reworded instruction, object = appearance
 PRO_PERTURBATIONS = ("swap", "task", "lan", "object")
 PRO_DATA = "third_party/LIBERO-PRO-data"
+# LIBERO-plus (Fei et al., 2025): <suite>_plus = the perturbed tasks its fork registers under <suite>; one trial per
+# task (initial state 0). Needs its fork of the `libero` package: source scripts/libero_plus_env.sh.
+PLUS_SUFFIX = "_plus"
 EXIT_WAIT = 75  # EX_TEMPFAIL: stopped on a session limit, run again after _wait_until.json
 
 
@@ -54,25 +57,44 @@ def config_for_suite(base: str, suite: str) -> SparConfig:
     """The base experiment config with the suite and its standard step budget filled in."""
     base_suite, _, pert = suite.rpartition("_")
     pro = base_suite in STANDARD_BUDGET and pert in PRO_PERTURBATIONS
-    if suite not in STANDARD_BUDGET and not pro:
+    plus = base_suite in STANDARD_BUDGET and "_" + pert == PLUS_SUFFIX
+    if suite not in STANDARD_BUDGET and not pro and not plus:
         raise ValueError(f"unknown suite {suite!r}; choose from {sorted(STANDARD_BUDGET)}, or one of those with "
-                         f"a LIBERO-PRO perturbation suffix {PRO_PERTURBATIONS}")
+                         f"a LIBERO-PRO perturbation suffix {PRO_PERTURBATIONS} or {PLUS_SUFFIX!r} (LIBERO-plus)")
     p = resolve_path(base)
     d = yaml.safe_load(p.read_text()) or {}
     d["robot"] = yaml.safe_load(resolve_path(d.pop("robot_config")).read_text())
     d["skills"] = yaml.safe_load(resolve_path(d.pop("skills_config")).read_text())
     d["source_path"] = str(p)
     lib = d.setdefault("benchmark", {}).setdefault("libero", {})
-    lib["suite"], lib["max_steps"] = suite, STANDARD_BUDGET[base_suite if pro else suite]
+    lib["suite"], lib["max_steps"] = suite, STANDARD_BUDGET[base_suite if pro or plus else suite]
+    if plus:
+        lib["variant"], lib["benchmark"] = "libero_plus", base_suite
     if pro:  # same step budget as the suite it perturbs
         lib["variant"] = "libero_pro"
         lib["bddl_dir"], lib["init_dir"] = f"{PRO_DATA}/bddl_files/{suite}", f"{PRO_DATA}/init_files/{suite}"
     return SparConfig.from_dict(d, where=f"{p} [{suite}]")
 
 
-def episode_plan(suites: Sequence[str], tasks: Sequence[int], init_states: Sequence[int]) -> List[Dict[str, Any]]:
-    """Initial-state-major order; the seed equals the initial state (as in `spar run`)."""
-    return [{"suite": s, "task_id": t, "init_state": i, "seed": i} for i in init_states for s in suites for t in tasks]
+def suite_task_count(suite: str) -> int:
+    """Tasks in a suite: 10, except LIBERO-plus (a few thousand perturbed tasks per suite, read from its fork)."""
+    if not suite.endswith(PLUS_SUFFIX):
+        return 10
+    from libero.libero.benchmark import libero_task_map
+    n = len(libero_task_map[suite[:-len(PLUS_SUFFIX)]])
+    if n <= 10:
+        raise RuntimeError("the imported `libero` is not the LIBERO-plus fork: source scripts/libero_plus_env.sh")
+    return n
+
+
+def episode_plan(suites: Sequence[str], tasks, init_states: Sequence[int]) -> List[Dict[str, Any]]:
+    """Initial-state-major order; the seed equals the initial state (as in `spar run`). tasks: a list of ids used for
+    every suite, None for every task of each suite, or a mapping suite -> ids (a subset file)."""
+    if isinstance(tasks, dict):
+        per = {s: list(tasks[s]) for s in suites}
+    else:
+        per = {s: (list(range(suite_task_count(s))) if tasks is None else tasks) for s in suites}
+    return [{"suite": s, "task_id": t, "init_state": i, "seed": i} for i in init_states for s in suites for t in per[s]]
 
 
 def session_wait_epoch(error: str, now: Optional[float] = None) -> Optional[float]:
@@ -113,7 +135,7 @@ def remaining(plan: Sequence[Dict[str, Any]], out: Path) -> List[Dict[str, Any]]
                                                                          e["seed"]) / "episode.json")]
 
 
-def run_eval(config: str, suites: Sequence[str], tasks: Sequence[int], init_states: Sequence[int], out: str,
+def run_eval(config: str, suites: Sequence[str], tasks, init_states: Sequence[int], out: str,
              shard: Tuple[int, int] = (0, 1), retries: int = 2, status_only: bool = False) -> int:
     out_dir = resolve_path(out)
     if not status_only:

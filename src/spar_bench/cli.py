@@ -37,7 +37,13 @@ def _cmd_suite(a):
 def _cmd_eval(a):
     from spar_bench.evaluate import parse_ids, run_eval
     i, _, k = a.shard.partition("/")
-    return run_eval(a.config, a.suites.split(","), parse_ids(a.tasks), parse_ids(a.init_states), a.out,
+    if a.tasks.endswith(".json"):
+        import json
+        from spar.config import resolve_path
+        tasks = json.loads(resolve_path(a.tasks).read_text())["tasks"]
+    else:
+        tasks = None if a.tasks == "all" else parse_ids(a.tasks)
+    return run_eval(a.config, a.suites.split(","), tasks, parse_ids(a.init_states), a.out,
                     shard=(int(i), int(k or 1)), status_only=a.status)
 
 
@@ -89,7 +95,8 @@ def main(argv=None) -> int:
     v = sub.add_parser("eval", help="multi-suite evaluation: suites x tasks x initial states, resumable, quota-aware")
     v.add_argument("--config", default="configs/experiments/libero_open_claude_code.yaml")
     v.add_argument("--suites", default="libero_spatial,libero_object,libero_goal,libero_10")
-    v.add_argument("--tasks", default="0-9")
+    v.add_argument("--tasks", default="0-9", help="task ids, 'all' for every task of each suite, or a subset file "
+                   "(.json with {\"tasks\": {suite: [ids]}})")
     v.add_argument("--init-states", default="10-14")
     v.add_argument("--out", required=True)
     v.add_argument("--shard", default="0/1", help="i/k: run every k-th planned episode, starting at i (skipping finished ones)")
