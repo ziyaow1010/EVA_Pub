@@ -139,11 +139,12 @@ def remaining(plan: Sequence[Dict[str, Any]], out: Path) -> List[Dict[str, Any]]
 
 
 def run_eval(config: str, suites: Sequence[str], tasks, init_states: Sequence[int], out: str,
-             shard: Tuple[int, int] = (0, 1), retries: int = 2, status_only: bool = False) -> int:
+             shard: Tuple[int, int] = (0, 1), retries: int = 2, status_only: bool = False,
+             episodes: Optional[List[Dict[str, Any]]] = None) -> int:
     out_dir = resolve_path(out)
     if not status_only:
         (out_dir / "_wait_until.json").unlink(missing_ok=True)
-    plan = episode_plan(suites, tasks, init_states)
+    plan = episodes if episodes is not None else episode_plan(suites, tasks, init_states)
     todo = remaining(plan, out_dir)
     if status_only:
         print(len(todo))

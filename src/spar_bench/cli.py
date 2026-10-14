@@ -37,6 +37,12 @@ def _cmd_suite(a):
 def _cmd_eval(a):
     from spar_bench.evaluate import parse_ids, run_eval
     i, _, k = a.shard.partition("/")
+    episodes = None
+    if a.episodes:  # an explicit list of episodes, e.g. the failures of an earlier run
+        import json
+        from spar.config import resolve_path
+        episodes = [{"suite": s, "task_id": int(t), "init_state": int(i), "seed": int(i)}
+                    for s, t, i in json.loads(resolve_path(a.episodes).read_text())["episodes"]]
     if a.tasks.endswith(".json"):
         import json
         from spar.config import resolve_path
@@ -44,7 +50,7 @@ def _cmd_eval(a):
     else:
         tasks = None if a.tasks == "all" else parse_ids(a.tasks)
     return run_eval(a.config, a.suites.split(","), tasks, parse_ids(a.init_states), a.out,
-                    shard=(int(i), int(k or 1)), status_only=a.status)
+                    shard=(int(i), int(k or 1)), status_only=a.status, episodes=episodes)
 
 
 def _cmd_eval_report(a):
@@ -100,6 +106,8 @@ def main(argv=None) -> int:
     v.add_argument("--init-states", default="10-14")
     v.add_argument("--out", required=True)
     v.add_argument("--shard", default="0/1", help="i/k: run every k-th planned episode, starting at i (skipping finished ones)")
+    v.add_argument("--episodes", default=None, help="a .json with {\"episodes\": [[suite, task, init], ...]} "
+                   "instead of suites x tasks x initial states")
     v.add_argument("--status", action="store_true", help="print the number of remaining episodes and exit")
     v.set_defaults(fn=_cmd_eval)
     ve = sub.add_parser("eval-report", help="full analysis of a `spar eval` output directory")
