@@ -6,4 +6,5 @@ use_when: the task moves something without lifting it (push, slide, shift), or t
 - Keep the hand low but above the surface; check what stands where the palm will be at that height.
 - A thin object slides under or rides over fingers that are too high: its rim height is in the object table.
 - Stop where the object should end, with the whole object (not its centre only) inside the target region. Measure afterwards, because pushed objects drift.
-- If the object is near a fixed thing, push it along a path that does not press it against that thing, or grip it instead.
+- Before choosing the side to push from, check the room there against the palm, which is much wider than the fingers: a hand that comes down beside a fixed thing is stopped well above the surface. If that side is crowded, do not push from it: pinch an exposed rim or edge from above and drag the object.
+- A dragged object follows any path in one move; a pushed one needs a new contact for every change of direction, so prefer dragging when the path bends.
