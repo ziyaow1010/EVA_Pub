@@ -37,23 +37,28 @@ instruction + side RGB-D
 The method never sees benchmark success, simulator state or object identities: `spar` cannot import `spar_bench`
 (enforced by `tests/benchmark_isolation`).
 
-### Results (open agent v9, Claude Opus via the Claude Code CLI, zero demonstrations)
+### Results (open agent, Claude Opus via the Claude Code CLI, zero demonstrations)
 
-| benchmark | episodes | success |
-|---|---|---|
-| LIBERO, four suites, standard protocol (50 trials per task) | 2000 | **89.7%** (95% CI 88.3–91.0): Spatial 93.0, Object 96.2, Goal 83.8, Long 86.0 |
-| LIBERO-PRO, position perturbation (Object / Goal / Spatial) | 150 | 0.98 / 0.84 / 0.80, mean 0.87 |
-| LIBERO-PRO, task perturbation (Object / Goal / Spatial) | 150 | 1.00 / 0.82 / 0.92, mean 0.91 |
+| benchmark | version | episodes | success |
+|---|---|---|---|
+| LIBERO, four suites, standard protocol (50 trials per task) | v9.1 | 2000 | **90.0%** (95% CI 88.6–91.2): Spatial 93.0, Object 96.2, Goal 84.2, Long 86.6 |
+| same | v9 | 2000 | 89.7% (95% CI 88.3–91.0): Spatial 93.0, Object 96.2, Goal 83.8, Long 86.0 |
+| LIBERO-PRO, position perturbation (Object / Goal / Spatial) | v9 | 150 | 0.98 / 0.84 / 0.80, mean 0.87 |
+| LIBERO-PRO, task perturbation (Object / Goal / Spatial) | v9 | 150 | 1.00 / 0.82 / 0.92, mean 0.91 |
 
 About 4 model calls per episode. Success follows the standard LIBERO protocol (the goal predicate held at some
 control step within the suite's step budget); the stricter final-state reading is reported next to it in
 `docs/results.md`, together with per-task numbers, the failure analysis and the comparison with published methods.
-The LIBERO row is the full standard protocol; the LIBERO-PRO rows are 5 trials per task (runs at 50 trials per
-task and on LIBERO-plus are in progress). Under the stricter final-state reading LIBERO is 85.9%.
+The LIBERO rows are the full standard protocol; the LIBERO-PRO rows are 5 trials per task (runs at 50 trials per
+task and on LIBERO-plus are in progress). Under the stricter final-state reading LIBERO is 86.2% (v9.1) / 85.9% (v9).
 
-Version 9.1 differs from v9 only in the body of one knowledge note (`pushing_sliding`: check the room for the palm
-before pushing from a side; drag by a pinched rim when that side is crowded). Episodes that do not load that note get
-exactly the v9 input; the 65 LIBERO episodes that do load it have not all been rerun yet, so the numbers above are v9's.
+How the v9.1 number was obtained: v9.1 differs from v9 only in the body of one knowledge note (`pushing_sliding`:
+check the room for the palm before pushing from a side; drag by a pinched rim when that side is crowded). The note's
+id and description, which every episode sees in the knowledge catalog, are unchanged, so an episode that does not load
+the note receives exactly the v9 input. The 65 LIBERO episodes that loaded it under v9 were all rerun with v9.1
+(10 → 15 successes); the other 1935 keep their v9 results. The gain is within noise: on the task the note targets
+(pushing the plate to the front of the stove) it went from 7/50 to 6/50, and the extra successes come from other
+tasks with 1–5 episodes each.
 
 Known weak spots: turning the stove knob, taking the bowl out of the top drawer, pushing the plate next to the
 cabinet. Most failures are a first attempt that fails mechanically and a retry that runs out of the step budget.
