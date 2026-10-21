@@ -45,7 +45,7 @@ The method never sees benchmark success, simulator state or object identities: `
 | same | v9 | 2000 | 89.7% (95% CI 88.3–91.0): Spatial 93.0, Object 96.2, Goal 83.8, Long 86.0 |
 | LIBERO-PRO, position perturbation (Object / Goal / Spatial) | v9 | 150 | 0.98 / 0.84 / 0.80, mean 0.87 |
 | LIBERO-PRO, task perturbation (Object / Goal / Spatial) | v9 | 150 | 1.00 / 0.82 / 0.92, mean 0.91 |
-| LIBERO-plus, stratified subset (72 tasks per suite × perturbation category, 1 trial each) | v9 | 2014 of 2016 | **77.5%** (1560/2014): Spatial 86.9, Object 91.7, Goal 70.2, Long 61.0 |
+| LIBERO-plus, stratified subset (72 tasks per suite × perturbation category, 1 trial each) | v9 | 2016 | **77.4%** (1560/2016): Spatial 86.9, Object 91.7, Goal 70.2, Long 60.7 |
 
 About 4 model calls per episode. Success follows the standard LIBERO protocol (the goal predicate held at some
 control step within the suite's step budget); the stricter final-state reading is reported next to it in
@@ -56,11 +56,11 @@ task are in progress). Under the stricter final-state reading LIBERO is 86.2% (v
 LIBERO-plus: the subset is `benchmarks/splits/liberoplus_stratified_2016.json` (72 of the fork's tasks drawn from each
 suite × perturbation cell, initial state 0); it is not the full 10,030-task benchmark, so the numbers are not directly
 comparable with its leaderboard. By perturbation category: sensor noise 85.1, background textures 78.8, objects
-layout 78.0, light 77.4, robot initial state 77.1, language 75.7, camera viewpoints 70.1. Camera viewpoints are the
+layout 77.4, light 77.4, robot initial state 77.1, language 75.7, camera viewpoints 70.1. Camera viewpoints are the
 weak spot. The camera model is not the cause: the pose is read from the simulator every step, and depth back-projection
 matches ray casting to under 1 mm in the perturbed scenes. The failures are mostly wrong completion judgements from the
 256×256 third-person image when the camera is pulled back or moved to the side (false "done" claims 12.5% vs 3.0% on
-Object). Two Long episodes were still running when this was written; they cannot move the total outside 77.4–77.5%.
+Object).
 
 How the v9.1 number was obtained: v9.1 differs from v9 only in the body of one knowledge note (`pushing_sliding`:
 check the room for the palm before pushing from a side; drag by a pinched rim when that side is crowded). The note's
