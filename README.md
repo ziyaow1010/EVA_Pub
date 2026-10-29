@@ -43,15 +43,34 @@ The method never sees benchmark success, simulator state or object identities: `
 |---|---|---|---|
 | LIBERO, four suites, standard protocol (50 trials per task) | v9.1 | 2000 | **90.0%** (95% CI 88.6–91.2): Spatial 93.0, Object 96.2, Goal 84.2, Long 86.6 |
 | same | v9 | 2000 | 89.7% (95% CI 88.3–91.0): Spatial 93.0, Object 96.2, Goal 83.8, Long 86.0 |
-| LIBERO-PRO, position perturbation (Object / Goal / Spatial) | v9 | 150 | 0.98 / 0.84 / 0.80, mean 0.87 |
-| LIBERO-PRO, task perturbation (Object / Goal / Spatial) | v9 | 150 | 1.00 / 0.82 / 0.92, mean 0.91 |
+| LIBERO-PRO, position perturbation (Object / Spatial / Goal), 50 trials per task | v9 | 1500 | **78.5%**: 91.6 / 72.6 / 71.4 |
+| LIBERO-PRO, task perturbation (Object / Spatial / Goal), 50 trials per task | v9 | 1500 | **87.9%**: 98.2 / 85.4 / 80.0 |
+| LIBERO-PRO, the other 10 conditions, 10 trials per task | v9 | 1000 | 73.3% (per condition below) |
 | LIBERO-plus, stratified subset (72 tasks per suite × perturbation category, 1 trial each) | v9 | 2016 | **77.4%** (1560/2016): Spatial 86.9, Object 91.7, Goal 70.2, Long 60.7 |
 
 About 4 model calls per episode. Success follows the standard LIBERO protocol (the goal predicate held at some
 control step within the suite's step budget); the stricter final-state reading is reported next to it in
 `docs/results.md`, together with per-task numbers, the failure analysis and the comparison with published methods.
-The LIBERO rows are the full standard protocol; the LIBERO-PRO rows are 5 trials per task (runs at 50 trials per
-task are in progress). Under the stricter final-state reading LIBERO is 86.2% (v9.1) / 85.9% (v9).
+The LIBERO rows are the full standard protocol. Under the stricter final-state reading LIBERO is 86.2% (v9.1) /
+85.9% (v9).
+
+LIBERO-PRO (all 16 conditions, 4000 episodes, 3229 successes = 80.7%). The six position/task conditions on
+Object, Spatial and Goal (the ones reported by CaP-X and Guava) use 50 trials per task, initial states 0–49:
+2496/3000 = 83.2%. The other ten conditions use 10 trials per task (initial states 0–9):
+
+| suite | language rewrite | object appearance | position | task |
+|---|---|---|---|---|
+| Object | 96 | 84 | 91.6 | 98.2 |
+| Spatial | 88 | 89 | 72.6 | 85.4 |
+| Goal | 79 | 74 | 71.4 | 80.0 |
+| Long | 68 | 43 | 59 | 53 |
+
+Success differs between initial states: on the six main conditions initial states 0–9 reach 89.2%, 10–19 84.0%,
+20–29 80.0%, 30–39 83.3%, 40–49 79.5%.
+Long-horizon tasks are the weak spot under every perturbation; language rewrites barely affect Object and Spatial.
+
+Reasoning effort: LIBERO-PRO episodes run at effort medium. Paired reruns found no effect of the effort level
+(LIBERO-plus, 474 identical episodes: medium 424 vs high 429 successes; LIBERO-PRO, 450: medium 366 vs high 365).
 
 LIBERO-plus: the subset is `benchmarks/splits/liberoplus_stratified_2016.json` (72 of the fork's tasks drawn from each
 suite × perturbation cell, initial state 0); it is not the full 10,030-task benchmark, so the numbers are not directly
