@@ -68,6 +68,49 @@ def build_program(moves: List[Dict[str, Any]], T_home: np.ndarray) -> List[Tuple
     return prog
 
 
+def settle(b, T: np.ndarray) -> float:
+    """Position error once the arm is at rest. `set_position(wait=True)` has returned early on this cell
+    (2026-10-30: 2.4 cm short of a pre-grasp, no controller error); wait until it really stops."""
+    deadline = time.monotonic() + SETTLE_TIMEOUT_S
+    err = float(np.linalg.norm(b.tcp_T_base()[:3, 3] - T[:3, 3]))
+    while err > 0.003 and time.monotonic() < deadline:
+        moving = b.arm.get_is_moving()
+        time.sleep(0.02)
+        err = float(np.linalg.norm(b.tcp_T_base()[:3, 3] - T[:3, 3]))
+        if not moving and err > 0.003:
+            break
+    return err
+
+
+def grip(b, close: bool) -> float:
+    """Close (stops on the object) or open; opening an already open gripper is skipped. Returns the gap."""
+    P = b.P
+    open_w = (P.gripper_open_pulse - P.gripper_closed_pulse) * P.gripper_m_per_pulse
+    if not close and b.gripper_width_m() > 0.95 * open_w:
+        return b.gripper_width_m()
+    if not b._allowed("close gripper" if close else "open gripper", None):
+        return b.gripper_width_m()
+    code = b.arm.set_gripper_position(P.gripper_closed_pulse if close else P.gripper_open_pulse, wait=True,
+                                      speed=P.gripper_speed, timeout=P.gripper_timeout_s)
+    b._moved_at = time.monotonic()
+    if code != 0 and int(b.arm.error_code or 0) != 0:
+        b._after_failed_command("gripper", code)
+    return b.gripper_width_m()
+
+
+def joint_home(b, q_home, speed_rad_s: float, acc_rad_s2: float) -> int:
+    """Joint move to the start joints (a straight line can arrive with the wrist turned over). Returns the code;
+    -1 when motion is not allowed (not enabled, a fault, or refused by the operator)."""
+    if not b._allowed("move home", None):
+        return -1
+    code = b.arm.set_servo_angle(angle=list(q_home), speed=speed_rad_s, mvacc=acc_rad_s2, is_radian=True,
+                                 wait=True, timeout=60.0)
+    b._moved_at = time.monotonic()
+    if code != 0:
+        b._after_failed_command("home", code)
+    return code
+
+
 class OnePassAgent(SparAgent):
     """`run()` as described in the module docstring; everything else (planner set-up, grounding) as SparAgent."""
 
@@ -240,17 +283,14 @@ class OnePassAgent(SparAgent):
             if not b._in_workspace(T):
                 ev(kind="error", name=name, step=step, reason="outside the workspace")
                 return events, held, f"{name} of move {step} outside the workspace"
-            if not b._allowed("move", T):
-                return events, held, b.fault or "motion not allowed"
             if name == "home" and getattr(self, "q_home", None) is not None:
-                code = arm.set_servo_angle(angle=self.q_home, speed=HOME_JOINT_SPEED_RAD_S, mvacc=HOME_JOINT_ACC_RAD_S2,
-                                           is_radian=True, wait=True, timeout=60.0)
-                b._moved_at = time.monotonic()
+                code = joint_home(b, self.q_home, HOME_JOINT_SPEED_RAD_S, HOME_JOINT_ACC_RAD_S2)
                 if code != 0:
-                    b._after_failed_command("home", code)
                     return events, held, f"home: sdk code {code}, controller error {arm.error_code}"
                 ev(kind="reached", name=name, step=step, pos_err_m=round(self._settle(T), 4))
                 continue
+            if not b._allowed("move", T):
+                return events, held, b.fault or "motion not allowed"
             x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
             code = arm.set_position(x, y, z, roll, pitch, yaw, radius=None if stop else 1000 * self.blend_radius_m,
                                     speed=P.linear_speed_mm_s, mvacc=P.linear_acc_mm_s2, is_radian=True,
@@ -269,31 +309,7 @@ class OnePassAgent(SparAgent):
         return events, held, None
 
     def _settle(self, T: np.ndarray) -> float:
-        """Position error once the arm is at rest. `set_position(wait=True)` has returned early on this cell
-        (2026-10-30: 2.4 cm short of a pre-grasp, no controller error); wait until it really stops."""
-        b = self.robot
-        deadline = time.monotonic() + SETTLE_TIMEOUT_S
-        err = float(np.linalg.norm(b.tcp_T_base()[:3, 3] - T[:3, 3]))
-        while err > 0.003 and time.monotonic() < deadline:
-            moving = b.arm.get_is_moving()
-            time.sleep(0.02)
-            err = float(np.linalg.norm(b.tcp_T_base()[:3, 3] - T[:3, 3]))
-            if not moving and err > 0.003:
-                break
-        return err
+        return settle(self.robot, T)
 
     def _grip(self, close: bool) -> float:
-        """Close (stops on the object) or open; opening an already open gripper is skipped. Returns the gap."""
-        b = self.robot
-        P = b.P
-        open_w = (P.gripper_open_pulse - P.gripper_closed_pulse) * P.gripper_m_per_pulse
-        if not close and b.gripper_width_m() > 0.95 * open_w:
-            return b.gripper_width_m()
-        if not b._allowed("close gripper" if close else "open gripper", None):
-            return b.gripper_width_m()
-        code = b.arm.set_gripper_position(P.gripper_closed_pulse if close else P.gripper_open_pulse, wait=True,
-                                          speed=P.gripper_speed, timeout=P.gripper_timeout_s)
-        b._moved_at = time.monotonic()
-        if code != 0 and int(b.arm.error_code or 0) != 0:
-            b._after_failed_command("gripper", code)
-        return b.gripper_width_m()
+        return grip(self.robot, close)

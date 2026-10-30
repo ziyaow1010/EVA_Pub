@@ -51,6 +51,8 @@ def prepare(cfg: SparConfig, dry_run: bool):
         cfg.agent.active_perception.mode = "off"
         cfg.agent.recovery.relocate_obstacle = False
         cfg.agent.closed_loop.max_attempts = 1
+        if cfg.open_agent.get("enabled"):  # the open agent: plan the first round, then stop before executing it
+            cfg.open_agent["max_rounds"] = 0
     return backend, cal
 
 
@@ -74,8 +76,8 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
             from spar_real.onepass import OnePassAgent
             agent = OnePassAgent(cfg, backend, planner=planner, recorder=recorder)
         elif cfg.open_agent.get("enabled"):
-            from spar.open import OpenAgent
-            agent = OpenAgent(cfg, backend, planner, recorder=recorder)
+            from spar_real.open_real import RealOpenAgent
+            agent = RealOpenAgent(cfg, backend, planner, recorder=recorder)
         else:
             agent = SparAgent(cfg, backend, planner=planner, recorder=recorder)
         trace = agent.run(instruction, task_id="real")

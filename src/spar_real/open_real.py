@@ -1,0 +1,153 @@
+"""The open agent (`spar.open.OpenAgent`, v9.1) on the real cell.
+
+Perception, triage, knowledge, the step calls and the rounds are the open agent's own. What differs on this cell:
+
+- Execution. The simulator runner servoes in 1-second windows and treats "no more progress" as contact. On the
+  xArm each window would time out and stop the arm. Here every waypoint is one controller move: transit
+  waypoints (`precision: coarse`, no gripper change) are queued and blended into the next one; the arm comes to
+  rest only at `fine` waypoints, where the gripper acts, and at the end. The log has the open agent's format.
+- Contact. There is no force sensing: no move is ended by resistance. `until_blocked` moves go to `position_m`
+  and stop there; pressing into something trips the controller's collision protection, which latches a fault and
+  ends the task. The system prompt says so.
+- Robot. A 6-joint UFACTORY 850; the prompt's robot description is adjusted.
+- Return to the start pose after each round is a joint move to the start joints (a straight line can arrive with
+  the wrist turned over); the gripper keeps its state, as in simulation.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+
+import spar.open.agent as open_agent
+from spar.backends.xarm import T_to_pose_mm
+from spar.geometry import invert_T, make_T
+from spar.open import OpenAgent
+from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
+from spar.skills.base import Execution
+from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
+
+ROBOT_NOTE = (
+    "THIS ROBOT\n"
+    "A UFACTORY 850 (6 joints) with the xArm parallel-jaw gripper, on a real table. It cannot feel contact: no "
+    "move is ever ended by resistance, so stopped_by_resistance is always false. An until_blocked move goes to "
+    "position_m and stops there: give the expected stop as accurately as you can, and do not plan to press a part "
+    "hard against its end stop. Pushing into something rigid trips the arm's collision protection, which stops "
+    "the whole task. Transit waypoints with precision 'coarse' are blended into the next one (the arm does not "
+    "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts."
+)
+
+
+STAGE_NOTE = (
+    "ONE STAGE PER ROUND\n"
+    "On this robot, write a program for the next stage of the task only, not for everything that remains: one "
+    "part moved (a drawer or door opened or closed, a knob turned) or one object carried, ending with the gripper "
+    "open and clear of what it handled. The arm then returns to its start pose, and in the next round you see and "
+    "measure the result before planning the next stage. Set task_done only when the whole task is done."
+)
+
+
+class RealOpenAgent(OpenAgent):
+    blend_radius_m = BLEND_RADIUS_M
+
+    def run(self, instruction: str, task_id: str = "", prompts=None) -> Dict[str, Any]:
+        self.q_home = list(self.robot.arm.get_servo_angle(is_radian=True)[1][:6])
+        # OpenAgent.run calls the module-level run_program; on this cell it is this class's runner
+        saved = open_agent.run_program
+        open_agent.run_program = self.run_program
+        try:
+            return super().run(instruction, task_id, prompts)
+        finally:
+            open_agent.run_program = saved
+
+    def _system(self, grid, steps_left) -> str:
+        text = super()._system(grid, steps_left).replace("The robot is a 7-joint arm", "The robot is a 6-joint arm")
+        text += "\n\n" + ROBOT_NOTE
+        if self.opt.get("stage_by_stage"):  # observe and check after every stage instead of one program for all
+            text += "\n\n" + STAGE_NOTE
+        return text
+
+    # ----------------------------------------------------------------------------------------------- execution
+    def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,
+                    params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
+        """`spar.open.program.run_program` for the xArm. Returns (log, execution, closed), same log entries."""
+        b, P = robot, dict(EXEC_PARAMS, **(params or {}))
+        ex = Execution(b, P)
+        closed, log, aborted = start_closed, [], ""
+        holding = False
+        for i, w in enumerate(wps):
+            if aborted or b.budget_exhausted():
+                log.append({"name": w.name, "skipped": aborted or b.fault or "step budget exhausted"})
+                continue
+            T = make_T(w.R, w.position_m)
+            want = w.gripper_after_arrival == "closed"
+            last = i == len(wps) - 1
+            stop = last or want != closed or w.precision == "fine" or w.until_blocked
+            entry: Dict[str, Any] = {"name": w.name}
+            if w.until_blocked:
+                entry.update(until_blocked=True, stopped_by_resistance=False,
+                             note="this robot cannot feel a stop: the move went to position_m")
+            if not b._in_workspace(T) or not b._allowed("move", T):
+                entry.update(reached=False, note="refused before moving (workspace or operator)")
+                aborted = b.fault or f"aborted: {w.name} was refused"
+                log.append(entry)
+                continue
+            x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
+            ex.event(w.name, "phase_start", target=list(w.position_m), blended=not stop)
+            t = time.monotonic()
+            code = b.arm.set_position(x, y, z, roll, pitch, yaw, radius=None if stop else 1000 * self.blend_radius_m,
+                                      speed=b.P.linear_speed_mm_s, mvacc=b.P.linear_acc_mm_s2, is_radian=True,
+                                      wait=stop, timeout=60.0, motion_type=b.P.motion_type)
+            if code != 0:
+                b._moved_at = time.monotonic()
+                b._after_failed_command(f"move to {w.name}", code)  # unreachable: cleared; anything else: fault
+                ok = False
+            elif stop:
+                err = settle(b, T)
+                b._moved_at = time.monotonic()
+                ok = err <= PRECISION[w.precision][0]
+            else:
+                ok, err = True, None
+            steps = int(np.ceil((time.monotonic() - t) / b.control_period_s))
+            ex.event(w.name, "phase_end", reached=ok, steps=steps, blended=not stop)
+            if stop or code != 0:
+                cur = b.tcp_T_base()[:3, 3]
+                entry.update(reached=bool(ok), steps=steps, tool_position_m=cur.round(3).tolist(),
+                             position_error_m=round(float(np.linalg.norm(cur - T[:3, 3])), 3))
+                if not w.until_blocked:
+                    entry["stopped_by_resistance"] = False
+            else:
+                entry.update(reached=True, blended=True)
+            entry["gripper_during_move"] = "closed" if closed else "open"
+            if b.fault:
+                aborted = f"aborted: {b.fault}"
+            elif not ok and w.if_blocked == "abort":
+                aborted = f"aborted: {w.name} was not reached"
+            if closed and stop:
+                gap = b.gripper_width_m()
+                entry["finger_gap_on_arrival_m"] = round(float(gap), 3)
+                if holding and gap <= P["empty_grasp_width_m"]:
+                    entry["lost_grip"] = True
+                    aborted = f"aborted: the grip was lost during the move to {w.name} (fingers closed on nothing)"
+            if want != closed and not aborted:
+                width = grip(b, want)
+                ex.event(w.name, "gripper", close=want, width_m=width)
+                closed = want
+                entry["gripper_now"] = "closed" if closed else "open"
+                entry["finger_gap_after_m"] = round(float(width), 3)
+                holding = False
+                if closed:
+                    entry["something_between_fingers"] = bool(width > P["empty_grasp_width_m"])
+                    if w.must_hold and not entry["something_between_fingers"]:
+                        aborted = f"aborted: nothing between the fingers after closing at {w.name}"
+                    holding = w.must_hold and entry["something_between_fingers"]
+            log.append(entry)
+        # back to the start joints (refused when motion is not enabled); the agent's own go_home then finds the arm
+        # already there
+        if not b.fault and b._motion_enabled:
+            if b.arm.get_is_moving():
+                settle(b, make_T(wps[-1].R, wps[-1].position_m))
+            ex.event("home", "phase_end", reached=joint_home(b, self.q_home, HOME_JOINT_SPEED_RAD_S,
+                                                            HOME_JOINT_ACC_RAD_S2) == 0)
+        return log, ex, closed
