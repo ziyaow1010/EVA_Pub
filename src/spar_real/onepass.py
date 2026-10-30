@@ -1,0 +1,299 @@
+"""One pass on the real cell: plan once, ground every move in the same image, execute the whole program in one go.
+
+The stepwise agent (`spar.agent.SparAgent`) stops the arm at every segment, re-observes and re-grounds before
+each move, verifies after each move and replans on a failure. Here:
+
+    observe once -> plan once -> ground every pick/place in that observation -> compile them all
+    -> one waypoint program: [above, pre-grasp, grasp] close [lift, carry, release pose] open [retreat ...] ... home
+       (home is a joint move to the start joints: a straight line can end there with the wrist turned over)
+    -> one observation at the end, every move verified against the first one
+
+Waypoints between two gripper actions are queued on the controller and blended (`blend_radius_m`), so the arm
+only comes to rest where the gripper acts. After closing, the finger gap says whether something is held: if not,
+that object is skipped and the program goes on. No re-observation, no replanning, no retries.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from spar.agent import SparAgent
+from spar.agent.core import _px
+from spar.backends.xarm import T_to_pose_mm
+from spar.geometry import invert_T, pose_to_T
+from spar.skills import ContractError
+from spar.types import (ErrorCode, ExecutionResult, ExecutionStatus, GeometryType, GroundingRequest,
+                        GroundingStatus, SkillRequirements, to_jsonable)
+from spar.verification import verify_pick_place
+
+BLEND_RADIUS_M = 0.02
+SETTLE_TIMEOUT_S = 5.0
+HOME_JOINT_SPEED_RAD_S = np.radians(45)  # the reduced mode allows 90 deg/s
+HOME_JOINT_ACC_RAD_S2 = 10 * HOME_JOINT_SPEED_RAD_S
+
+
+def _at_z(T: np.ndarray, z: float) -> np.ndarray:
+    out = T.copy()
+    out[2, 3] = z
+    return out
+
+
+def build_program(moves: List[Dict[str, Any]], T_home: np.ndarray) -> List[Tuple]:
+    """Waypoint program for compiled pick_place commands, in order, starting and ending at T_home.
+
+    moves: [{"pick": 4x4, "place": 4x4, "approach_clearance_m", "transport_clearance_m"}]
+    Returns [("move", name, k, T, stop) | ("grip", name, k, close)]; `stop` = come to rest there (a gripper action
+    follows), otherwise the waypoint is blended into the next one.
+    """
+    prog: List[Tuple] = []
+    z_prev = T_home[2, 3]
+    for k, m in enumerate(moves):
+        Tp, Tq = m["pick"], m["place"]
+        pre = Tp.copy()
+        pre[:3, 3] = Tp[:3, 3] - Tp[:3, 2] * m["approach_clearance_m"]  # back off along the approach axis
+        z_carry = max(Tp[2, 3], Tq[2, 3]) + m["transport_clearance_m"]
+        prog += [("move", "above", k, _at_z(pre, max(pre[2, 3], z_prev)), False),
+                 ("move", "pre_grasp", k, pre, False),
+                 ("move", "grasp", k, Tp, True),
+                 ("grip", "close", k, True),
+                 ("move", "lift", k, _at_z(Tp, z_carry), False),
+                 ("move", "carry", k, _at_z(Tq, z_carry), False),
+                 ("move", "lower", k, Tq, True),
+                 ("grip", "release", k, False),
+                 ("move", "retreat", k, _at_z(Tq, z_carry), False)]
+        z_prev = z_carry
+    prog.append(("move", "home", len(moves), T_home, True))
+    return prog
+
+
+class OnePassAgent(SparAgent):
+    """`run()` as described in the module docstring; everything else (planner set-up, grounding) as SparAgent."""
+
+    blend_radius_m = BLEND_RADIUS_M
+
+    def run(self, instruction: str, task_id: str = "", prompts=None) -> Dict[str, Any]:
+        t0 = time.monotonic()
+        tr: Dict[str, Any] = {"instruction": instruction, "task_id": task_id, "agent": "one_pass", "usage": {},
+                              "timing_s": {}, "observations": {}, "attempts": [], "steps": [],
+                              "claimed_success": False, "failure_category": None}
+        obs = self._observe_for_planner()
+        self.T_home = self.robot.tcp_T_base()
+        self.q_home = list(self.robot.arm.get_servo_angle(is_radian=True)[1][:6])
+        tr["home_tcp_xyz"] = self.T_home[:3, 3].round(4).tolist()
+        tr["observations"]["initial"] = self.rec.save_observation(obs, "initial")
+        tr["timing_s"]["observe_initial"] = time.monotonic() - t0
+
+        t = time.monotonic()
+        plan = self.planner.plan(task_id, instruction, obs)
+        tr["timing_s"]["plan"] = time.monotonic() - t
+        tr["plan"] = to_jsonable(plan)
+        tr["model_versions"] = {"agent": plan.agent_id, "agent_model": plan.model_version}
+        self._add_usage(tr, plan.usage or {"agent_calls": 1})
+        calls = plan.ordered_skill_calls
+        if plan.status != "ok" or not calls:
+            return self._done(tr, t0, False,
+                              "unsupported" if plan.status == "unsupported" else "relation_or_planning_error")
+        q = {o.object_id: o for o in plan.object_queries}
+        bad = [c.skill_name for c in calls if c.skill_name != "pick_place"]
+        if bad:
+            return self._done(tr, t0, False, "unsupported", f"skill {bad[0]} not executable yet")
+        if any(c.semantic_targets["pick"] not in q or c.semantic_targets["place"] not in q for c in calls):
+            return self._done(tr, t0, False, "relation_or_planning_error", "skill call references unknown ids")
+
+        # ground and compile every move in the one observation
+        t = time.monotonic()
+        moves, steps = [], []
+        for k, call in enumerate(calls):
+            step, move = self._ground_and_compile(k, call, q, plan, obs, prompts, tr)
+            steps.append(step)
+            if move is not None:
+                move["step"] = k
+                moves.append(move)
+        tr["timing_s"]["grounding"] = time.monotonic() - t
+        tr["steps"] = steps
+        if not moves:
+            return self._done(tr, t0, False, steps[0].get("failure_category") or "manipulation_pose_error",
+                              "no move could be compiled")
+
+        # one program, executed in one go
+        prog = build_program(moves, self.T_home)
+        tr["program"] = [{"kind": p[0], "name": p[1], "step": moves[p[2]]["step"] if p[2] < len(moves) else None,
+                          **({"xyz": p[3][:3, 3].round(4).tolist(), "stop": p[4]} if p[0] == "move" else
+                             {"close": p[3]})} for p in prog]
+        t = time.monotonic()
+        events, held, aborted = self._execute(prog, moves)
+        tr["timing_s"]["execution"] = time.monotonic() - t
+        tr["events"] = self.rec.write_events(events, "program")
+
+        # one observation at the end; every move is verified against the first observation
+        t = time.monotonic()
+        obs_end = self.robot.observe()
+        tr["observations"]["final"] = self.rec.save_observation(obs_end, "final")
+        self.rec.save_overlay(obs_end.cameras["side"].rgb, {}, {}, "final")
+        ok = ExecutionResult(ExecutionStatus.SUCCEEDED, ErrorCode.NONE, None, [], 0.0, 0.0, 0, 0)
+        claims = []
+        for m in moves:
+            st = steps[m["step"]]
+            if not held.get(m["step"]):
+                st.update(claimed_success=False, failure_category=st.get("failure_category") or
+                          ("grasp_failure" if m["step"] in held else "unreachable_or_collision"))
+            else:
+                v = verify_pick_place(obs, obs_end, m["pick_xyz"], m["pick_height_m"], m["table_z_m"],
+                                      m["place_region"], ok)
+                st["verification"] = to_jsonable(v)
+                st["claimed_success"] = v.success_claimed
+                st["failure_category"] = None if v.success_claimed is not False else "manipulation_pose_error"
+        for st in steps:
+            claims.append(st.get("claimed_success", False))
+        tr["timing_s"]["verify"] = time.monotonic() - t
+        if aborted:
+            tr["failure_detail"] = aborted
+        claimed = True if all(c is True for c in claims) else (False if any(c is False for c in claims) else None)
+        failure = None if claimed is not False else next(
+            (st["failure_category"] for st in steps if st.get("claimed_success") is False), "manipulation_pose_error")
+        return self._done(tr, t0, claimed, failure)
+
+    # ------------------------------------------------------------------------------------------------ grounding
+    def _ground_and_compile(self, k, call, q, plan, obs, prompts, tr) -> Tuple[Dict[str, Any], Optional[Dict]]:
+        pick_id, place_id = call.semantic_targets["pick"], call.semantic_targets["place"]
+        step: Dict[str, Any] = {"step": k, "pick": pick_id, "place": place_id, "attempts": [],
+                                "grasp_decision": {"strategy": call.grasp_strategy, "approach": call.approach,
+                                                   "placement": call.placement, "grasp_point_px": call.grasp_point_px}}
+        locator = self._make_locator(plan, pick_id, place_id, prompts, tr)
+        if locator is None:
+            step.update(claimed_success=False, failure_category="segmentation_error", detail="no target prompts")
+            return step, None
+        slot_of = {pick_id: "pick", place_id: "place"}
+        queries = {"pick": q[pick_id], "place": q[place_id]}
+        grounder = self._grounder(lambda req, cam_id, o: locator.locate(slot_of[req.object_id], q[req.object_id],
+                                                                         o, cam_id), locator.source)
+        p = self.cfg.perception
+
+        def req(oid, gt):
+            return GroundingRequest(q[oid].description, gt,
+                                    SkillRequirements(gripper_max_width_m=self.cfg.robot.gripper_max_width_m),
+                                    object_id=oid, view_preference=list(p.view_preference),
+                                    max_observation_age_s=p.max_observation_age_s)
+
+        reqs = {"pick": req(pick_id, GeometryType.GRASP_POSE), "place": req(place_id, GeometryType.SUPPORT_REGION)}
+        reqs["pick"].skill_requirements.extra = {"grasp_strategy": call.grasp_strategy,
+                                                 "grasp_point_px": call.grasp_point_px, "approach": call.approach}
+        g = {s: grounder.ground(r, obs) for s, r in reqs.items()}
+        step["grounding"] = {s: to_jsonable(v) for s, v in g.items()}
+        cam = obs.cameras["side"]
+        masks = {s: locator.locate(s, queries[s], obs)[0] for s in reqs}
+        step["overlay"] = self.rec.save_overlay(
+            cam.rgb, masks, {s: _px(cam, v.pose.position_m) for s, v in g.items() if v.pose is not None},
+            f"grounding_s{k}")
+        for s, v in g.items():
+            if v.status != GroundingStatus.OK:
+                step.update(claimed_success=False, failure_category="segmentation_error",
+                            detail=f"{s}: {v.status.value} {v.message}")
+                return step, None
+        try:
+            cmd = self.pick_place.compile(g, self.cfg.skills["pick_place"], self.cfg.robot.workspace_bounds_m)
+        except ContractError as e:
+            step.update(claimed_success=False, failure_category="manipulation_pose_error", detail=str(e))
+            return step, None
+        step["command"] = to_jsonable(cmd)
+        gp = g["pick"]
+        return step, {"pick": pose_to_T(cmd.key_poses["pick"]), "place": pose_to_T(cmd.key_poses["place"]),
+                      "approach_clearance_m": cmd.parameters["approach_clearance_m"],
+                      "transport_clearance_m": cmd.parameters["transport_clearance_m"],
+                      "empty_grasp_width_m": cmd.parameters["empty_grasp_width_m"],
+                      "pick_xyz": list(gp.pose.position_m[:2]) + [gp.quality_features.get("top_z_m",
+                                                                                          gp.pose.position_m[2])],
+                      "pick_height_m": gp.quality_features.get("height_m"),
+                      "table_z_m": gp.quality_features.get("table_z_m", 0.0), "place_region": g["place"].region}
+
+    # ------------------------------------------------------------------------------------------------ execution
+    def _execute(self, prog, moves) -> Tuple[List[Dict], Dict[int, bool], Optional[str]]:
+        """Run the program. Returns (events, {step: held after closing}, abort reason or None)."""
+        b = self.robot
+        arm, P = b.arm, b.P
+        t0 = time.monotonic()
+        events: List[Dict[str, Any]] = []
+        held: Dict[int, bool] = {}
+        skip: Optional[int] = None  # a step whose grasp came up empty: its remaining waypoints are left out
+        ev = lambda **kw: events.append({"t_s": round(time.monotonic() - t0, 3), **kw})  # noqa: E731
+
+        for kind, name, k, *rest in prog:
+            step = moves[k]["step"] if k < len(moves) else None
+            if skip is not None and k == skip and name not in ("retreat",):
+                continue
+            if kind == "grip":
+                close = rest[0]
+                width = self._grip(close)
+                ev(kind="grip", name=name, step=step, width_m=round(width, 4))
+                if close:
+                    held[step] = width > moves[k]["empty_grasp_width_m"]
+                    if not held[step]:
+                        ev(kind="check", name="empty_grasp", step=step)
+                        self._grip(False)
+                        skip = k
+                continue
+            T, stop = rest
+            if skip is not None and k == skip and name == "retreat":
+                T = _at_z(moves[k]["pick"], T[2, 3])  # back up from the empty grasp instead
+            if not b._in_workspace(T):
+                ev(kind="error", name=name, step=step, reason="outside the workspace")
+                return events, held, f"{name} of move {step} outside the workspace"
+            if not b._allowed("move", T):
+                return events, held, b.fault or "motion not allowed"
+            if name == "home" and getattr(self, "q_home", None) is not None:
+                code = arm.set_servo_angle(angle=self.q_home, speed=HOME_JOINT_SPEED_RAD_S, mvacc=HOME_JOINT_ACC_RAD_S2,
+                                           is_radian=True, wait=True, timeout=60.0)
+                b._moved_at = time.monotonic()
+                if code != 0:
+                    b._after_failed_command("home", code)
+                    return events, held, f"home: sdk code {code}, controller error {arm.error_code}"
+                ev(kind="reached", name=name, step=step, pos_err_m=round(self._settle(T), 4))
+                continue
+            x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
+            code = arm.set_position(x, y, z, roll, pitch, yaw, radius=None if stop else 1000 * self.blend_radius_m,
+                                    speed=P.linear_speed_mm_s, mvacc=P.linear_acc_mm_s2, is_radian=True,
+                                    wait=stop, timeout=60.0, motion_type=P.motion_type)
+            if code != 0:
+                b._moved_at = time.monotonic()
+                b._after_failed_command(f"{name} of move {step}", code)
+                ev(kind="error", name=name, step=step, code=code, controller_error=int(arm.error_code or 0))
+                return events, held, f"{name} of move {step}: sdk code {code}, controller error {arm.error_code}"
+            if stop:
+                err = self._settle(T)
+                b._moved_at = time.monotonic()
+                ev(kind="reached", name=name, step=step, pos_err_m=round(err, 4))
+            else:
+                ev(kind="queued", name=name, step=step)
+        return events, held, None
+
+    def _settle(self, T: np.ndarray) -> float:
+        """Position error once the arm is at rest. `set_position(wait=True)` has returned early on this cell
+        (2026-10-30: 2.4 cm short of a pre-grasp, no controller error); wait until it really stops."""
+        b = self.robot
+        deadline = time.monotonic() + SETTLE_TIMEOUT_S
+        err = float(np.linalg.norm(b.tcp_T_base()[:3, 3] - T[:3, 3]))
+        while err > 0.003 and time.monotonic() < deadline:
+            moving = b.arm.get_is_moving()
+            time.sleep(0.02)
+            err = float(np.linalg.norm(b.tcp_T_base()[:3, 3] - T[:3, 3]))
+            if not moving and err > 0.003:
+                break
+        return err
+
+    def _grip(self, close: bool) -> float:
+        """Close (stops on the object) or open; opening an already open gripper is skipped. Returns the gap."""
+        b = self.robot
+        P = b.P
+        open_w = (P.gripper_open_pulse - P.gripper_closed_pulse) * P.gripper_m_per_pulse
+        if not close and b.gripper_width_m() > 0.95 * open_w:
+            return b.gripper_width_m()
+        if not b._allowed("close gripper" if close else "open gripper", None):
+            return b.gripper_width_m()
+        code = b.arm.set_gripper_position(P.gripper_closed_pulse if close else P.gripper_open_pulse, wait=True,
+                                          speed=P.gripper_speed, timeout=P.gripper_timeout_s)
+        b._moved_at = time.monotonic()
+        if code != 0 and int(b.arm.error_code or 0) != 0:
+            b._after_failed_command("gripper", code)
+        return b.gripper_width_m()

@@ -7,13 +7,16 @@ agent:
   planner:
     kind: claude_code
     model: opus
+    effort: low                 # passed on by the fast CLI planner (spar_real.planner); low: about 8 s per plan instead of 13
     cli_path: /home/zheyu/.local/bin/claude
     local_work_dir: /tmp/spar_agent_io
   # Always confirm the grasp from above with the wrist camera. Measured on this cell (2026-10-05): the side view
   # sees only the camera-facing part of an object's top (a 5.2 cm wide toy measured 2.9 cm), and the wrist depth
   # at 0.4 m is several times less noisy than the side depth at 0.9 m.
   active_perception:
-    mode: always
+    # 2026-10-30: trying one pass without the wrist look (it moved the grasp by 1.2 cm on the first real run and
+    # cost 4 s). `always` restores it.
+    mode: "off"
 perception:
   # Wall-clock age. The planner takes tens of seconds between the image and the grasp, and nothing else moves
   # in the cell meanwhile.

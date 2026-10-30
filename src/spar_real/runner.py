@@ -14,6 +14,7 @@ from spar.perception.scene import estimate_table_z
 from spar.planning import make_planner
 from spar.trace import EpisodeRecorder, code_version
 from spar_real.cell import build_backend, side_view_dir_xy
+from spar_real.planner import FastClaudeCodePlanner
 
 log = logging.getLogger("spar_real")
 
@@ -34,6 +35,14 @@ def operator_gate(mode: str, ask: Callable[[str], bool]) -> Optional[Callable]:
     return gate
 
 
+def real_planner(pc, fast: bool = True):
+    """The planner for the cell: the Claude Code CLI with the image in the message (`spar_real.planner`) unless
+    `fast` is off; every other kind as configured."""
+    if fast and pc.kind == "claude_code":
+        return FastClaudeCodePlanner(pc.cli_path, pc.model, pc.local_work_dir, pc.timeout_s, effort=pc.effort)
+    return make_planner(pc)
+
+
 def prepare(cfg: SparConfig, dry_run: bool):
     """Backend for an episode, with the perception settings that depend on the calibration filled in."""
     backend, cal = build_backend(cfg, calibrated=True)
@@ -46,7 +55,8 @@ def prepare(cfg: SparConfig, dry_run: bool):
 
 
 def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/real", dry_run: bool = False,
-                    gate: str = "first", ask: Optional[Callable[[str], bool]] = None) -> Dict[str, Any]:
+                    gate: str = "first", ask: Optional[Callable[[str], bool]] = None,
+                    fast_planner: bool = True, one_pass: bool = False) -> Dict[str, Any]:
     """Execute one instruction on the real robot (or, with dry_run, everything except the motion).
 
     Returns the episode record (also written to <out_root>/<timestamp>/episode.json). There is no evaluator:
@@ -59,8 +69,11 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
         if not dry_run:
             backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
             backend.enable_motion()
-        planner = make_planner(cfg.agent.planner)
-        if cfg.open_agent.get("enabled"):
+        planner = real_planner(cfg.agent.planner, fast_planner)
+        if one_pass:
+            from spar_real.onepass import OnePassAgent
+            agent = OnePassAgent(cfg, backend, planner=planner, recorder=recorder)
+        elif cfg.open_agent.get("enabled"):
             from spar.open import OpenAgent
             agent = OpenAgent(cfg, backend, planner, recorder=recorder)
         else:
@@ -74,7 +87,7 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
         backend.close()
     rec = {"episode_id": ep_id, "method_id": cfg.method_id, "instruction": instruction, "dry_run": dry_run,
            "config_hash": cfg.hash(), "config_path": cfg.source_path, "code": code_version(),
-           "calibration_id": cal["calibration_id"], "backend_fault": fault, **trace}
+           "calibration_id": cal["calibration_id"], "backend_fault": fault, "one_pass": one_pass, **trace}
     rec["episode_json"] = recorder.finish(rec)
     return rec
 

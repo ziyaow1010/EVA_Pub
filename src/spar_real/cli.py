@@ -8,7 +8,7 @@
                                                             # either one is skipped while nothing moved; --force
     spar-real check-calibration --config ... [--hover]
     spar-real snapshot  --config ... --out outputs/real/snapshot
-    spar-real run       --config ... "put the carrot in the bowl" [--dry-run] [--step | --yes]
+    spar-real run       --config ... "put the carrot in the bowl" [--dry-run] [--step | --yes] [--one-pass]
 
 Commands that move the arm ask first; `--yes` skips the question.
 """
@@ -123,7 +123,8 @@ def _cmd_snapshot(a):
 def _cmd_run(a):
     from spar_real.runner import run_instruction, summarize
     gate = "none" if a.yes else "step" if a.step else "first"
-    rec = run_instruction(_cfg(a), a.instruction, a.out, dry_run=a.dry_run, gate=gate, ask=_ask)
+    rec = run_instruction(_cfg(a), a.instruction, a.out, dry_run=a.dry_run, gate=gate, ask=_ask,
+                          fast_planner=not a.baseline_planner, one_pass=a.one_pass)
     print(summarize(rec))
     return 0 if a.dry_run or rec.get("claimed_success") is not False else 1
 
@@ -166,6 +167,10 @@ def main(argv=None) -> int:
     r.add_argument("--dry-run", action="store_true", help="perceive, plan and compile; do not move")
     r.add_argument("--step", action="store_true", help="ask before every motion")
     r.add_argument("--yes", action="store_true", help="do not ask before moving")
+    r.add_argument("--one-pass", action="store_true",
+                   help="plan once, ground every move in one image, execute the whole program without stopping")
+    r.add_argument("--baseline-planner", action="store_true",
+                   help="ask the CLI the original way (image read with a tool, default system prompt)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
