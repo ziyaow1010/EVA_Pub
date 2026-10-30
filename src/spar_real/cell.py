@@ -10,6 +10,7 @@ construction of the method-facing backend from both.
         wrist: {serial: "845112070404", mount: flange,
                 prior_xyz_m: [...], prior_rpy_rad: [...]}   # nominal pose on the flange; starts the calibration
       calibration_file: calibration/uf850.yaml
+      home: {joints_rad: [...], ...}           # optional: the start pose of a round of experiments
 """
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
     r = cfg.real
     if not r:
         raise ConfigError("this config has no `real:` section (arm, cameras, calibration_file)")
-    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file"})
+    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home"})
     if unknown:
         raise ConfigError(f"real: unknown keys {unknown}")
     arm = dict(r.get("arm") or {})
@@ -55,7 +56,7 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
         unknown = sorted(set(c) - _CAMERA_KEYS)
         if unknown or "serial" not in c or c.get("mount") not in ("base", "flange"):
             raise ConfigError(f"real.cameras.{name}: needs serial and mount (base|flange); unknown keys {unknown}")
-    return {"arm": arm, "cameras": cams, "calibration_file": r.get("calibration_file")}
+    return {"arm": arm, "cameras": cams, "calibration_file": r.get("calibration_file"), "home": r.get("home")}
 
 
 def arm_params(cfg: SparConfig) -> XArmParams:

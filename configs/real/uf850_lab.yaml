@@ -30,3 +30,11 @@ cameras:
     prior_xyz_m: [0.067052239, -0.0311387575, 0.021611456]
     prior_rpy_rad: [-0.004202176, -0.00848499, 1.5898775]
 calibration_file: calibration/uf850_lab.yaml
+# Start pose of this round of experiments (read from the arm 2026-10-30, not commanded): the agent's go_home returns
+# to wherever an episode starts, so put the arm here before each `spar-real run`.
+home:
+  joints_rad: [0.241217, 0.274598, -0.717082, 0.084112, -0.95331, 0.146501]
+  joints_deg: [13.821, 15.733, -41.086, 4.819, -54.621, 8.394]
+  flange_pose_mm_rad: [323.8905, 86.7278, 543.4429, -3.0679, -0.0259, 0.0466]
+  tcp_xyz_m: [0.3277, 0.0996, 0.372]      # fingertip TCP (flange + 172 mm)
+  gripper: 850                            # open

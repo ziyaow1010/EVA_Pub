@@ -5,6 +5,7 @@
     spar-real status    --config configs/experiments/uf850_claude_code.yaml
     spar-real calibrate --config configs/experiments/uf850_claude_code.yaml --markerless   # no board, no motion
     spar-real calibrate --config configs/experiments/uf850_claude_code.yaml                # printed board (moves)
+                                                            # either one is skipped while nothing moved; --force
     spar-real check-calibration --config ... [--hover]
     spar-real snapshot  --config ... --out outputs/real/snapshot
     spar-real run       --config ... "put the carrot in the bowl" [--dry-run] [--step | --yes]
@@ -82,12 +83,26 @@ def _cmd_status(a):
 
 
 def _cmd_calibrate(a):
+    import numpy as np
+    from spar_real.reuse import check_reuse, record_reference
+    cfg = _cfg(a)
+    if a.out is None and not a.force:  # a calibration is kept while the cameras and the arm have not moved
+        ok, lines = check_reuse(cfg)
+        print("\n".join(lines))
+        if ok:
+            print("cameras and arm unchanged: the calibration is kept (`--force` to calibrate anyway)")
+            return 0
+        print("the cell changed or cannot be checked: calibrating")
     if a.markerless:
         from spar_real.markerless import run_markerless
-        run_markerless(_cfg(a), out_path=a.out)
-        return 0
-    from spar_real.calibrate import run_calibration
-    run_calibration(_cfg(a), _board(a), (lambda q: True) if a.yes else _ask, out_path=a.out, speed_mm_s=a.speed)
+        run_markerless(cfg, out_path=a.out)
+    else:
+        from spar_real.calibrate import run_calibration
+        run_calibration(cfg, _board(a), (lambda q: True) if a.yes else _ask, out_path=a.out, speed_mm_s=a.speed)
+    if a.out is None:
+        m = record_reference(cfg)
+        print("reference recorded for later reuse" + ("" if np.isfinite(m["fingertip_offset_mm"]).all() else
+              "; the gripper is not in the fixed camera's view, so it cannot be reused: calibrate at HOME"))
     return 0
 
 
@@ -137,6 +152,7 @@ def main(argv=None) -> int:
     c.add_argument("--speed", type=float, default=60.0, help="mm/s")
     c.add_argument("--out", default=None, help="calibration file (default: real.calibration_file)")
     c.add_argument("--yes", action="store_true")
+    c.add_argument("--force", action="store_true", help="calibrate even if the cameras and the arm have not moved")
     k = add("check-calibration", _cmd_check, "compare the two calibrated cameras on the same scene")
     k.add_argument("--marker-mm", type=float, default=None)
     k.add_argument("--no-board", action="store_true", help="table plane only")

@@ -47,6 +47,15 @@ sheet. For each camera it also measures the bias of the depth reading at the she
 The result is `calibration/<name>.yaml`; the printed summary lists reprojection error, the depth biases, and the
 table's height and tilt as seen through the result. Recalibrate whenever a camera or its bracket is touched.
 
+**A calibration is kept while nothing has moved.** After either procedure a reference is recorded next to the
+calibration file (`calibration/<name>.ref.npz`, `spar_real/reuse.py`). `spar-real calibrate` first compares the
+cell with it, without moving: the fixed camera's table plane (tilt <= 1 deg, distance <= 5 mm) and depth image
+(>= 85% of pixels within 2 cm, so objects moved on the table do not matter), where it sees the fingertips against
+the arm's own pose (change <= 8 mm; catches the arm or the camera moved, including a turn about the vertical), and
+the table height through the wrist camera (<= 8 mm). All pass: the calibration is kept. Anything fails or cannot
+be checked (the gripper must be in the fixed camera's view, as at HOME): it calibrates. `--force` always
+calibrates. On this cell (2026-10-30) repeated checks varied by at most 0.05 deg, 0.7 mm, 1.7 mm and 1.3 mm.
+
 `spar-real check-calibration` compares the two cameras on the same scene without the solver (same corners
 through both cameras; table plane); `--hover` moves the fingertips 5 cm above the sheet's centre for a look.
 `spar-real snapshot` saves the current observation with a 10 cm base-frame grid drawn on the table.
