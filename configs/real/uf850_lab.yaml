@@ -4,7 +4,7 @@ arm:
   ip: 192.168.1.230
   tcp_in_flange_m: [0.0, 0.0, 0.172]
   linear_speed_mm_s: 100        # the controller's reduced mode caps this at 100 mm/s
-  linear_acc_mm_s2: 500
+  linear_acc_mm_s2: 250         # 500 preceded a joint 1 'voltage insufficient' fault (2026-10-30)
   gripper_speed: 5000           # the xArm Gripper's maximum
   motion_type: 0                # straight-line moves; an impossible one fails without moving
   control_period_s: 0.1

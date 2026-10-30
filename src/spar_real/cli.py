@@ -124,7 +124,8 @@ def _cmd_run(a):
     from spar_real.runner import run_instruction, summarize
     gate = "none" if a.yes else "step" if a.step else "first"
     rec = run_instruction(_cfg(a), a.instruction, a.out, dry_run=a.dry_run, gate=gate, ask=_ask,
-                          fast_planner=not a.baseline_planner, one_pass=a.one_pass)
+                          fast_planner=not a.baseline_planner, one_pass=a.one_pass,
+                          skill=a.skill)
     print(summarize(rec))
     return 0 if a.dry_run or rec.get("claimed_success") is not False else 1
 
@@ -169,6 +170,8 @@ def main(argv=None) -> int:
     r.add_argument("--yes", action="store_true", help="do not ask before moving")
     r.add_argument("--one-pass", action="store_true",
                    help="plan once, ground every move in one image, execute the whole program without stopping")
+    r.add_argument("--skill", choices=["parcels"], default=None,
+                   help="parcels: unload stacked soft parcels from a box, layer by layer (spar_real.parcels)")
     r.add_argument("--baseline-planner", action="store_true",
                    help="ask the CLI the original way (image read with a tool, default system prompt)")
     a = ap.parse_args(argv)

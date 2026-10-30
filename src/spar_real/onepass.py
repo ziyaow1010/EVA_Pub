@@ -30,8 +30,9 @@ from spar.verification import verify_pick_place
 
 BLEND_RADIUS_M = 0.02
 SETTLE_TIMEOUT_S = 5.0
-HOME_JOINT_SPEED_RAD_S = np.radians(45)  # the reduced mode allows 90 deg/s
-HOME_JOINT_ACC_RAD_S2 = 10 * HOME_JOINT_SPEED_RAD_S
+# 45 deg/s at 450 deg/s^2 preceded a joint 1 'voltage insufficient' fault (servo code 40, 2026-10-30)
+HOME_JOINT_SPEED_RAD_S = np.radians(30)  # the reduced mode allows 90 deg/s
+HOME_JOINT_ACC_RAD_S2 = np.radians(100)
 
 
 def _at_z(T: np.ndarray, z: float) -> np.ndarray:
@@ -82,20 +83,35 @@ def settle(b, T: np.ndarray) -> float:
     return err
 
 
-def grip(b, close: bool) -> float:
-    """Close (stops on the object) or open; opening an already open gripper is skipped. Returns the gap."""
+def grip(b, close: bool, settle_s: float = 0.15, timeout_s: float = 3.0) -> float:
+    """Close (stops on the object) or open; opening an already open gripper is skipped. Returns the gap once the
+    fingers have stopped: `set_gripper_position(wait=True)` has returned before they moved (2026-10-30: a close
+    read 84.8 mm), so the gap is read until it holds still for settle_s."""
     P = b.P
     open_w = (P.gripper_open_pulse - P.gripper_closed_pulse) * P.gripper_m_per_pulse
     if not close and b.gripper_width_m() > 0.95 * open_w:
         return b.gripper_width_m()
     if not b._allowed("close gripper" if close else "open gripper", None):
         return b.gripper_width_m()
+    before = b.gripper_width_m()
     code = b.arm.set_gripper_position(P.gripper_closed_pulse if close else P.gripper_open_pulse, wait=True,
                                       speed=P.gripper_speed, timeout=P.gripper_timeout_s)
-    b._moved_at = time.monotonic()
     if code != 0 and int(b.arm.error_code or 0) != 0:
         b._after_failed_command("gripper", code)
-    return b.gripper_width_m()
+        return b.gripper_width_m()
+    t0 = time.monotonic()
+    w, still_since = b.gripper_width_m(), time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        time.sleep(0.05)
+        w2 = b.gripper_width_m()
+        moved_yet = abs(w2 - before) > 0.002 or (close and w2 < 0.9 * open_w) or (not close and w2 > 0.9 * open_w)
+        if abs(w2 - w) > 0.0002 or not moved_yet:
+            still_since = time.monotonic()
+        w = w2
+        if moved_yet and time.monotonic() - still_since >= settle_s:
+            break
+    b._moved_at = time.monotonic()
+    return w
 
 
 def joint_home(b, q_home, speed_rad_s: float, acc_rad_s2: float) -> int:
