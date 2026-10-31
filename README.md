@@ -70,7 +70,7 @@ Success differs between initial states: on the six main conditions initial state
 Long-horizon tasks are the weak spot under every perturbation; language rewrites barely affect Object and Spatial.
 
 Reasoning effort: LIBERO-PRO episodes run at effort medium. Paired reruns found no effect of the effort level
-(LIBERO-plus, 474 identical episodes: medium 424 vs high 429 successes; LIBERO-PRO, 450: medium 366 vs high 365).
+(LIBERO-plus, 474 identical episodes: medium 424 vs high 429 successes; LIBERO-PRO, 450: medium 366 vs high 365; the last 100 LIBERO-PRO episodes: medium 61 vs high 62).
 
 LIBERO-plus: the subset is `benchmarks/splits/liberoplus_stratified_2016.json` (72 of the fork's tasks drawn from each
 suite × perturbation cell, initial state 0); it is not the full 10,030-task benchmark, so the numbers are not directly
