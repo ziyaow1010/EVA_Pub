@@ -2,7 +2,9 @@
 # gripper's camera bracket ("wrist"). Camera poses are not written here: `spar-real calibrate` measures them.
 arm:
   ip: 192.168.1.230
-  tcp_in_flange_m: [0.0, 0.0, 0.172]
+  # the fingertips are 1 cm below the gripper's nominal 172 mm (measured on this unit, 2026-11-02): with 172 the
+  # grasps went 1 cm deeper than planned and a wipe scored the whiteboard
+  tcp_in_flange_m: [0.0, 0.0, 0.182]
   linear_speed_mm_s: 100        # the controller's reduced mode caps this at 100 mm/s
   linear_acc_mm_s2: 250         # 500 preceded a joint 1 'voltage insufficient' fault (2026-10-30)
   gripper_speed: 5000           # the xArm Gripper's maximum
@@ -37,5 +39,5 @@ home:
   joints_rad: [0.241217, 0.274598, -0.717082, 0.084112, -0.95331, 0.146501]
   joints_deg: [13.821, 15.733, -41.086, 4.819, -54.621, 8.394]
   flange_pose_mm_rad: [323.8905, 86.7278, 543.4429, -3.0679, -0.0259, 0.0466]
-  tcp_xyz_m: [0.3277, 0.0996, 0.372]      # fingertip TCP (flange + 172 mm)
+  tcp_xyz_m: [0.3277, 0.0996, 0.362]      # fingertip TCP (flange + 182 mm)
   gripper: 850                            # open

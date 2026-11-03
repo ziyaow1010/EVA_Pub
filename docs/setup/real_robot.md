@@ -99,6 +99,6 @@ agent's own `claimed_success`).
 
 - Gripper occupancy in `configs/robot/uf850_xarm_gripper.yaml` (used for collision checks) is estimated from
   the product drawing.
-- The fingertip height of the xArm Gripper changes slightly with its opening (parallel linkage); the TCP is the
-  nominal 172 mm.
+- The fingertip height of the xArm Gripper changes slightly with its opening (parallel linkage). The TCP is 182 mm
+  from the flange: the fingertips were found 1 cm below the nominal 172 mm (2026-11-02).
 - Skill parameters (`configs/skills/pick_place_uf850.yaml`) are first values, not tuned.

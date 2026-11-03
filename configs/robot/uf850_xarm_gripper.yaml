@@ -4,7 +4,7 @@
 name: uf850_xarm_gripper
 backend: xarm
 base_frame: base
-tcp_definition: fingertip end of the xArm Gripper, 172 mm from the flange along the tool axis (controller TCP offset is zero)
+tcp_definition: fingertip end of the xArm Gripper, 182 mm from the flange along the tool axis (nominal 172 mm; measured 1 cm lower on this unit, 2026-11-02; controller TCP offset is zero)
 gripper_max_width_m: 0.084
 workspace_bounds_m:            # TCP in the base frame; the controller also enforces its own safety boundary
   x: [0.15, 0.80]
@@ -23,9 +23,9 @@ gripper_occupancy:             # ESTIMATE: all of these
   collision_point_threshold: 8   # real depth at 640x360 has more stray points than the simulator's 256x256
 # Standard downward tool orientation: roll 180 deg (tool z down, finger closing axis = flange y).
 nominal_tool_quat_xyzw: [1.0, 0.0, 0.0, 0.0]
-# Shoulder at d1 = 364 mm; wrist centre to TCP = 90 mm (d6) + 172 mm (gripper). Arm fully stretched: 390 mm +
+# Shoulder at d1 = 364 mm; wrist centre to TCP = 90 mm (d6) + 182 mm (gripper, measured; nominal 172). Arm fully stretched: 390 mm +
 # sqrt(150^2 + 426^2) mm = 842 mm from the shoulder; 0.76 m keeps the elbow bent (same ratio as the Panda setup).
 reach:
   shoulder_xyz_m: [0.0, 0.0, 0.364]
-  tool_length_m: 0.262
+  tool_length_m: 0.272
   max_wrist_distance_m: 0.76
