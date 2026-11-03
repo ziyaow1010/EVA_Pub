@@ -14,7 +14,7 @@ open_agent:
   # one stage per round (open / carry one object / close), observed and measured before the next stage
   # (spar_real.open_real.STAGE_NOTE); false = one program for everything that remains, as in simulation
   stage_by_stage: true
-  max_rounds: 6
+  max_rounds: 15                # a structure of several pieces takes a round per piece
 perception:
   max_observation_age_s: 300
   mask_erosion_px: 2

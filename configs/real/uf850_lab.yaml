@@ -10,7 +10,7 @@ arm:
   gripper_speed: 5000           # the xArm Gripper's maximum
   motion_type: 0                # straight-line moves; an impossible one fails without moving
   control_period_s: 0.1
-  max_duration_s: 600
+  max_duration_s: 1800          # an episode's budget from enabling motion; multi-round open tasks need minutes
   # fixed-camera depth outside this base-frame box is ignored (robot pedestal, upper arm, wall, floor)
   scene_bounds_m: {x: [0.12, 1.00], y: [-0.60, 0.60], z: [-0.10, 0.45]}
   self_filter_radius_m: 0.12
