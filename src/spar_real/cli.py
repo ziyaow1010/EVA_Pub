@@ -170,8 +170,9 @@ def main(argv=None) -> int:
     r.add_argument("--yes", action="store_true", help="do not ask before moving")
     r.add_argument("--one-pass", action="store_true",
                    help="plan once, ground every move in one image, execute the whole program without stopping")
-    r.add_argument("--skill", choices=["parcels"], default=None,
-                   help="parcels: unload stacked soft parcels from a box, layer by layer (spar_real.parcels)")
+    r.add_argument("--skill", choices=["parcels", "hang_mug"], default=None,
+                   help="parcels: soft parcels between the table and a box (spar_real.parcels); "
+                        "hang_mug: hang a mug on a mug tree by its handle, in one pass (spar_real.mug_hang)")
     r.add_argument("--baseline-planner", action="store_true",
                    help="ask the CLI the original way (image read with a tool, default system prompt)")
     a = ap.parse_args(argv)

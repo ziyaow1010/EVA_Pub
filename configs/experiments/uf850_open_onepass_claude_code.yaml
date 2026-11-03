@@ -1,0 +1,28 @@
+# Real robot: the open agent in one pass: one program for everything that remains per round (stage_by_stage off),
+# as in simulation; rounds only for a retry or the final check. The staged variant is uf850_open_claude_code.yaml.
+#   spar-real run --config configs/experiments/uf850_open_onepass_claude_code.yaml "hang the cup on the mug tree"
+method_id: spar_uf850_open_onepass_claude_code
+agent:
+  planner:
+    kind: claude_code
+    model: opus
+    effort: low                 # passed on by the fast CLI planner (spar_real.planner)
+    cli_path: /home/zheyu/.local/bin/claude
+    local_work_dir: /tmp/spar_agent_io
+open_agent:
+  enabled: true
+  # one stage per round (open / carry one object / close), observed and measured before the next stage
+  # (spar_real.open_real.STAGE_NOTE); false = one program for everything that remains, as in simulation
+  stage_by_stage: false
+  max_rounds: 3
+perception:
+  max_observation_age_s: 300
+  mask_erosion_px: 2
+  ring_px: 9
+  obstacle_exclusion_px: 4
+  min_points: 40
+  grasp_depth_m: 0.025
+  finger_table_clearance_m: 0.016
+skills_config: configs/skills/pick_place_uf850.yaml
+robot_config: configs/robot/uf850_xarm_gripper.yaml
+real_config: configs/real/uf850_lab.yaml

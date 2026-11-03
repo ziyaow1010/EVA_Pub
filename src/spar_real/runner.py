@@ -72,7 +72,10 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
             backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
             backend.enable_motion()
         planner = real_planner(cfg.agent.planner, fast_planner)
-        if skill == "parcels":
+        if skill == "hang_mug":
+            from spar_real.mug_hang import MugHangAgent
+            agent = MugHangAgent(cfg, backend, planner=planner, recorder=recorder)
+        elif skill == "parcels":
             from spar_real.parcels import ParcelAgent
             agent = ParcelAgent(cfg, backend, planner=planner, recorder=recorder)
         elif one_pass:
