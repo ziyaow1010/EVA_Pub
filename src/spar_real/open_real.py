@@ -15,7 +15,8 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
 - Knowledge. The library is the open agent's plus the real cell's entries in `spar_real/knowledge/` (the same
   format: general manipulation know-how, never a task's recipe); triage picks from both.
 - One pass (`open_agent.one_pass`): the model is told it gets one answer, plans the whole task in it, the
-  program runs once and the episode ends without another model call (claim: not verified).
+  program runs once as written (grip and blocking checks are logged, never acted on; only a controller fault
+  stops it) and the episode ends without another model call (claim: not verified).
 - Measurement. Every measured point also carries `ray_at_table_m` and, for thin parts, `nearest_surface_xyz_m`
   (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own.
 """
@@ -39,7 +40,7 @@ from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
 
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
-REAL_EMPTY_GRASP_WIDTH_M = 0.0015
+REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
 
 
@@ -128,8 +129,8 @@ class RealOpenAgent(OpenAgent):
     def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,
                     params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
         """`spar.open.program.run_program` for the xArm. Returns (log, execution, closed), same log entries."""
-        # an empty xArm Gripper reads 0; a pinched mug wall or bag edge reads 2-3 mm (the simulator's 4 mm would
-        # call those empty, 2026-11-02)
+        # an empty xArm Gripper reads 0 or below; a pinched mug wall reads 2-3 mm, a squeezed cup rim 1 mm (the
+        # simulator's 4 mm, and then 1.5 mm, called those empty, 2026-11-02/03)
         b, P = robot, dict(EXEC_PARAMS, empty_grasp_width_m=REAL_EMPTY_GRASP_WIDTH_M, **(params or {}))
         ex = Execution(b, P)
         closed, log, aborted = start_closed, [], ""
@@ -178,16 +179,20 @@ class RealOpenAgent(OpenAgent):
             else:
                 entry.update(reached=True, blended=True)
             entry["gripper_during_move"] = "closed" if closed else "open"
+            # one pass runs the program as written: the checks below are logged, never acted on; only a
+            # controller fault (or a refused, out-of-workspace pose, above) stops it
+            checks = not getattr(self, "opt", {}).get("one_pass")
             if b.fault:
                 aborted = f"aborted: {b.fault}"
-            elif not ok and w.if_blocked == "abort":
+            elif not ok and w.if_blocked == "abort" and checks:
                 aborted = f"aborted: {w.name} was not reached"
             if closed and stop:
                 gap = b.gripper_width_m()
                 entry["finger_gap_on_arrival_m"] = round(float(gap), 3)
                 if holding and gap <= P["empty_grasp_width_m"]:
                     entry["lost_grip"] = True
-                    aborted = f"aborted: the grip was lost during the move to {w.name} (fingers closed on nothing)"
+                    if checks:
+                        aborted = f"aborted: the grip was lost during the move to {w.name} (fingers closed on nothing)"
             if want != closed and not aborted:
                 width = grip(b, want)
                 ex.event(w.name, "gripper", close=want, width_m=width)
@@ -197,7 +202,7 @@ class RealOpenAgent(OpenAgent):
                 holding = False
                 if closed:
                     entry["something_between_fingers"] = bool(width > P["empty_grasp_width_m"])
-                    if w.must_hold and not entry["something_between_fingers"]:
+                    if w.must_hold and not entry["something_between_fingers"] and checks:
                         aborted = f"aborted: nothing between the fingers after closing at {w.name}"
                     holding = w.must_hold and entry["something_between_fingers"]
             log.append(entry)

@@ -160,3 +160,23 @@ def test_one_pass_ends_after_the_program_without_another_model_call():
         assert RealOpenAgent._system(a, (1280, 720), 100).endswith(ONE_PASS_NOTE)
     finally:
         oa.OpenAgent._system = orig
+
+
+def test_one_pass_runs_the_whole_program_even_when_a_check_fails():
+    arm = FakeArm()  # nothing ends up between the fingers: every must_hold check fails
+    a = agent(arm)
+    a.opt = {"one_pass": True}
+    log, _, _ = a.run_program(a.robot, program())
+    assert log[2]["something_between_fingers"] is False and not any("skipped" in e for e in log)
+    assert [e.get("gripper_now") for e in log if "gripper_now" in e] == ["closed", "open"]  # it still releases
+    a.opt = {}
+    log, _, _ = a.run_program(a.robot, program())
+    assert all("skipped" in e for e in log[3:])  # the staged / multi-round mode still acts on the check
+
+
+def test_a_squeezed_rim_still_counts_as_held():
+    arm = FakeArm()
+    arm.holding_pulse = 10  # 1 mm between the fingers
+    a = agent(arm)
+    log, _, _ = a.run_program(a.robot, program())
+    assert log[2]["something_between_fingers"] is True and not any("skipped" in e for e in log)
