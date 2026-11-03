@@ -57,7 +57,7 @@ def test_release_leaves_straight_up():
 
 
 def test_a_thin_part_is_measured_on_its_own_layer_not_the_background():
-    from spar_real.hang import foreground_point
+    from spar_real.measure import foreground_point
     pb = np.zeros((40, 40, 3))
     pb[..., 0] = 0.40
     pb[..., 2] = 0.0                     # table behind, 1 m from the camera at x = 1.4

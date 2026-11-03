@@ -72,7 +72,10 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
             backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
             backend.enable_motion()
         planner = real_planner(cfg.agent.planner, fast_planner)
-        if skill == "wipe":
+        if skill == "pour":
+            from spar_real.pour import PourAgent
+            agent = PourAgent(cfg, backend, planner=planner, recorder=recorder)
+        elif skill == "wipe":
             from spar_real.wipe import WipeAgent
             agent = WipeAgent(cfg, backend, planner=planner, recorder=recorder)
         elif skill == "hang":

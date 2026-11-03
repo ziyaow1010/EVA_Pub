@@ -12,21 +12,44 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
 - Robot. A 6-joint UFACTORY 850; the prompt's robot description is adjusted.
 - Return to the start pose after each round is a joint move to the start joints (a straight line can arrive with
   the wrist turned over); the gripper keeps its state, as in simulation.
+- Knowledge. The library is the open agent's plus the real cell's entries in `spar_real/knowledge/` (the same
+  format: general manipulation know-how, never a task's recipe); triage picks from both.
+- Measurement. Every measured point also carries `ray_at_table_m` and, for thin parts, `nearest_surface_xyz_m`
+  (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own.
 """
 from __future__ import annotations
 
 import time
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
 import spar.open.agent as open_agent
+import spar.open.knowledge as open_knowledge
 from spar.backends.xarm import T_to_pose_mm
 from spar.geometry import invert_T, make_T
 from spar.open import OpenAgent
 from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
 from spar.skills.base import Execution
+from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
+
+REAL_LIB_DIR = Path(__file__).parent / "knowledge"
+REAL_EMPTY_GRASP_WIDTH_M = 0.0015
+_OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
+
+
+@lru_cache(maxsize=1)
+def real_library() -> Dict[str, open_knowledge.Entry]:
+    """The open agent's knowledge library plus the real cell's entries (same ids are not allowed)."""
+    lib = dict(_OPEN_LIBRARY())
+    for path in sorted(REAL_LIB_DIR.glob("*.md")):
+        if path.stem in lib:
+            raise ValueError(f"real knowledge entry {path.stem} would replace the open agent's own")
+        lib[path.stem] = open_knowledge._parse(path)
+    return lib
 
 ROBOT_NOTE = (
     "THIS ROBOT\n"
@@ -35,7 +58,10 @@ ROBOT_NOTE = (
     "position_m and stops there: give the expected stop as accurately as you can, and do not plan to press a part "
     "hard against its end stop. Pushing into something rigid trips the arm's collision protection, which stops "
     "the whole task. Transit waypoints with precision 'coarse' are blended into the next one (the arm does not "
-    "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts."
+    "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts. The fingertips (the tool point) "
+    "are 18.2 cm below the flange. Every measured point also carries ray_at_table_m (where the camera ray "
+    "through it meets the table) and, on thin parts, nearest_surface_xyz_m: glass and thin dark parts have no "
+    "reliable depth of their own."
 )
 
 
@@ -53,13 +79,18 @@ class RealOpenAgent(OpenAgent):
 
     def run(self, instruction: str, task_id: str = "", prompts=None) -> Dict[str, Any]:
         self.q_home = list(self.robot.arm.get_servo_angle(is_radian=True)[1][:6])
-        # OpenAgent.run calls the module-level run_program; on this cell it is this class's runner
-        saved = open_agent.run_program
-        open_agent.run_program = self.run_program
+        # OpenAgent.run reaches these through module-level names; on this cell, for the length of the run: this
+        # class's runner, the measurement with its extras, and the library with the real cell's entries
+        swaps = [(open_agent, "run_program", self.run_program), (open_agent, "measure_point", real_measure_point),
+                 (open_agent, "load_library", real_library), (open_knowledge, "load_library", real_library)]
+        saved = [(m, n, getattr(m, n)) for m, n, _ in swaps]
+        for m, n, f in swaps:
+            setattr(m, n, f)
         try:
             return super().run(instruction, task_id, prompts)
         finally:
-            open_agent.run_program = saved
+            for m, n, f in saved:
+                setattr(m, n, f)
 
     def _system(self, grid, steps_left) -> str:
         text = super()._system(grid, steps_left).replace("The robot is a 7-joint arm", "The robot is a 6-joint arm")
@@ -72,7 +103,9 @@ class RealOpenAgent(OpenAgent):
     def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,
                     params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
         """`spar.open.program.run_program` for the xArm. Returns (log, execution, closed), same log entries."""
-        b, P = robot, dict(EXEC_PARAMS, **(params or {}))
+        # an empty xArm Gripper reads 0; a pinched mug wall or bag edge reads 2-3 mm (the simulator's 4 mm would
+        # call those empty, 2026-11-02)
+        b, P = robot, dict(EXEC_PARAMS, empty_grasp_width_m=REAL_EMPTY_GRASP_WIDTH_M, **(params or {}))
         ex = Execution(b, P)
         closed, log, aborted = start_closed, [], ""
         holding = False

@@ -30,6 +30,7 @@ from spar.perception.scene import estimate_table_z
 from spar.planning.vlm import encode_png_b64
 from spar_real.onepass import (HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, OnePassAgent, grip, joint_home,
                                settle)
+from spar_real.measure import foreground_point
 from spar_real.parcels import local_surface, pixel_on_table
 
 PARAMS = {"grasp_depth_m": 0.02,           # fingertips below the surface at the grasp point
@@ -143,23 +144,6 @@ def point_problems(pts: Dict[str, np.ndarray], P: Dict[str, Any]) -> List[str]:
     if loop > P["max_loop_from_grasp_m"]:
         out.append(f"loop_outer is {100 * loop:.0f} cm from grasp: mark it on the loop itself.")
     return out
-
-
-def foreground_point(pb: np.ndarray, cam_xyz: np.ndarray, uv, half: int = 4, layer_m: float = 0.015
-                     ) -> Optional[np.ndarray]:
-    """The surface point at a pixel on a thin part (a handle, a peg): of the points in a (2*half+1)^2 window, only
-    those within layer_m of the one nearest the camera, so the background behind the part does not pull the
-    point away (a 5x5 median put a handle 3.5 cm too low, 2026-11-02)."""
-    h, w = pb.shape[:2]
-    u, v = int(round(uv[0])), int(round(uv[1]))
-    if not (0 <= u < w and 0 <= v < h):
-        return None
-    win = pb[max(v - half, 0):v + half + 1, max(u - half, 0):u + half + 1].reshape(-1, 3)
-    win = win[np.isfinite(win).all(1)]
-    if not len(win):
-        return None
-    r = np.linalg.norm(win - cam_xyz, axis=1)
-    return np.median(win[r <= r.min() + layer_m], axis=0)
 
 
 class HangAgent(OnePassAgent):

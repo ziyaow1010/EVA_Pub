@@ -78,3 +78,68 @@ def test_prompt_describes_this_robot(monkeypatch):
     assert "6-joint" in text and "7-joint" not in text and text.endswith(ROBOT_NOTE)
     a.opt = {"stage_by_stage": True}
     assert RealOpenAgent._system(a, (1280, 720), 100).endswith(STAGE_NOTE)
+
+
+def test_the_real_cells_knowledge_joins_the_library_during_a_run():
+    import spar.open.agent as oa
+    import spar.open.knowledge as ok
+    from spar_real.open_real import real_library
+    real_library.cache_clear()  # the first call may come during a run, with the module's name swapped
+    seen = {}
+
+    a = RealOpenAgent.__new__(RealOpenAgent)
+    a.robot = type("R", (), {"arm": type("A", (), {"get_servo_angle": staticmethod(lambda **k: (0, [0.0] * 7))})()})()
+
+    def fake_run(self, *args):
+        seen["catalog"] = ok.catalog()
+        seen["enum"] = oa.step_schema(True)["properties"]["request_knowledge"]["items"]["enum"]
+        seen["measure"] = oa.measure_point
+        seen["lib"] = ok.load_library()
+        return {}
+
+    import spar.open as so
+    orig = so.OpenAgent.run
+    so.OpenAgent.run = fake_run
+    try:
+        a.run("pour")
+    finally:
+        so.OpenAgent.run = orig
+    lib = seen["lib"]
+    assert {"pouring", "hanging_by_a_loop", "held_object_points", "thin_or_transparent"} <= set(lib)
+    assert set(ok.load_library()) < set(lib)  # the open agent's own entries are all there, unchanged
+    assert all(e.title and e.use_when and e.body for e in lib.values())
+    assert "pouring:" in seen["catalog"] and "pouring" in seen["enum"]
+    assert seen["measure"].__name__ == "real_measure_point"
+    assert oa.measure_point.__name__ == "measure_point" and "pouring" not in ok.load_library()  # restored
+
+
+def test_measurement_extras_locate_glass_on_the_table_and_thin_parts_in_front():
+    from types import SimpleNamespace
+    from spar.geometry import make_T
+    from spar.types import CameraIntrinsics
+    from spar_real.measure import real_measure_point
+    import spar_real.measure as M
+    K = CameraIntrinsics(fx=300.0, fy=300.0, cx=31.5, cy=23.5, width=64, height=48)
+    R = np.column_stack([[0, -1, 0], [0, 0, -1], [-1, 0, 0]]).astype(float)
+    cam = SimpleNamespace(rgb_intrinsics=K, depth_intrinsics=K, T_base_camera=make_T(R, [1.4, 0.0, 0.0]))
+    obs = SimpleNamespace(cameras={"side": cam})
+    pb = np.full((48, 64, 3), np.nan)
+    pb[:, :] = [0.40, 0.0, 0.0]          # a wall 1 m away
+    pb[20:28, 28:36] = [0.43, 0.0, 0.0]  # a thin part 3 cm in front of it
+    M.measure_point = lambda *a, **k: {"xyz_m": [0.40, 0.0, 0.0]}
+    M._base_points_image = lambda c: pb
+    try:
+        out = real_measure_point(obs, (31.5, 23.5), -0.1)
+    finally:
+        import importlib
+        importlib.reload(M)
+    assert np.allclose(out["nearest_surface_xyz_m"], [0.43, 0.0, 0.0])
+    assert "ray_at_table_m" not in out  # this ray runs level with the camera: it never meets the table below
+
+
+def test_a_pinched_thin_wall_counts_as_held():
+    arm = FakeArm()
+    arm.holding_pulse = 30  # 3 mm between the fingers
+    a = agent(arm)
+    log, _, closed = a.run_program(a.robot, program())
+    assert log[2]["something_between_fingers"] is True and not any("skipped" in e for e in log)
