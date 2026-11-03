@@ -74,3 +74,10 @@ def test_pixel_rays_land_on_the_table_plane():
     cam = SimpleNamespace(rgb_intrinsics=K, T_base_camera=make_T(np.diag([1.0, -1.0, -1.0]), [0.4, 0.0, 1.0]))
     assert np.allclose(pixel_on_table(cam, (320, 180), 0.0), [0.4, 0.0])
     assert np.allclose(pixel_on_table(cam, (420, 180), 0.0), [0.6, 0.0])
+
+
+def test_one_pass_asks_for_every_parcel_and_runs_one_round():
+    from spar_real.parcels import ParcelAgent, ONE_PASS_NOTE, SYSTEM
+    assert "EVERY parcel" in ONE_PASS_NOTE and "At most {max_per_round}" in SYSTEM
+    a = ParcelAgent.__new__(ParcelAgent)
+    assert a.one_pass is False and a.act_on_checks is True

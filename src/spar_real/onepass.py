@@ -131,6 +131,7 @@ class OnePassAgent(SparAgent):
     """`run()` as described in the module docstring; everything else (planner set-up, grounding) as SparAgent."""
 
     blend_radius_m = BLEND_RADIUS_M
+    act_on_checks = True  # False: an empty grasp is only logged; the program runs on as written
 
     def run(self, instruction: str, task_id: str = "", prompts=None) -> Dict[str, Any]:
         t0 = time.monotonic()
@@ -291,8 +292,9 @@ class OnePassAgent(SparAgent):
                     held[step] = width > moves[k]["empty_grasp_width_m"]
                     if not held[step]:
                         ev(kind="check", name="empty_grasp", step=step)
-                        self._grip(False)
-                        skip = k
+                        if self.act_on_checks:
+                            self._grip(False)
+                            skip = k
                 continue
             T, stop = rest
             if skip is not None and k == skip and name == "retreat":

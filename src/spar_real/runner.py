@@ -76,6 +76,7 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
         if skill == "parcels":
             from spar_real.parcels import ParcelAgent
             agent = ParcelAgent(cfg, backend, planner=planner, recorder=recorder)
+            agent.one_pass = one_pass  # --one-pass: one look, every parcel in one program, no looking again
         elif one_pass:
             from spar_real.onepass import OnePassAgent
             agent = OnePassAgent(cfg, backend, planner=planner, recorder=recorder)

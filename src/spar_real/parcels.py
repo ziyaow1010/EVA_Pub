@@ -69,6 +69,12 @@ SYSTEM = (
     "Be brief."
 )
 
+ONE_PASS_NOTE = (
+    "ONE PASS: you get one answer and the robot runs it once; nothing is looked at again. Put EVERY parcel still "
+    "to be moved into parcels_to_pick, in an order where taking one does not pull or bury the next (uncovered "
+    "ones first, the ones underneath after them, assuming the ones above are gone by then)."
+)
+
 _PT = {"type": "array", "items": {"type": "number"}}
 SCHEMA = {
     "type": "object",
@@ -153,6 +159,8 @@ class ParcelAgent(OnePassAgent):
     """The parcel skill; execution, home and gripper handling are OnePassAgent's."""
 
     params = PARAMS
+    one_pass = False  # True: one look, one answer with every parcel, one program, end (no looking again,
+                      # no empty-grasp skipping); the claim is then 'not verified'
 
     def run(self, instruction: str, task_id: str = "", prompts=None) -> Dict[str, Any]:
         P = self.params
@@ -166,7 +174,9 @@ class ParcelAgent(OnePassAgent):
         used: List[np.ndarray] = []  # set-down places taken so far
         idle = 0
         last: Optional[str] = None
-        rounds = P["max_rounds"] if self.robot._motion_enabled else 1  # a dry run plans one round
+        rounds = P["max_rounds"] if self.robot._motion_enabled and not self.one_pass else 1  # a dry run plans one
+        per_round = 99 if self.one_pass else P["max_per_round"]
+        self.act_on_checks = not self.one_pass
         for n in range(rounds):
             rnd: Dict[str, Any] = {"round": n}
             tr["rounds"].append(rnd)
@@ -180,9 +190,10 @@ class ParcelAgent(OnePassAgent):
             if last:
                 text += f"\n\nLast round: {last}"
             t = time.monotonic()
-            data, usage = self.planner._ask(SYSTEM.format(w=img.shape[1], h=img.shape[0],
-                                                          max_per_round=P["max_per_round"]),
-                                            [encode_png_b64(img)], text, SCHEMA)
+            system = SYSTEM.format(w=img.shape[1], h=img.shape[0], max_per_round=per_round)
+            if self.one_pass:
+                system += "\n\n" + ONE_PASS_NOTE
+            data, usage = self.planner._ask(system, [encode_png_b64(img)], text, SCHEMA)
             tr["timing_s"][f"plan_r{n}"] = time.monotonic() - t
             self._add_usage(tr, usage)
             rnd["answer"] = data
@@ -199,7 +210,7 @@ class ParcelAgent(OnePassAgent):
             if place_xy is None:  # the box is clear plastic: its floor may give no depth; the table plane does
                 return self._done(tr, t0, False, "depth_or_transform_error", "place_point is not on the table")
             moves, marks, refused = [], {}, []
-            for p in data["parcels_to_pick"][: P["max_per_round"]]:
+            for p in data["parcels_to_pick"][:per_round]:
                 step = {"step": len(tr["steps"]), "round": n, "pick": p["id"], "place": dest,
                         "attempts": [], "claimed_success": None,
                         "failure_category": None}
@@ -252,6 +263,8 @@ class ParcelAgent(OnePassAgent):
                     + (f"; stopped: {aborted}" if aborted else "") + ". Parcels may have shifted.")
             if self.robot.fault:
                 return self._done(tr, t0, False, "unreachable_or_collision", aborted or self.robot.fault)
+            if self.one_pass:  # ran once; not looked at again
+                return self._done(tr, t0, None, None, "one pass: ran once, not checked")
         return self._done(tr, t0, False, "timeout", f"not done after {rounds} rounds")
 
     # --------------------------------------------------------------------------------------------- geometry

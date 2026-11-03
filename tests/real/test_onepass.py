@@ -102,3 +102,14 @@ def test_a_closed_gripper_is_opened_before_the_first_descent():
     first_grip = next(i for i, c in enumerate(arm.calls) if c[0] == "set_gripper_position")
     first_move = next(i for i, c in enumerate(arm.calls) if c[0] == "set_position")
     assert first_grip < first_move and arm.calls[first_grip][1] == 850
+
+
+def test_without_acting_on_checks_an_empty_grasp_does_not_skip_the_move():
+    arm = FakeArm()  # nothing between the fingers
+    arm.get_is_moving = lambda: False
+    a = agent(arm)
+    a.act_on_checks = False
+    m = moves(1)
+    events, held, aborted = a._execute(build_program(m, T(0.33, 0.1, 0.37)), m)
+    names = [e["name"] for e in events]
+    assert held == {0: False} and "empty_grasp" in names and "carry" in names and "lower" in names

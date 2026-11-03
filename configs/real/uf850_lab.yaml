@@ -7,7 +7,7 @@ arm:
   # linkage pushes them down as they close). Grasps happen near closed, so 190 mm: 0.8 cm high when open, 0.2 cm
   # low when closed. (172 made every grasp 1-2 cm too deep and a wipe scored the whiteboard.)
   tcp_in_flange_m: [0.0, 0.0, 0.190]
-  linear_speed_mm_s: 100        # the controller's reduced mode caps this at 100 mm/s
+  linear_speed_mm_s: 200        # the controller's reduced mode (100 mm/s cap) was switched off 2026-11-03
   linear_acc_mm_s2: 250         # 500 preceded a joint 1 'voltage insufficient' fault (2026-10-30)
   gripper_speed: 5000           # the xArm Gripper's maximum
   motion_type: 0                # straight-line moves; an impossible one fails without moving
