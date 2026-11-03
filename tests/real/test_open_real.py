@@ -143,3 +143,20 @@ def test_a_pinched_thin_wall_counts_as_held():
     a = agent(arm)
     log, _, closed = a.run_program(a.robot, program())
     assert log[2]["something_between_fingers"] is True and not any("skipped" in e for e in log)
+
+
+def test_one_pass_ends_after_the_program_without_another_model_call():
+    a = RealOpenAgent.__new__(RealOpenAgent)
+    a.opt = {"one_pass": True}
+    tr = {}
+    step, program = a._plan_round("x", None, None, {"step": {}}, {"round": 1}, tr)
+    assert step["task_done"] and program is None and tr["one_pass_ended"]
+    a.opt = {"one_pass": True, "stage_by_stage": False}
+    import spar.open.agent as oa
+    orig = oa.OpenAgent._system
+    oa.OpenAgent._system = lambda self, g, s: "The robot is a 7-joint arm."
+    try:
+        from spar_real.open_real import ONE_PASS_NOTE
+        assert RealOpenAgent._system(a, (1280, 720), 100).endswith(ONE_PASS_NOTE)
+    finally:
+        oa.OpenAgent._system = orig

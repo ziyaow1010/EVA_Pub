@@ -14,6 +14,8 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
   the wrist turned over); the gripper keeps its state, as in simulation.
 - Knowledge. The library is the open agent's plus the real cell's entries in `spar_real/knowledge/` (the same
   format: general manipulation know-how, never a task's recipe); triage picks from both.
+- One pass (`open_agent.one_pass`): the model is told it gets one answer, plans the whole task in it, the
+  program runs once and the episode ends without another model call (claim: not verified).
 - Measurement. Every measured point also carries `ray_at_table_m` and, for thin parts, `nearest_surface_xyz_m`
   (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own.
 """
@@ -74,6 +76,15 @@ STAGE_NOTE = (
 )
 
 
+ONE_PASS_NOTE = (
+    "ONE PASS\n"
+    "You get one answer and the robot runs it once; nothing is looked at or planned again afterwards. Write the "
+    "complete program for the whole task now: every object and every step the instruction names, in order. Use "
+    "the object table, the image and the knowledge; ask for measurements only if a number the program cannot do "
+    "without is missing."
+)
+
+
 class RealOpenAgent(OpenAgent):
     blend_radius_m = BLEND_RADIUS_M
 
@@ -87,17 +98,31 @@ class RealOpenAgent(OpenAgent):
         for m, n, f in swaps:
             setattr(m, n, f)
         try:
-            return super().run(instruction, task_id, prompts)
+            tr = super().run(instruction, task_id, prompts)
         finally:
             for m, n, f in saved:
                 setattr(m, n, f)
+        if tr.get("one_pass_ended"):  # it ran once and was not looked at again: no claim either way
+            tr["claimed_success"], tr["failure_category"] = None, None
+        return tr
 
     def _system(self, grid, steps_left) -> str:
         text = super()._system(grid, steps_left).replace("The robot is a 7-joint arm", "The robot is a 6-joint arm")
         text += "\n\n" + ROBOT_NOTE
         if self.opt.get("stage_by_stage"):  # observe and check after every stage instead of one program for all
             text += "\n\n" + STAGE_NOTE
+        if self.opt.get("one_pass"):  # plan once, run once, end
+            text += "\n\n" + ONE_PASS_NOTE
         return text
+
+    def _plan_round(self, instruction, obs, view, prev, rnd, tr):
+        """One pass: after the program has run, the episode ends without another model call (the round's
+        observation is still recorded); the claim is then 'not verified'."""
+        if self.opt.get("one_pass") and prev is not None:
+            tr["one_pass_ended"] = True
+            return {"task_done": True, "status": "ok", "assessment": "one pass: ran once, not checked",
+                    "measure": [], "waypoints": []}, None
+        return super()._plan_round(instruction, obs, view, prev, rnd, tr)
 
     # ----------------------------------------------------------------------------------------------- execution
     def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,

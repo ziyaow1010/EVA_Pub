@@ -1,5 +1,5 @@
-# Real robot: the open agent in one pass: one program for everything that remains per round (stage_by_stage off),
-# as in simulation; rounds only for a retry or the final check. The staged variant is uf850_open_claude_code.yaml.
+# Real robot: the open agent in one pass: one model answer with the whole program, run once, then the episode
+# ends (no review, no further rounds). The staged, multi-round variant is uf850_open_claude_code.yaml.
 #   spar-real run --config configs/experiments/uf850_open_onepass_claude_code.yaml "hang the cup on the mug tree"
 method_id: spar_uf850_open_onepass_claude_code
 agent:
@@ -14,7 +14,9 @@ open_agent:
   # one stage per round (open / carry one object / close), observed and measured before the next stage
   # (spar_real.open_real.STAGE_NOTE); false = one program for everything that remains, as in simulation
   stage_by_stage: false
-  max_rounds: 3
+  # plan once, run once, end: no review call and no further rounds (spar_real.open_real.ONE_PASS_NOTE)
+  one_pass: true
+  max_rounds: 1
   # one program for everything: several objects at five or six waypoints each (the simulator's default is 24)
   max_waypoints: 60
 perception:
