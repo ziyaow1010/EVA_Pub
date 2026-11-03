@@ -89,3 +89,16 @@ def test_controller_error_aborts_the_program():
     arm.fail_next_move = 31  # collision: latches a fault
     events, held, aborted = a._execute(prog, m)
     assert aborted and a.robot.fault and len([c for c in arm.calls if c[0] == "set_position"]) == 1
+
+
+def test_a_closed_gripper_is_opened_before_the_first_descent():
+    arm = FakeArm()
+    arm.gripper = 0  # left closed by a previous run
+    arm.holding_pulse = 300
+    arm.get_is_moving = lambda: False
+    a = agent(arm)
+    m = moves(1)
+    a._execute(build_program(m, T(0.33, 0.1, 0.37)), m)
+    first_grip = next(i for i, c in enumerate(arm.calls) if c[0] == "set_gripper_position")
+    first_move = next(i for i, c in enumerate(arm.calls) if c[0] == "set_position")
+    assert first_grip < first_move and arm.calls[first_grip][1] == 850

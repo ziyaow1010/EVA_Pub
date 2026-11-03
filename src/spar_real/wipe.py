@@ -221,6 +221,8 @@ class WipeAgent(OnePassAgent):
     def _run(self, prog, held) -> Tuple[List[Dict[str, Any]], bool]:
         b = self.robot
         log = []
+        if not held.get("grasped"):
+            grip(b, False)  # open before the first descent (skipped when already open)
         for name, T, action in prog:
             e = self._move(name, T, bool(held.get("grasped")))
             log.append(e)

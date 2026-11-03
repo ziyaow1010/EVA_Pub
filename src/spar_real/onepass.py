@@ -276,6 +276,7 @@ class OnePassAgent(SparAgent):
         events: List[Dict[str, Any]] = []
         held: Dict[int, bool] = {}
         skip: Optional[int] = None  # a step whose grasp came up empty: its remaining waypoints are left out
+        grip(b, False)  # open before the first descent (skipped when already open)
         ev = lambda **kw: events.append({"t_s": round(time.monotonic() - t0, 3), **kw})  # noqa: E731
 
         for kind, name, k, *rest in prog:
