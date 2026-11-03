@@ -72,16 +72,8 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
             backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
             backend.enable_motion()
         planner = real_planner(cfg.agent.planner, fast_planner)
-        if skill == "pour":
-            from spar_real.pour import PourAgent
-            agent = PourAgent(cfg, backend, planner=planner, recorder=recorder)
-        elif skill == "wipe":
-            from spar_real.wipe import WipeAgent
-            agent = WipeAgent(cfg, backend, planner=planner, recorder=recorder)
-        elif skill == "hang":
-            from spar_real.hang import HangAgent
-            agent = HangAgent(cfg, backend, planner=planner, recorder=recorder)
-        elif skill == "parcels":
+        # the one task-specific skill kept; everything else is the open agent with the real cell's knowledge
+        if skill == "parcels":
             from spar_real.parcels import ParcelAgent
             agent = ParcelAgent(cfg, backend, planner=planner, recorder=recorder)
         elif one_pass:

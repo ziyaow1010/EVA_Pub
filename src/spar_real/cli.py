@@ -170,11 +170,10 @@ def main(argv=None) -> int:
     r.add_argument("--yes", action="store_true", help="do not ask before moving")
     r.add_argument("--one-pass", action="store_true",
                    help="plan once, ground every move in one image, execute the whole program without stopping")
-    r.add_argument("--skill", choices=["parcels", "hang", "wipe", "pour"], default=None,
-                   help="parcels: soft parcels between the table and a box (spar_real.parcels); "
-                        "hang: hang an object on a hook or peg by a loop on it, in one pass (spar_real.hang); "
-                        "wipe: wipe a region of a flat surface with a hand-held tool (spar_real.wipe); "
-                        "pour: pour from one container into another (spar_real.pour)")
+    r.add_argument("--skill", choices=["parcels"], default=None,
+                   help="parcels: soft parcels between the table and a box (spar_real.parcels). Other tasks "
+                        "(hanging, wiping, pouring, ...) run on the open agent with the real cell's knowledge: "
+                        "--config configs/experiments/uf850_open_claude_code.yaml")
     r.add_argument("--baseline-planner", action="store_true",
                    help="ask the CLI the original way (image read with a tool, default system prompt)")
     a = ap.parse_args(argv)
