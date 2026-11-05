@@ -6,6 +6,9 @@ starts the episode, shows the cameras while it runs with a stop button, asks to 
 "first"), and shows the judge's verdict, which the person can correct at any time. The person's verdict is asked for
 only when the experiment needs it (label: human, or the judge gave none).
 
+End of a round (review_before_update): the round's episodes with what the judge's model decided (verdict, end,
+failure note, perhaps void), each editable, before the person lets the arms update from them.
+
 Review: every episode with its images before and after, the recorded frames with the agent's motions on a timeline,
 the moment the task was done or lost (t_end), and the verdicts; corrections are appended to results.jsonl.
 
@@ -32,7 +35,7 @@ PAGE = Path(__file__).with_name("web_page.html")
 ROW_FIELDS = ("round", "arm", "method", "task", "trial", "split", "instruction", "success", "human_success",
               "judge_success", "judge_confidence", "judge_reason", "judge_scene_changed", "judge_error",
               "claimed_success", "failure_category", "time_s", "t_end", "t_end_by", "label_note", "failure_note",
-              "failure_moment_s", "setup_check", "void_hint", "stopped_by_operator", "stop_t", "before_image",
+              "failure_moment_s", "failure_note_by", "setup_check", "void_hint", "void_hint_dismissed", "stopped_by_operator", "stop_t", "before_image",
               "after_images", "recording", "backend_fault", "ts", "corrected_ts")
 
 
@@ -264,11 +267,19 @@ class App:
             return f"round must be 0..{self.exp.rounds - 1}"
 
         def work():
-            self.op.set(phase="starting", round=r, last=None, error=None)
+            from spar_rsi.loop import round_complete
+            self.op.set(phase="starting", round=r, last=None, error=None, updates=None)
+            gate = self.exp.review_before_update
             try:
                 res = run_round(self.exp, r, self.cell, self.op, arms=arms, out=self.op.log, judge=self.judge,
-                                ask=self.ask)
-                self.op.set(phase="done", updates={a: bool(v) for a, v in res["updates"].items()})
+                                ask=self.ask, evolve=not gate)
+                waiting = [a.id for a in self.exp.arms if a.method != "none" and a.runs_in(r)
+                           and r + 1 < self.exp.rounds and round_complete(self.exp, self.paths, a.id, r)
+                           and not self.paths.state(a.id, r + 1).exists()]
+                if gate and waiting:
+                    self.op.set(phase="round_review", review_round=r, waiting=waiting)
+                else:
+                    self.op.set(phase="done", updates={a: bool(v) for a, v in res["updates"].items()})
             except Exception as e:
                 self.op.log("".join(traceback.format_exception_only(type(e), e)).strip()[:400])
                 self.op.set(phase="error", error=repr(e)[:400])
@@ -336,6 +347,8 @@ class App:
                 return
 
             def change(x):
+                if x.get("failure_note_by") == "person":
+                    return None
                 x.update(failure_note=d["what_went_wrong"], failure_moment_s=d["moment_s"])
                 if x.get("t_end_by") != "person" and d["moment_s"] is not None:
                     x.update(t_end=d["moment_s"], t_end_by="auto")
@@ -414,6 +427,9 @@ def make_handler(app: App):
                     return self._json([row_summary(x) for x in rows])
                 if u.path == "/api/frames":
                     return self._json(app.frames(q.get("rec", [""])[0]))
+                if u.path == "/api/curve":
+                    from spar_rsi.report import curve
+                    return self._json(curve(app.exp))
                 if u.path == "/api/report":
                     from spar_rsi.report import failures, markdown
                     text = markdown(app.exp) + "\n## Failures\n" + failures(app.exp)
@@ -480,15 +496,30 @@ def act(app: App, b: Dict[str, Any]) -> Dict[str, Any]:
         op.log(f"{a}: {msg}")
         return {"result": msg}
     if a == "correct":
-        changes = {k: b[k] for k in ("human_success", "label_note", "t_end", "void") if k in b}
+        changes = {k: b[k] for k in ("human_success", "label_note", "t_end", "void", "failure_note",
+                                     "void_hint_dismissed") if k in b}
+        if "t_end" in changes and changes["t_end"] not in (None, ""):
+            changes["t_end"] = round(float(changes["t_end"]), 2)
+        elif "t_end" in changes:
+            changes["t_end"] = None
         row = correct(app.exp, b["round"], b["arm"], b["task"], b["trial"], **changes)
+        if (row.get("success") is False and not row.get("failure_note") and row.get("recording")
+                and not changes.get("void") and (app.exp.judge or app.judge)):
+            app.describe(list(key(row)))  # a verdict turned to "not done": the judge's model says what went wrong
         if op.state.get("last") and op.state["last"]["key"] == list(key(row)):
             op.set(last=row_summary(row))
         return {"result": "void" if changes.get("void") else row_summary(row)}
     if a == "update":
         if app.busy():
             return {"error": "a round is running"}
-        return {"result": app.update(int(b["round"]))}
+        res = app.update(int(b["round"]))
+        if op.state["phase"] == "round_review":
+            op.set(phase="done", updates=res)
+        return {"result": res}
+    if a == "skip_update":
+        if op.state["phase"] == "round_review":
+            op.set(phase="done", updates={})
+        return {"result": "ok"}
     return {"error": f"unknown action {a!r}"}
 
 

@@ -51,7 +51,7 @@ class Arm:
     one_pass: bool = False      # spar-real run --one-pass (the pick-and-place one-pass agent)
     label: Optional[str] = None  # overrides the experiment's label for this arm's updates (e.g. a "self" ablation)
     reviewer: Dict[str, Any] = field(default_factory=dict)  # this arm's review settings, over the experiment's
-    rounds: Optional[List[int]] = None  # the rounds the arm runs in (default: all), e.g. [0, 3] for a fixed baseline
+    rounds: Any = None  # the rounds the arm runs in (default: all), e.g. [0, 3], or "full" (the experiment's full rounds)
     control: Optional[str] = None  # the "none" arm it is compared with (default: the one with the same config+planner)
 
     def runs_in(self, r: int) -> bool:
@@ -66,6 +66,11 @@ class Experiment:
     arms: List[Arm]
     rounds: int = 4             # round 0 runs every arm with an empty state
     trials_per_task: int = 1
+    # Small rounds, more of them: a round runs this many of the tasks learned from (in turn, so each comes back every
+    # few rounds), except the full rounds, which run every task, the held-out ones too. None: every round is full.
+    tasks_per_round: Optional[int] = None
+    full_rounds: Optional[List[int]] = None  # default with tasks_per_round: the last round
+    review_before_update: bool = True  # spar-rsi web: the person looks the round over before the arms update
     label: str = "human"        # what the updates learn from: the person's verdict, the VLM judge's ("judge"), or the
                                 # agent's own claim ("self")
     seed: int = 0
@@ -85,6 +90,24 @@ class Experiment:
 
     def limit(self, key: str):
         return self.limits.get(key, DEFAULT_LIMITS[key])
+
+    def full(self) -> List[int]:
+        """The rounds that run every task."""
+        if self.tasks_per_round is None:
+            return list(range(self.rounds))
+        return sorted(self.full_rounds) if self.full_rounds is not None else [self.rounds - 1]
+
+    def tasks_in(self, r: int) -> List[Task]:
+        """The tasks of round r: every task in a full round; otherwise `tasks_per_round` of the tasks learned from,
+        taken in turn from a fixed shuffled order, so that each comes back every few rounds."""
+        if r in self.full():
+            return list(self.tasks)
+        learn = [t for t in self.tasks if t.split == "evolve"]
+        random.Random(f"{self.seed}-tasks").shuffle(learn)
+        k = min(self.tasks_per_round, len(learn))
+        start = k * sum(1 for q in range(r) if q not in self.full())
+        picked = {learn[(start + i) % len(learn)].id for i in range(k)}
+        return [t for t in self.tasks if t.id in picked]
 
     def control_of(self, aid: str) -> Optional[str]:
         """The arm without updates that `aid` is compared with: its `control`, else the first "none" arm with the same
@@ -129,6 +152,8 @@ class Experiment:
                 raise ExperimentError(f"arm {a.id}: label must be one of {LABELS}")
             if not Path(a.config).exists():
                 raise ExperimentError(f"arm {a.id}: config {a.config} not found (paths are relative to the repo root)")
+            if a.rounds == "full":
+                a.rounds = self.full()
             if a.rounds is not None and (not a.rounds or any(not 0 <= int(r) < self.rounds for r in a.rounds)):
                 raise ExperimentError(f"arm {a.id}: rounds must be a non-empty list of rounds 0..{self.rounds - 1}")
             if a.rounds is not None and a.method != "none" and sorted(a.rounds) != list(range(len(a.rounds))):
@@ -155,6 +180,10 @@ class Experiment:
             raise ExperimentError(f"unknown limits: {sorted(bad)}")
         if self.rounds < 1 or self.trials_per_task < 1:
             raise ExperimentError("rounds and trials_per_task must be >= 1")
+        if self.tasks_per_round is not None and self.tasks_per_round < 1:
+            raise ExperimentError("tasks_per_round must be >= 1")
+        if self.full_rounds is not None and any(not 0 <= int(r) < self.rounds for r in self.full_rounds):
+            raise ExperimentError(f"full_rounds must be rounds 0..{self.rounds - 1}")
 
 
 def _build(cls, d: Dict[str, Any], where: str):
@@ -237,7 +266,7 @@ def schedule(exp: Experiment, r: int, arms: Optional[List[str]] = None) -> List[
     arm that runs in round r runs back to back from the same set-up, the arm that goes first rotating, so the arms are
     compared on the same scenes at the same time of day."""
     rng = random.Random(f"{exp.seed}-{r}")
-    units = [(t.id, k) for t in exp.tasks for k in range(exp.trials_per_task)]
+    units = [(t.id, k) for t in exp.tasks_in(r) for k in range(exp.trials_per_task)]
     rng.shuffle(units)
     ids = [a.id for a in exp.arms if (arms is None or a.id in arms) and a.runs_in(r)]
     out = []
@@ -249,11 +278,11 @@ def schedule(exp: Experiment, r: int, arms: Optional[List[str]] = None) -> List[
 
 
 def success(rec: Dict[str, Any], label: str) -> Optional[bool]:
-    """What the updates learn from: the person's verdict (human), the VLM judge's (judge), or the agent's own claim
-    (self). None = not given (yet)."""
+    """What the updates learn from: the person's verdict (human); the VLM judge's unless the person corrected it
+    (judge); or the agent's own claim (self). None = not given (yet)."""
     if label == "human":
         return rec["human_success"] if "human_success" in rec else rec.get("success")
     if label == "judge":
-        return rec.get("judge_success")
+        return rec["human_success"] if rec.get("human_success") is not None else rec.get("judge_success")
     c = rec.get("claimed_success")
     return None if c is None else bool(c)

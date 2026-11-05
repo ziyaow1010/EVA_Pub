@@ -23,11 +23,10 @@ def vlm_url(monkeypatch):
 
 def exp_file(tmp_path, arms, rounds=3, trials=1, label="human", **extra):
     d = {"name": "t", "out_dir": str(tmp_path / "out"), "rounds": rounds, "trials_per_task": trials, "label": label,
-         **extra,
          "tasks": [{"id": "carrot", "instruction": "put the carrot in the blue bowl", "split": "evolve"},
                    {"id": "cube", "instruction": "put the green cube into the cup", "split": "evolve"},
                    {"id": "red", "instruction": "put the red cube into the cup", "split": "heldout"}],
-         "arms": arms}
+         "arms": arms, **extra}
     p = tmp_path / "exp.yaml"
     p.write_text(yaml.safe_dump(d))
     return Experiment.from_yaml(p)

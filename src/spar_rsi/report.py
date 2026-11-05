@@ -63,7 +63,8 @@ def table(exp: Experiment) -> List[Dict[str, Any]]:
                 if (name == "vs_round0" and r == 0) or (name == "vs_control" and control is None) or not other:
                     continue
                 n, b, c = _paired(xs, other)
-                row[name] = {"pairs": n, "better": b, "worse": c, "p": round(mcnemar_p(b, c), 3)}
+                if n:  # small rounds: round 0 may have had other tasks
+                    row[name] = {"pairs": n, "better": b, "worse": c, "p": round(mcnemar_p(b, c), 3)}
             rows.append(row)
     return rows
 
@@ -118,6 +119,24 @@ def head_to_head(exp: Experiment) -> List[Dict[str, Any]]:
     return out
 
 
+def curve(exp: Experiment, window: int = 3) -> Dict[str, List[Dict[str, Any]]]:
+    """Per arm and round: success on the tasks learned from in that round, and over the last `window` rounds (a round
+    of a few tasks is noisy; the window shows the trend)."""
+    res = [x for x in load_results(Paths(exp)) if x["split"] == "evolve"]
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for arm in exp.arms:
+        pts = []
+        for r in range(exp.rounds):
+            now = [bool(x["success"]) for x in res if x["arm"] == arm.id and int(x["round"]) == r]
+            if not now:
+                continue
+            win = [bool(x["success"]) for x in res if x["arm"] == arm.id and r - window < int(x["round"]) <= r]
+            pts.append({"round": r, "k": sum(now), "n": len(now), "wk": sum(win), "wn": len(win)})
+        if pts:
+            out[arm.id] = pts
+    return out
+
+
 def judge_agreement(exp: Experiment) -> Dict[str, Any]:
     """The judge's verdicts against the person's, on the episodes that have both."""
     both = [x for x in load_results(Paths(exp)) if x.get("judge_success") is not None
@@ -149,6 +168,18 @@ def markdown(exp: Experiment) -> str:
         lines += [f"| {x['arm']} | {x['control']} | {'learned from' if x['split'] == 'evolve' else 'held out'} | "
                   f"{x['pairs']} | {x['arm_success']} | {x['control_success']} | +{x['better']}/-{x['worse']} | "
                   f"{x['p']} |" for x in pl]
+    cv = curve(exp)
+    if cv:
+        arms = list(cv)
+        rounds = sorted({p["round"] for pts in cv.values() for p in pts})
+        lines += ["", "## Learning curve: tasks learned from, the last 3 rounds together (that round alone)", "",
+                  "| round | " + " | ".join(arms) + " |", "|---|" + "---|" * len(arms)]
+        for r in rounds:
+            cells = []
+            for a in arms:
+                p = next((p for p in cv[a] if p["round"] == r), None)
+                cells.append(f"{100 * p['wk'] / p['wn']:.0f}% of {p['wn']} ({p['k']}/{p['n']})" if p else "-")
+            lines.append(f"| {r} | " + " | ".join(cells) + " |")
     hh = head_to_head(exp)
     if hh:
         lines += ["", "## Each arm that updates itself against every other arm, in the last round both ran, all tasks, "

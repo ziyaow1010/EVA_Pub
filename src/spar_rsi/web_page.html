@@ -52,6 +52,14 @@ pre { white-space:pre-wrap; font-size:12px; background:#0f1420; color:#cfd6e4; p
 .timeline span { position:absolute; top:2px; width:3px; height:14px; border-radius:1px; background:#7a8699; }
 .timeline span.close { background:var(--bad); } .timeline span.open { background:var(--ok); }
 .timeline span.end { background:#000; width:3px; }
+.edit { display:grid; grid-template-columns:max-content 1fr; gap:6px 10px; align-items:center; margin-top:8px; }
+.edit textarea { width:100%; min-height:44px; font:inherit; font-size:14px; }
+.edit input[type=number] { width:90px; font-size:15px; padding:6px; border:1px solid var(--line); border-radius:7px; }
+.edit .lbl { color:var(--mute); font-size:13px; }
+button.b.sm { font-size:13px; padding:5px 10px; margin:0 6px 0 0; }
+.edit button.vy { color:var(--ok); border-color:var(--ok); } .edit button.vn { color:var(--bad); border-color:var(--bad); }
+.edit button.vy.on { background:var(--ok); color:#fff; } .edit button.vn.on { background:var(--bad); color:#fff; }
+.rv { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; }
 .imgs3 .col { flex:1 1 240px; } .imgs3 img.cam { max-height:300px; object-fit:contain; }
 .ai { border-left:4px solid var(--line); padding:6px 10px; margin:10px 0; background:#f8f9fb; border-radius:0 6px 6px 0; }
 .ai.good { border-color:var(--ok); } .ai.badc { border-color:var(--bad); background:#fff3f2; } .ai.warn { border-color:var(--warn); background:#fff8eb; }
@@ -134,6 +142,14 @@ pre { white-space:pre-wrap; font-size:12px; background:#0f1420; color:#cfd6e4; p
 
   <div id="p-done" class="card" hidden></div>
 
+  <div id="p-review" class="card" hidden>
+    <h2 id="rv-title"></h2>
+    <p class="mute">下面是这一轮每个回合 AI 定的结果。哪里不对就直接改（改完自动保存），然后点"确认，更新各组"：各组用改好后的结果复盘、更新，再进入下一轮。</p>
+    <div id="rv-list"></div>
+    <button class="b primary" id="btn-confirm-update" style="font-size:17px">确认，更新各组</button>
+    <button class="b" id="btn-skip-update">先不更新（开始下一轮时会自动更新）</button>
+  </div>
+
   <div id="p-last" class="card" hidden>
     <h2>上一回合 <span class="mute">（随时可以改，改动会记下来）</span></h2>
     <div id="last-body"></div>
@@ -171,6 +187,8 @@ pre { white-space:pre-wrap; font-size:12px; background:#0f1420; color:#cfd6e4; p
     <span style="margin-left:16px">轮次 <select id="upd-round"></select></span>
     <button class="b" id="btn-update">用这一轮的结果更新各组</button>
     <span class="mute" id="upd-msg">（平时每轮跑完会自动更新；补完人工确认后可以在这里手动更新）</span>
+    <h2 style="margin-top:14px">学习任务成功率随轮次（最近 3 轮合起来算）</h2>
+    <div id="chart" class="scroll"></div>
     <div id="report"></div>
   </div>
 </section>
@@ -191,7 +209,7 @@ async function post(body) {
 const V = v => v === true ? '<span class="yes">成功</span>' : v === false ? '<span class="no">失败</span>' : '<span class="unk">—</span>';
 const CONF = {high:"高", medium:"中", low:"低"};
 const PHASE = {idle:"空闲", starting:"准备中", setup:"等待摆场景", checking:"AI 核对摆放", running:"运行中", confirm:"等待确认动作",
-               judging:"判定中", label:"等待判定", done:"本轮完成", error:"出错"};
+               judging:"判定中", label:"等待判定", round_review:"本轮检查", done:"本轮完成", error:"出错"};
 
 // ------------------------------------------------------------------ tabs
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
@@ -211,7 +229,7 @@ function refreshLive(imgId, cam) {
   t.onerror = () => { liveBusy[imgId] = false; };
   t.src = u("/api/live.jpg?cam=" + cam + "&t=" + Date.now());
 }
-function show(id) { ["p-idle","p-setup","p-running","p-judging","p-label","p-done"].forEach(p => $(p).hidden = (p !== id)); }
+function show(id) { ["p-idle","p-setup","p-running","p-judging","p-label","p-done","p-review"].forEach(p => $(p).hidden = (p !== id)); }
 
 function renderStatus() {
   if (!STATUS) return;
@@ -279,11 +297,41 @@ function endLine(x) {
 }
 function aiNotes(x) {
   let h = "";
-  if (x.void_hint) h += `<div class="ai warn"><b>建议作废重跑：</b>${esc(x.void_hint)}</div>`;
+  if (x.void_hint && !x.void_hint_dismissed) h += `<div class="ai warn"><b>建议作废重跑：</b>${esc(x.void_hint)}</div>`;
   if (x.judge_confidence === "low" && x.human_success === null) h += '<div class="ai warn">判定的把握低，建议人看一眼（在"回看与标注"里看录像）。</div>';
   if (x.failure_note) h += `<div class="ai"><b>AI 看录像：</b>${esc(x.failure_note)}</div>`;
   else if (x.success === false && x.recording) h += '<div class="ai mute">AI 正在看录像找失败原因……（有判定模型时自动进行）</div>';
   return h;
+}
+// What the AI decided for one episode, each part editable. `done(row)` runs after a save.
+function editBlock(x, id) {
+  const hv = x.human_success, h = (v, t, c) => `<button class="b sm ${c} ${hv === v ? "on" : ""}" data-e="h" data-v="${v}">${t}</button>`;
+  const hint = x.void_hint && !x.void_hint_dismissed ? `<span class="lbl">建议作废</span><div><span class="unk">${esc(x.void_hint)}</span>
+      <button class="b sm" data-e="dismiss">不作废，忽略提示</button></div>` : "";
+  return `<div class="edit" id="${id}">
+    <span class="lbl">成没成</span><div>${h(true, "改为成功", "vy")}${h(false, "改为失败", "vn")}` +
+      `<button class="b sm" data-e="h" data-v="null">用 AI 的判定</button> <span class="mute">${hv === null ? "现在用的是 AI 的判定" : "人定的：" + (hv ? "成功" : "失败")}</span></div>
+    <span class="lbl">结束时刻</span><div><input type="number" step="0.1" min="0" data-f="t_end" value="${x.t_end ?? ""}"> 秒
+      <button class="b sm" data-e="t_end">保存</button><span class="mute">${x.t_end == null ? "空着 = 用整个回合的时长" : x.t_end_by === "person" ? "人填的" : "AI 自动定的"}</span></div>
+    <span class="lbl">失败原因</span><div><textarea data-f="failure_note" placeholder="${x.success === false ? "AI 还没写，或者写不出来；可以自己写" : "成功的回合不需要"}">${esc(x.failure_note || "")}</textarea>
+      <button class="b sm" data-e="failure_note">保存</button><span class="mute">${x.failure_note ? (x.failure_note_by === "person" ? "人改过" : "AI 看录像写的") : ""}（给 agent 复盘看）</span></div>
+    <span class="lbl">人的备注</span><div><input type="text" data-f="label_note" value="${esc(x.label_note || "")}" style="max-width:520px"> <button class="b sm" data-e="label_note">保存</button></div>
+    ${hint}
+    <span class="lbl"></span><div><button class="b sm" data-e="void">作废重跑</button></div>
+  </div>`;
+}
+function bindEdit(x, id, done) {
+  const box = $(id); if (!box) return;
+  const k = {round:x.key[0], arm:x.key[1], task:x.key[2], trial:x.key[3]};
+  const send = async ch => { const j = await post({action:"correct", ...k, ...ch}); if (done) done(j.result); };
+  box.querySelectorAll("[data-e]").forEach(b => b.onclick = async () => {
+    const e = b.dataset.e, val = f => box.querySelector(`[data-f=${f}]`).value;
+    if (e === "h") return send({human_success: b.dataset.v === "null" ? null : b.dataset.v === "true"});
+    if (e === "t_end") return send({t_end: val("t_end") === "" ? null : +val("t_end")});
+    if (e === "failure_note" || e === "label_note") return send({[e]: val(e)});
+    if (e === "dismiss") return send({void_hint_dismissed: true});
+    if (e === "void" && confirm("作废这个回合？它会在这一轮里重跑。")) return send({void: true});
+  });
 }
 function imgCol(title, rel) {
   return rel ? `<div class="col"><div class="mute">${title}</div><img class="cam" src="${fileUrl(rel)}"></div>` : "";
@@ -306,18 +354,25 @@ function renderLast(x) {
     `<span class="mute">人工：${x.human_success === null ? "未确认" : (x.human_success ? "成功" : "失败")}</span></div>` +
     judgeLine(j, "判定：") + endLine(x) + aiNotes(x) +
     `<div class="row" style="margin-top:8px">${imgCol("之前", x.before_image)}${imgCol("之后（侧面）", (x.after_images || {}).side)}</div>` +
-    `<div style="margin-top:8px"><button class="b ok" data-fix="1">改为成功</button><button class="b bad" data-fix="0">改为失败</button>` +
-    `<button class="b" data-fix="void">作废重跑</button>` +
-    `<input type="text" id="last-note" style="max-width:420px" placeholder="备注" value="${esc(x.label_note)}"> <button class="b" data-fix="note">保存备注</button></div>`;
-  $("last-body").querySelectorAll("[data-fix]").forEach(b => b.onclick = async () => {
-    const k = {round:x.key[0], arm:x.key[1], task:x.key[2], trial:x.key[3]};
-    const f = b.dataset.fix;
-    if (f === "void") { if (!confirm("作废这个回合？它会在本轮稍后重跑。")) return; await post({action:"correct", ...k, void:true}); $("p-last").hidden = true; return; }
-    if (f === "note") await post({action:"correct", ...k, label_note:$("last-note").value});
-    else await post({action:"correct", ...k, human_success:f === "1"});
-  });
+    editBlock(x, "last-edit");
+  bindEdit(x, "last-edit", r => { if (r === "void") $("p-last").hidden = true; });
 }
-let lastKey = "";
+let lastKey = "", rvShown = null;
+async function renderRoundReview(r) {
+  const eps = (await getJSON("/api/episodes")).filter(x => x.round === r);
+  $("rv-title").textContent = `第 ${r} 轮跑完了：${eps.length} 个回合，成功 ${eps.filter(x => x.success).length} 个`;
+  $("rv-list").innerHTML = eps.map((x, i) => {
+    const j = {done:x.judge_success, confidence:x.judge_confidence, reason:x.judge_reason, scene_changed:x.judge_scene_changed, error:x.judge_error};
+    return `<div class="rv"><div><b>${esc(x.instruction)}</b> <span class="tag">${esc(x.arm)}</span>${x.split === "heldout" ? '<span class="tag heldout">留出</span>' : ""}` +
+      `<span class="mute">${x.time_s} 秒</span> · 记为 <span class="verdict">${V(x.success)}</span></div>` +
+      `<div class="row" style="margin-top:6px"><div style="flex:0 0 220px">${x.after_images && x.after_images.side ? `<img class="cam" src="${fileUrl(x.after_images.side)}">` : ""}</div>` +
+      `<div class="col">${judgeLine(j, "AI 判定：")}${editBlock(x, "rv-" + i)}</div></div></div>`;
+  }).join("") || '<div class="mute">这一轮没有回合</div>';
+  eps.forEach((x, i) => bindEdit(x, "rv-" + i, () => renderRoundReview(r)));
+}
+$("btn-confirm-update").onclick = async () => { $("btn-confirm-update").disabled = true; $("btn-confirm-update").textContent = "更新中（9B 每组几分钟）……";
+  await post({action:"update", round:rvShown}); $("btn-confirm-update").disabled = false; $("btn-confirm-update").textContent = "确认，更新各组"; rvShown = null; };
+$("btn-skip-update").onclick = async () => { await post({action:"skip_update"}); rvShown = null; };
 function renderState() {
   const s = S, ph = s.phase;
   $("conn").textContent = (PHASE[ph] || ph) + (s.busy ? "" : "");
@@ -326,6 +381,7 @@ function renderState() {
   $("btn-home").disabled = $("btn-grip").disabled = busyMove;
   const lk = JSON.stringify(s.last || null);
   if (lk !== lastKey) { lastKey = lk; renderLast(s.last); }
+  if (ph === "round_review") $("p-last").hidden = true; else if (s.last) $("p-last").hidden = false;
   if (ph === "setup" || ph === "checking") {
     show("p-setup");
     $("setup-ai").innerHTML = setupAI(s.setup_check, s.mismatch, !!s.ref_rel);
@@ -349,6 +405,9 @@ function renderState() {
     $("question").hidden = ph !== "confirm";
     $("q-text").textContent = s.question || "";
     refreshLive("live-side", "side"); refreshLive("live-wrist", "wrist");
+  } else if (ph === "round_review") {
+    show("p-review");
+    if (rvShown !== s.review_round) { rvShown = s.review_round; renderRoundReview(s.review_round); }
   } else if (ph === "judging") {
     show("p-judging");
   } else if (ph === "label") {
@@ -361,6 +420,7 @@ function renderState() {
   } else {
     show(ph === "done" || ph === "error" ? "p-done" : "p-idle");
     if (ph === "done" || ph === "error") {
+      rvShown = null;
       $("p-done").innerHTML = (ph === "error" ? `<div class="no big">出错：${esc(s.error)}</div>` :
         `<div class="big yes">这一轮跑完了</div><div class="mute">${Object.keys(s.updates || {}).length ?
           "已用这一轮的结果更新：" + esc(Object.keys(s.updates).join("、")) : "这一轮之后没有要更新的组（或还在等人工确认）"}</div>`) +
@@ -429,18 +489,14 @@ async function openEpisode(x) {
     `<div style="margin-top:12px">` +
     (cams.length ? `<button class="b primary" id="mk-end">把当前时刻标为结束（任务做成或彻底失败的那一刻）</button><button class="b" id="clr-end">清除结束时刻</button>` : "") +
     `<span class="mute"> 结束时刻：<b id="cur-end">${x.t_end == null ? "未标" : (+x.t_end).toFixed(1) + " 秒"}</b></span></div>` +
-    `<div style="margin-top:8px">人工判定：<button class="b ok" data-h="1">成功</button><button class="b bad" data-h="0">失败</button><button class="b" data-h="null">清除（用判定的结论）</button>` +
-    `<button class="b" id="ep-void">作废重跑</button>` +
-    (x.recording ? `<button class="b" id="ep-describe">让 AI 看录像说哪里出了问题</button>` : "") + `</div>` +
-    `<div style="margin-top:8px"><input type="text" id="ep-note" style="max-width:600px" value="${esc(x.label_note)}" placeholder="备注（会给 agent 复盘看）"> <button class="b" id="ep-save-note">保存备注</button></div>`;
+    editBlock(x, "ep-edit") +
+    (x.recording ? `<div style="margin-top:8px"><button class="b" id="ep-describe">让 AI 看录像说哪里出了问题</button></div>` : "");
   const k = {round:x.key[0], arm:x.key[1], task:x.key[2], trial:x.key[3]};
   const after = async r => { if (r && r.result && r.result.key) { Object.assign(x, r.result); await loadEpisodes(); openEpisode(EPS.find(e => e.key.join("|") === x.key.join("|")) || x); } };
-  d.querySelectorAll("[data-h]").forEach(b => b.onclick = async () => after(await post({action:"correct", ...k, human_success:b.dataset.h === "null" ? null : b.dataset.h === "1"})));
-  $("ep-save-note").onclick = async () => after(await post({action:"correct", ...k, label_note:$("ep-note").value}));
+  bindEdit(x, "ep-edit", async r => { if (r === "void") { d.hidden = true; CUR = null; return loadEpisodes(); } after({result:r}); });
   if ($("ep-describe")) $("ep-describe").onclick = async () => { await post({action:"describe", ...k});
     $("ep-describe").textContent = "AI 正在看，几秒后点'刷新'"; };
-  $("ep-void").onclick = async () => { if (!confirm("作废这个回合？它会在这一轮里重跑（下次开始这一轮时）。")) return;
-    await post({action:"correct", ...k, void:true}); d.hidden = true; CUR = null; loadEpisodes(); };
+
   if (cams.length) setupPlayer(x, k, after);
 }
 function setupPlayer(x, k, after) {
@@ -483,7 +539,26 @@ function md(text) {  // headings, tables, list items and paragraphs: enough for 
   }
   return out.join("\n");
 }
-async function loadReport() { const r = await fetch(u("/api/report")); $("report").innerHTML = md(await r.text()); }
+const COLORS = ["#2458d6", "#c4322b", "#1d8a4a", "#b26a00", "#7a3fb8", "#0f8a8a", "#6b7280", "#d6246e"];
+function chart(cv) {
+  const arms = Object.keys(cv); if (!arms.length) return '<div class="mute">还没有结果</div>';
+  const R = Math.max(1, ...arms.flatMap(a => cv[a].map(p => p.round))), W = 760, H = 260, L = 40, B = 30, T = 10, Rm = 150;
+  const x = r => L + (W - L - Rm) * r / R, y = v => T + (H - T - B) * (1 - v);
+  let g = "";
+  for (const v of [0, .25, .5, .75, 1]) g += `<line x1="${L}" x2="${W - Rm}" y1="${y(v)}" y2="${y(v)}" stroke="#e3e6ec"/><text x="${L - 6}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="#667085">${v * 100}%</text>`;
+  for (let r = 0; r <= R; r++) g += `<text x="${x(r)}" y="${H - 10}" font-size="11" text-anchor="middle" fill="#667085">${r}</text>`;
+  arms.forEach((a, i) => {
+    const c = COLORS[i % COLORS.length], pts = cv[a].map(p => [x(p.round), y(p.wk / p.wn), p]);
+    g += `<polyline fill="none" stroke="${c}" stroke-width="2.5" points="${pts.map(q => q[0] + "," + q[1]).join(" ")}"/>`;
+    g += pts.map(q => `<circle cx="${q[0]}" cy="${q[1]}" r="3.5" fill="${c}"><title>${esc(a)} 第 ${q[2].round} 轮：最近 3 轮 ${q[2].wk}/${q[2].wn}，本轮 ${q[2].k}/${q[2].n}</title></circle>`).join("");
+    g += `<rect x="${W - Rm + 14}" y="${T + 18 * i}" width="12" height="4" fill="${c}"/><text x="${W - Rm + 32}" y="${T + 18 * i + 6}" font-size="12" fill="#1d2330">${esc(a)}</text>`;
+  });
+  return `<svg width="${W}" height="${H}" role="img" aria-label="成功率随轮次（横轴是轮次）">${g}</svg>`;
+}
+async function loadReport() {
+  const r = await fetch(u("/api/report")); $("report").innerHTML = md(await r.text());
+  $("chart").innerHTML = chart(await getJSON("/api/curve"));
+}
 $("btn-report").onclick = loadReport;
 $("btn-update").onclick = async () => { const j = await post({action:"update", round:+$("upd-round").value});
   $("upd-msg").textContent = JSON.stringify(j.result || j.error); loadReport(); };

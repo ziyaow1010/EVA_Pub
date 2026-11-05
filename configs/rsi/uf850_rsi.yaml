@@ -9,8 +9,13 @@
 #   spar-rsi report --exp configs/rsi/uf850_rsi.yaml
 name: uf850_rsi_v1
 out_dir: outputs/rsi/uf850_rsi_v1
-rounds: 4              # round 0 with empty states, then three updated rounds
-trials_per_task: 1     # every arm runs every task once per round, from the same set-up
+# Small rounds, many of them: each round, every arm runs 2 of the tasks learned from (in turn: each comes back every
+# 3 rounds), then updates. The last round runs every task, the held-out ones too, and the fixed baseline model.
+rounds: 10
+tasks_per_round: 2
+full_rounds: [9]
+trials_per_task: 1     # every arm runs each of the round's tasks once, from the same set-up
+review_before_update: true   # spar-rsi web: the person looks the round over (and edits) before the arms update
 # What the updates learn from: "judge" = the judge's verdict below (the person corrects it on the page when it is
 # wrong), "human" = the person's verdict on every episode, "self" = the agent's own claim only.
 label: judge
@@ -64,8 +69,8 @@ arms:
      planner: {cli_path: claude}, reviewer: {effort: high, timeout_s: 900}}
   - {id: opus_knowledge, method: knowledge, config: configs/experiments/uf850_claude_code.yaml,
      planner: {cli_path: claude}, reviewer: {effort: high, timeout_s: 900}}
-  # Baseline model, no updates: CaPtain-4B in the same agent, in the first and the last round only
-  - {id: captain,        method: none,      config: configs/experiments/uf850_pickplace_captain4b.yaml, rounds: [0, 3]}
+  # Baseline model, no updates: CaPtain-4B in the same agent, in the full round(s) only
+  - {id: captain,        method: none,      config: configs/experiments/uf850_pickplace_captain4b.yaml, rounds: full}
 
   # Optional arms (each adds one episode per task per round it runs in):
   # The same notes, learned from the agent's own verdict instead of the person's (no human in the loop):
@@ -81,5 +86,5 @@ arms:
   # - {id: opus_open_knowledge, method: knowledge, config: configs/experiments/uf850_open_claude_code.yaml,
   #    planner: {cli_path: claude}, reviewer: {effort: high, timeout_s: 900}}
   # Another fixed model in the same agent, e.g. the AgenticRoboRL weights served by vLLM:
-  # - {id: arl, method: none, rounds: [0, 3], config: configs/experiments/uf850_pickplace_qwen35_9b.yaml,
+  # - {id: arl, method: none, rounds: full, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml,
   #    planner: {model: <served name>, base_url: "${ARL_VLM_URL}"}}

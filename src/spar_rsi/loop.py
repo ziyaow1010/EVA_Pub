@@ -98,7 +98,7 @@ class AutoOperator:
 
 def round_complete(exp: Experiment, paths: Paths, arm_id: str, r: int) -> bool:
     have = {(x["task"], int(x["trial"])) for x in load_results(paths) if x["arm"] == arm_id and int(x["round"]) == r}
-    return all((t.id, k) in have for t in exp.tasks for k in range(exp.trials_per_task))
+    return all((t.id, k) in have for t in exp.tasks_in(r) for k in range(exp.trials_per_task))
 
 
 def verdicts_missing(exp: Experiment, paths: Paths, arm_id: str, r: int) -> int:
@@ -225,6 +225,8 @@ def _describe_later(exp, paths, k, rdir, instruction, reason, jask, operator, ou
             return
 
         def change(row):
+            if row.get("failure_note_by") == "person" or row.get("success") is not False:
+                return None  # the person wrote one, or the verdict changed meanwhile
             row.update(failure_note=d["what_went_wrong"], failure_moment_s=d["moment_s"])
             if row.get("t_end_by") != "person" and d["moment_s"] is not None:
                 row.update(t_end=d["moment_s"], t_end_by="auto")
@@ -329,17 +331,27 @@ def correct(exp: Experiment, round_: int, arm: str, task: str, trial: int, **cha
     results.jsonl (the last line wins)."""
     paths = Paths(exp)
     k = (int(round_), arm, task, int(trial))
-    bad = set(changes) - {"human_success", "label_note", "t_end", "void"}
+    bad = set(changes) - {"human_success", "label_note", "t_end", "void", "failure_note", "void_hint_dismissed"}
     if bad:
         raise ValueError(f"cannot change {sorted(bad)}")
 
     def change(row):
+        was = row.get("success")
         row = {**row, **changes, "corrected_ts": time.strftime("%Y-%m-%dT%H:%M:%S")}
         if "human_success" in changes:
             h = changes["human_success"]
             row["success"] = h if h is not None else row.get("judge_success")
         if "t_end" in changes:
             row["t_end_by"] = "person" if changes["t_end"] is not None else None
+        if "failure_note" in changes:
+            row["failure_note_by"] = "person" if changes["failure_note"] else None
+        if row.get("success") != was:  # what the judge's model derived from the old verdict no longer holds
+            if row.get("failure_note_by") != "person":
+                row["failure_note"], row["failure_moment_s"] = None, None
+            if row.get("t_end_by") != "person":
+                rel = release_time(paths.root / row["recording"]) if (row.get("success") and row.get("recording")) \
+                    else None
+                row["t_end"], row["t_end_by"] = rel, ("auto" if rel is not None else None)
         return row
     row = update_result(paths, k, change)
     if row is None:

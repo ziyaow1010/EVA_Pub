@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from spar_rsi.cell import FakeCell
-from spar_rsi.experiment import Paths, load_results
+from spar_rsi.experiment import Paths, load_results, schedule
 from spar_rsi.judge import JUDGE_SCHEMA, judge_episode
 from spar_rsi.loop import AutoOperator, correct, run_round
 from spar_rsi.record import Control, Recording, StreamingRealSenseCamera, recorded
@@ -274,7 +274,7 @@ def wait_next(base, prev, timeout=10):
     t = time.time()
     while time.time() - t < timeout:
         s = get(base, "/api/state")
-        if s["phase"] == "done" or (s["phase"] == "setup" and s.get("item") != prev):
+        if s["phase"] in ("done", "round_review") or (s["phase"] == "setup" and s.get("item") != prev):
             return s
         time.sleep(0.05)
     raise AssertionError(f"phase stayed {s['phase']}")
@@ -293,9 +293,22 @@ def test_a_round_from_the_web_page(web):
         s = wait_next(base, s["item"])
         if k == 0:  # the second arm of the same task is shown the first one's set-up
             assert s["ref_rel"] and s["last"]["judge_success"] is not None
-    assert s["phase"] == "done" and s["updates"] == {"l": True}
+    # the round is looked over before the arms update: the judge's verdict on a task learned from is changed
+    assert s["phase"] == "round_review" and s["review_round"] == 0 and s["waiting"] == ["l"]
+    assert not Paths(app.exp).state("l", 1).exists()
+    cube = next(e for e in get(base, "/api/episodes") if e["arm"] == "l" and e["task"] == "cube")
+    k = cube["key"]
+    r = post(base, {"action": "correct", "round": k[0], "arm": k[1], "task": k[2], "trial": k[3],
+                    "human_success": True, "failure_note": ""})
+    assert r["result"]["success"] is True and r["result"]["failure_note"] is None and r["result"]["t_end_by"] == "auto"
+    seen = []
+    app.ask = lessons_review(seen)
+    post(base, {"action": "update", "round": 0})
+    s = wait_phase(base, {"done"})
+    assert s["updates"]["l"] and Paths(app.exp).state("l", 1).exists()
+    assert "## What worked this round" in seen[0] and "green cube" in seen[0].split("## What worked this round")[1]
     eps = get(base, "/api/episodes")
-    assert len(eps) == 6 and all(e["human_success"] is None for e in eps)
+    assert len(eps) == 6 and sum(e["human_success"] is not None for e in eps) == 1  # the one corrected above
     fr = get(base, "/api/frames?rec=" + eps[0]["recording"])
     assert len(fr["frames"]["side"]) == 3 and fr["actions"][0]["kind"] == "move"
     assert get(base, "/files/" + fr["frames"]["side"][0]["file"])[:2] == b"\xff\xd8"
@@ -427,3 +440,42 @@ def test_the_review_reads_what_the_judge_saw_and_the_recording_showed():
                          "failure_note": "the cup slipped out when lifted at 12 s", "label_note": ""}, "judge")
     assert line.startswith("result: not done; seen in the cameras afterwards: the cup lies on its side")
     assert "what the recording shows: the cup slipped out when lifted at 12 s" in line
+
+
+def test_small_rounds_take_the_tasks_in_turn_and_the_full_rounds_take_all(tmp_path):
+    exp = exp_file(tmp_path, [{"id": "f", "method": "none", "config": CFG},
+                              {"id": "l", "method": "lessons", "config": CFG},
+                              {"id": "b", "method": "none", "config": CFG, "rounds": "full"}],
+                   rounds=5, tasks_per_round=1, full_rounds=[4],
+                   tasks=[{"id": t, "instruction": f"put the {t} in the bowl", "split": "evolve"}
+                          for t in ("carrot", "corn", "chili")] + [{"id": "cube", "instruction": "put the cube in the cup",
+                                                                     "split": "heldout"}])
+    per_round = [[t.id for t in exp.tasks_in(r)] for r in range(5)]
+    assert all(len(x) == 1 for x in per_round[:4]) and sorted(sum(per_round[:3], [])) == ["carrot", "chili", "corn"]
+    assert per_round[3] == per_round[0] and per_round[4] == ["carrot", "corn", "chili", "cube"]
+    assert exp.arm("b").rounds == [4] and len(schedule(exp, 0)) == 2 and len(schedule(exp, 4)) == 12
+    for r in range(5):
+        run_round(exp, r, FakeCell(lambda i, t: "note:" in t), AutoOperator(), ask=lessons_review([]),
+                  out=lambda s: None)
+    assert Paths(exp).state("l", 4).exists() and len(load_results(Paths(exp))) == 2 * 4 + 12
+    from spar_rsi.report import curve, markdown
+    cv = curve(exp)
+    assert [p["round"] for p in cv["l"]] == [0, 1, 2, 3, 4] and cv["b"][0]["n"] == 3
+    assert "Learning curve" in markdown(exp)
+
+
+def test_the_ai_outputs_can_be_edited_and_stay_edited(tmp_path):
+    exp = exp_file(tmp_path, [{"id": "f", "method": "none", "config": CFG}], rounds=1, label="judge",
+                   judge={"config": CFG})
+    run_round(exp, 0, FakeCell(lambda i, t: True), AutoOperator(human=False),
+              judge=judge_by_color(lambda t: False), out=lambda s: None)
+    x = next(x for x in load_results(Paths(exp)) if x["task"] == "carrot")
+    assert x["failure_note"] == "the cup slipped out when lifted" and x["t_end_by"] == "auto"
+    x = correct(exp, 0, "f", "carrot", 0, failure_note="it took the red bowl, not the blue one",
+                void_hint_dismissed=True)
+    assert x["failure_note_by"] == "person" and x["void_hint_dismissed"]
+    x = correct(exp, 0, "f", "carrot", 0, human_success=True)  # now a success: the person's note stays
+    assert x["success"] and x["failure_note"] == "it took the red bowl, not the blue one"
+    assert x["t_end_by"] == "auto" and x["t_end"] is not None  # when the gripper let go
+    y = correct(exp, 0, "f", "cube", 0, human_success=True)  # the AI's note goes with the AI's verdict
+    assert y["failure_note"] is None and y["failure_moment_s"] is None

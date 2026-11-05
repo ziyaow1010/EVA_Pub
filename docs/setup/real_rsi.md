@@ -96,6 +96,15 @@ Edit `configs/rsi/uf850_rsi.yaml`: the tasks (the objects you have, a one-line s
 held out) and the arms. Every arm config is a normal SPAR experiment config; `planner:` overrides its planner
 settings (another served model, e.g. `{model: <name>, base_url: "${OTHER_URL}"}`).
 
+## Small rounds, many of them
+
+An update after every few episodes, rather than a large round: `tasks_per_round: k` makes a round run k of the tasks
+learned from (in turn, from a fixed shuffled order, so that each comes back every few rounds), every arm on the same
+tasks; `full_rounds` (default: the last round) run every task, the held-out ones too. A fixed baseline model with
+`rounds: full` runs only there. The example: 10 rounds, 2 tasks a round, the last round full: 12 episodes a round with
+the six arms (about half an hour), 56 in the last, 164 in all. The report adds a learning curve (success on the tasks
+learned from over the last 3 rounds, per arm), drawn on the page's results tab.
+
 ## Running the rounds: the web page
 
 ```bash
@@ -136,6 +145,14 @@ timeline with the agent's moves and gripper actions; filters for episodes withou
 where the person and the judge disagree. Mark the moment the task was done or lost ("把当前时刻标为结束": `t_end`,
 which the report then uses for the seconds per episode), set or clear the person's verdict, add a note, or void the
 episode. Every change is a new line of results.jsonl (the last line wins).
+
+**Round check** (`review_before_update: true`, the default): when a round is done, the page lists its episodes with
+what the judge's model decided, each editable in place: the verdict, the end of the episode (seconds), the failure
+note (the text the agent's review reads), the "perhaps void" hint, void. "确认，更新各组" then makes the updates from
+the corrected round; "先不更新" leaves them to the start of the next round. With `label: judge` a person's verdict,
+where given, is what the updates learn from. A changed verdict carries over: to done, the judge's failure note goes
+and the end becomes the last release; to not done, the judge's model watches the recording and writes a note. What the
+person wrote is never replaced by the model.
 
 **What the judge's model decides instead of the person** (the person can change each of them):
 
