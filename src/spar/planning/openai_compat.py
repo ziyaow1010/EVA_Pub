@@ -51,12 +51,40 @@ def extract_json(text: str) -> Optional[Dict]:
     return None
 
 
+def unwrap_schema_shaped(data, schema: Dict, usage: Dict):
+    """A small model often writes a complete answer in the wrong nesting: inside a copy of the schema's shape
+    ({"type": "object", "properties": {...}}) or with a misplaced brace that puts every later key inside the first one.
+    Lift each missing required key from the first nested object (breadth first) that has it; values that are
+    themselves schema descriptors are skipped. (Ported from the coevo Qwen3.5-9B runs, where it was on.)"""
+    req = schema.get("required", [])
+    if not isinstance(data, dict) or all(k in data for k in req):
+        return data
+    meta = {"type", "properties", "items", "required", "additionalProperties", "enum", "description"}
+
+    def descriptor(v):
+        return isinstance(v, dict) and v.get("type") in ("object", "array", "string", "number") and set(v) <= meta
+
+    found, queue = {k: data[k] for k in req if k in data and not descriptor(data[k])}, [data]
+    while queue and len(found) < len(req):
+        d = queue.pop(0)
+        for k, v in d.items():
+            if k in req and k not in found and not descriptor(v):
+                found[k] = v
+            if isinstance(v, dict):
+                queue.append(v)
+    if len(found) < len(req):
+        return data
+    usage["schema_unwrapped"] = usage.get("schema_unwrapped", 0) + 1
+    return {k: found[k] for k in req}
+
+
 class OpenAICompatPlanner(VLMPlanner):
     agent_id = "openai_compat_planner_v1"
 
     def __init__(self, base_url: str, model: str, coord_space: str = "pixel", max_tokens: int = 8192,
                  temperature: float = 0.0, timeout_s: float = 600.0, api_key_env: Optional[str] = None,
-                 structured_output: bool = True, opener=None):
+                 structured_output: bool = True, opener=None, thinking: Optional[bool] = None, json_retry: int = 0,
+                 schema_unwrap: bool = False):
         self.base_url = os.path.expandvars(base_url).rstrip("/")
         self.model = model
         self.coord_space = coord_space
@@ -65,6 +93,7 @@ class OpenAICompatPlanner(VLMPlanner):
         self.timeout_s = timeout_s
         self.api_key = os.environ.get(api_key_env, "") if api_key_env else ""
         self.structured_output = structured_output
+        self.thinking, self.json_retry, self.schema_unwrap = thinking, int(json_retry), bool(schema_unwrap)
         self._open = opener or urllib.request.urlopen  # injectable for tests
 
     def _post(self, body: Dict) -> Dict:
@@ -79,6 +108,8 @@ class OpenAICompatPlanner(VLMPlanner):
         content.append({"type": "text", "text": text})
         base = {"model": self.model, "max_tokens": self.max_tokens, "temperature": self.temperature,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}
+        if self.thinking is not None:  # explicit, so the result does not depend on how the server was started
+            base["chat_template_kwargs"] = {"enable_thinking": bool(self.thinking)}
         usage: Dict = {"agent_calls": 0, "latency_s": 0.0, "tokens_in": 0, "tokens_out": 0, "backend": "openai_compat",
                        "served_model": self.model}
         attempts = []
@@ -115,11 +146,42 @@ class OpenAICompatPlanner(VLMPlanner):
             text = msg.get("content") or ""
             usage["reasoning_chars"] = len(msg.get("reasoning_content") or msg.get("reasoning") or "")
             data = extract_json(text)
+            if self.schema_unwrap:
+                data = unwrap_schema_shaped(data, schema, usage)
             # a truncated reply can still contain a complete nested object: accept only the full top-level answer
             if data is not None and all(k in data for k in schema.get("required", [])):
                 return data, usage
             last_err = (f"no complete JSON answer (finish_reason={usage['finish_reason']}, {len(text)} chars): "
                         f"{text[:150]!r} ... {text[-150:]!r}")
+        # ask again with the requirement restated instead of giving up on the episode (json_retry > 0)
+        for _ in range(self.json_retry):
+            if last_err.startswith("request_failed"):
+                break
+            rb = json.loads(json.dumps(fb))
+            rb["messages"][1]["content"][-1]["text"] += (
+                "\n\nIMPORTANT: your previous reply was not one complete JSON object with all required keys ("
+                + ", ".join(schema.get("required", [])) + "). Reply again with exactly one JSON object and nothing "
+                "else. Keep every string field short (one or two sentences).")
+            t0 = time.monotonic()
+            try:
+                resp = self._post(rb)
+            except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+                last_err = f"request_failed: {e!r}"
+                usage["latency_s"] += time.monotonic() - t0
+                break
+            usage["agent_calls"] += 1
+            usage["latency_s"] += time.monotonic() - t0
+            usage["json_retries"] = usage.get("json_retries", 0) + 1
+            u = resp.get("usage") or {}
+            usage["tokens_in"] += u.get("prompt_tokens") or 0
+            usage["tokens_out"] += u.get("completion_tokens") or 0
+            text = ((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            data = extract_json(text)
+            if self.schema_unwrap:
+                data = unwrap_schema_shaped(data, schema, usage)
+            if data is not None and all(k in data for k in schema.get("required", [])):
+                usage["json_retry_ok"] = True
+                return data, usage
         usage["agent_calls"] = max(usage["agent_calls"], 1)
         usage["error"] = last_err
         return None, usage

@@ -34,7 +34,8 @@ def make_planner(cfg: PlannerConfig, client=None) -> Planner:
     if cfg.kind == "openai_compat":
         return OpenAICompatPlanner(base_url=cfg.base_url, model=cfg.model, coord_space=cfg.coord_space,
                                    max_tokens=cfg.max_tokens, temperature=cfg.temperature, timeout_s=cfg.timeout_s,
-                                   api_key_env=cfg.api_key_env, structured_output=cfg.structured_output)
+                                   api_key_env=cfg.api_key_env, structured_output=cfg.structured_output,
+                                   thinking=cfg.thinking, json_retry=cfg.json_retry, schema_unwrap=cfg.schema_unwrap)
     if cfg.kind == "claude_api":
         return ClaudeAPIPlanner(model=cfg.model, effort=cfg.effort, client=client)
     return ClaudeCodePlanner(cli_path=cfg.cli_path, model=cfg.model, work_dir=cfg.local_work_dir,

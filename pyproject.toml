@@ -27,10 +27,11 @@ real = ["xarm-python-sdk>=1.13", "pyrealsense2", "opencv-contrib-python-headless
 [project.scripts]
 spar = "spar_bench.cli:main"
 spar-real = "spar_real.cli:main"
+spar-rsi = "spar_rsi.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["spar*", "spar_bench*", "spar_real*"]
+include = ["spar*", "spar_bench*", "spar_real*", "spar_rsi*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

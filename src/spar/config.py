@@ -52,6 +52,12 @@ class PlannerConfig:
     temperature: float = 0.0
     api_key_env: Optional[str] = None
     structured_output: bool = True
+    # openai_compat, for small open models (the settings of the coevo Qwen3.5-9B runs): thinking on/off per request
+    # (None = the server's default), ask again when the reply is not one complete JSON object (json_retry times), and
+    # lift required keys out of a reply nested in a copy of the schema (schema_unwrap)
+    thinking: Optional[bool] = None
+    json_retry: int = 0
+    schema_unwrap: bool = False
 
     def validate(self):
         if self.kind not in ("rule", "claude_api", "claude_code", "openai_compat"):

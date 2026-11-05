@@ -1,0 +1,54 @@
+# Rounds of self-improvement (RSI) of the SPAR agent alone (no VLA) on the UFACTORY 850 cell. docs/setup/real_rsi.md
+#   export SPAR_VLM_URL=http://<gpu-host>:8301/v1      # Qwen3.5-9B: scripts/rsi/serve_qwen35_9b.sh
+#   spar-rsi run --exp configs/rsi/uf850_rsi_9b.yaml --round 0 --dry-run    # plans only, nothing moves
+#   spar-rsi run --exp configs/rsi/uf850_rsi_9b.yaml --round 0              # then rounds 1, 2, 3
+#   spar-rsi report --exp configs/rsi/uf850_rsi_9b.yaml
+name: uf850_rsi_9b_v1
+out_dir: outputs/rsi/uf850_rsi_9b_v1
+rounds: 4              # round 0 with empty states, then three updated rounds
+trials_per_task: 1     # every arm runs every task once per round, from the same set-up
+label: human           # the updates learn from the person's verdict; "self" = from the agent's own claim only
+seed: 0
+# The review after each round is made by the arm's own model (the agent improves itself), with these planner
+# settings: thinking on and room for it, as in the coevo 10-14 self-improvement runs.
+reviewer:
+  thinking: true
+  max_tokens: 12000
+  temperature: 0.6
+
+# Replace with the objects on the table. "evolve" tasks are reviewed after every round; "heldout" tasks are only run
+# (they measure whether what was learned carries over). Keep the set-up the same for every arm of a task.
+tasks:
+  - {id: carrot_bowl,   split: evolve,  instruction: "put the carrot in the blue bowl",
+     setup: "carrot and blue bowl apart on the table, a second bowl as a distractor"}
+  - {id: corn_bowl,     split: evolve,  instruction: "put the corn in the bowl",
+     setup: "corn and one bowl"}
+  - {id: green_cube,    split: evolve,  instruction: "put the green cube into the plastic cup",
+     setup: "red, green and blue cubes, the plastic cup"}
+  - {id: chili_plate,   split: evolve,  instruction: "put the chili on the plate",
+     setup: "chili and a plate, the carrot as a distractor"}
+  - {id: cups_bowls,    split: evolve,  instruction: "put each cup into the bowl of the matching color",
+     setup: "three cups and three bowls of matching colors, mixed"}
+  - {id: two_veg,       split: evolve,  instruction: "put the carrot and the corn in the bowl",
+     setup: "carrot, corn and one bowl"}
+  - {id: red_cube,      split: heldout, instruction: "put the red cube into the plastic cup",
+     setup: "red, green and blue cubes, the plastic cup"}
+  - {id: cabbage_bowl,  split: heldout, instruction: "put the cabbage in the bowl that is closest to it",
+     setup: "cabbage and two bowls at different distances"}
+
+arms:
+  - {id: fixed,     method: none,      config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  - {id: lessons,   method: lessons,   config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  - {id: knowledge, method: knowledge, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # Optional arms (each adds one episode per task per round):
+  # The same notes, learned from the agent's own verdict instead of the person's (no human in the loop):
+  # - {id: lessons_self, method: lessons, label: self, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # Remembered successes shown as example plans (per-task replay, as the benchmark agents that evolve per task):
+  # - {id: memory,  method: memory,    config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # The open agent with the 9B; its triage picks the learned entries like the hand-written ones:
+  # - {id: open_knowledge, method: knowledge, config: configs/experiments/uf850_open_qwen35_9b.yaml}
+  # Another model in the same agent (the "SPAR, model swapped" protocol of the simulation baselines), e.g. the
+  # AgenticRoboRL or CaPtain-4B weights served by vLLM, or Claude through the Claude Code CLI:
+  # - {id: arl_fixed, method: none, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml,
+  #    planner: {model: <served name>, base_url: "${ARL_VLM_URL}"}}
+  # - {id: claude_lessons, method: lessons, config: configs/experiments/uf850_claude_code.yaml}
