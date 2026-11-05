@@ -1,6 +1,7 @@
 """spar-rsi web: run the rounds from a web page, and look through what was recorded.
 
-Run: the page shows what to set up (with the first set-up of the task in this round next to the live side camera),
+Run: the page shows what to set up (with the first set-up of the task in this round next to the live side camera, and
+the judge's check of the scene: as soon as the page opens, on demand, and again when the person presses start),
 starts the episode, shows the cameras while it runs with a stop button, asks to confirm the first move (gate
 "first"), and shows the judge's verdict, which the person can correct at any time. The person's verdict is asked for
 only when the experiment needs it (label: human, or the judge gave none).
@@ -30,8 +31,9 @@ from spar_rsi.record import jpeg_bytes
 PAGE = Path(__file__).with_name("web_page.html")
 ROW_FIELDS = ("round", "arm", "method", "task", "trial", "split", "instruction", "success", "human_success",
               "judge_success", "judge_confidence", "judge_reason", "judge_scene_changed", "judge_error",
-              "claimed_success", "failure_category", "time_s", "t_end", "label_note", "stopped_by_operator", "stop_t",
-              "before_image", "after_images", "recording", "backend_fault", "ts", "corrected_ts")
+              "claimed_success", "failure_category", "time_s", "t_end", "t_end_by", "label_note", "failure_note",
+              "failure_moment_s", "setup_check", "void_hint", "stopped_by_operator", "stop_t", "before_image",
+              "after_images", "recording", "backend_fault", "ts", "corrected_ts")
 
 
 def row_summary(x: Dict[str, Any]) -> Dict[str, Any]:
@@ -54,6 +56,7 @@ class WebOperator:
         self.recording = None
         self.control = None
         self.cfg = None
+        self.check, self.ref_img, self.start_check, self._check_seq = None, None, None, 0
 
     # ------------------------------------------------------------------------------------------- page side
     def snapshot_state(self) -> Dict[str, Any]:
@@ -85,7 +88,7 @@ class WebOperator:
         return True
 
     def live(self, cam: str):
-        if self.state["phase"] == "setup" and self.preview is not None and cam == "side":
+        if self.state["phase"] in ("setup", "checking") and self.preview is not None and cam == "side":
             try:
                 return self.preview.latest()
             except Exception:
@@ -94,6 +97,37 @@ class WebOperator:
             x = self.recording.latest.get(cam)
             return None if x is None else x[1]
         return None
+
+    def run_check(self, when: str):
+        """The judge's set-up check on the live side camera; the newest check wins on the page."""
+        if self.check is None or self.preview is None:
+            return None
+        with self.cond:
+            self._check_seq += 1
+            seq = self._check_seq
+            self.state["setup_check"] = {"running": True, "when": when}
+        live = None
+        for _ in range(20):  # the live view may need a moment after the camera opened
+            try:
+                live = self.preview.latest()
+            except Exception:
+                live = None
+            if live is not None:
+                break
+            time.sleep(0.1)
+        res = {"error": "no live image"} if live is None else self.check(live, self.ref_img)
+        res = {**res, "when": when}
+        with self.cond:
+            if seq == self._check_seq:
+                self.state["setup_check"] = res
+                self.cond.notify_all()
+        return res
+
+    def request_check(self) -> bool:
+        if self.state["phase"] != "setup" or self.check is None:
+            return False
+        threading.Thread(target=self.run_check, args=("asked",), daemon=True).start()
+        return True
 
     def log(self, line: str) -> None:
         with self.cond:
@@ -115,9 +149,17 @@ class WebOperator:
             return r
 
     # ------------------------------------------------------------------------------------------- loop side
-    def setup(self, i, n, item, task, arm, ref=None, cfg=None) -> str:
-        self.cfg = cfg
+    def setup(self, i, n, item, task, arm, ref=None, cfg=None, check=None) -> str:
+        self.cfg, self.check, self.start_check = cfg, check, None
         self._before = None
+        self.ref_img = None
+        if ref:
+            try:
+                from PIL import Image
+                import numpy as np
+                self.ref_img = np.asarray(Image.open(ref).convert("RGB"))
+            except OSError:
+                pass
         try:
             self.preview = self.cell.preview(cfg) if cfg is not None else None
         except Exception as e:
@@ -127,9 +169,22 @@ class WebOperator:
                          "method": arm.method, "task": task.id, "split": task.split,
                          "instruction": task.instruction, "setup": task.setup},
                 "ref_rel": os.path.relpath(ref, self.root) if ref and self.root else None, "judged": None,
-                "question": None, "need": False, "images": {}}
+                "question": None, "need": False, "images": {}, "setup_check": None, "mismatch": False}
+        with self.cond:
+            self.state.update(phase="setup", **info)
+        if self.check is not None and self.preview is not None:
+            threading.Thread(target=self.run_check, args=("opened",), daemon=True).start()
         try:
-            a = self._wait("setup", **info)
+            a = self._wait("setup")
+            while a == "go" and self.check is not None and self.preview is not None:
+                self.set(phase="checking")
+                res = self.run_check("start")
+                self.start_check = res
+                if not res or res.get("matches") is not False:
+                    break
+                a = self._wait("setup", mismatch=True)  # "go_anyway", or "go" after fixing it: checked again
+            if a == "go_anyway":
+                a = "go"
             if a == "go" and self.preview is not None:
                 self._before = self.preview.latest()
         finally:
@@ -181,6 +236,11 @@ class WebOperator:
 
     def result(self, row) -> None:
         self.set(last=row_summary(row))
+
+    def updated(self, row) -> None:
+        with self.cond:
+            if self.state.get("last") and self.state["last"]["key"] == list(key(row)):
+                self.state["last"] = row_summary(row)
 
 
 class App:
@@ -254,6 +314,36 @@ class App:
                                                          for a in self.exp.arms],
                 "tasks": [{"id": t.id, "split": t.split, "instruction": t.instruction} for t in self.exp.tasks],
                 "grid": grid, "next_round": nxt, "busy": self.busy()}
+
+    def describe(self, k) -> str:
+        """The judge watches the recording of an episode and says what went wrong (in the background)."""
+        from spar_rsi.experiment import update_result
+        from spar_rsi.judge import describe_failure, judge_ask
+        from spar_rsi.record import pick_frames, read_jsonl
+        row = next((x for x in load_results(self.paths) if list(key(x)) == list(k)), None)
+        if row is None or not row.get("recording"):
+            return "no recording"
+        jask = self.judge or judge_ask(self.exp, self.exp.arm(row["arm"]))
+        if jask is None:
+            return "no judge in this experiment"
+        rdir = self.paths.root / row["recording"]
+
+        def work():
+            d = describe_failure(jask, row["instruction"], pick_frames(rdir), read_jsonl(rdir / "actions.jsonl"),
+                                 row.get("judge_reason") or "")
+            if "error" in d:
+                self.op.log(f"failure description: {d['error']}"[:200])
+                return
+
+            def change(x):
+                x.update(failure_note=d["what_went_wrong"], failure_moment_s=d["moment_s"])
+                if x.get("t_end_by") != "person" and d["moment_s"] is not None:
+                    x.update(t_end=d["moment_s"], t_end_by="auto")
+                return x
+            update_result(self.paths, tuple(k), change)
+            self.op.log(f"failure description of {k[1]} {k[2]}: done")
+        threading.Thread(target=work, daemon=True).start()
+        return "asked"
 
     def frames(self, rel: str) -> Dict[str, Any]:
         d = self.safe(rel)
@@ -367,8 +457,12 @@ def act(app: App, b: Dict[str, Any]) -> Dict[str, Any]:
     a, op = b.get("action"), app.op
     if a == "start_round":
         return {"result": app.start_round(int(b["round"]), b.get("arms") or None)}
-    if a in ("go", "skip", "quit"):
+    if a in ("go", "go_anyway", "skip", "quit"):
         return {"result": op.reply(a)}
+    if a == "check_setup":
+        return {"result": op.request_check()}
+    if a == "describe":
+        return {"result": app.describe([b["round"], b["arm"], b["task"], b["trial"]])}
     if a == "stop":
         return {"result": op.stop()}
     if a == "answer":

@@ -71,8 +71,8 @@ class FakeCell:
     of the instruction), asked once with the pick-and-place plan schema, and `judge(instruction, text_seen)` decides
     whether the episode succeeds. For tests and `spar-rsi selftest`."""
 
-    def __init__(self, judge: Callable[[str, str], bool]):
-        self.judge = judge
+    def __init__(self, judge: Callable[[str, str], bool], pace_s: float = 0.0):
+        self.judge, self.pace_s = judge, pace_s  # pace_s: how long a made-up episode lasts (to try the page)
 
     @staticmethod
     def image(seed: str, t: float = 0.0):
@@ -109,9 +109,17 @@ class FakeCell:
         import spar_real.runner as runner
         from spar.planning.vlm import PLAN_SCHEMA
         if recording is not None:
-            for k in range(3):
-                recording.frame("side", self.image(instruction, k))
-            recording.event("actions", kind="move", start=0.0, target_xyz_m=[0.4, 0.0, 0.2])
+            n = max(3, int(self.pace_s * 5))
+            marks = [(n * (j + 1) // 5, kind) for j, kind in enumerate(("move", "close", "move", "open"))]
+            for k in range(n):
+                if control is not None and control.stop_requested:
+                    break
+                recording.frame("side", self.image(instruction, k / 5))
+                recording.frame("wrist", self.image("wrist" + instruction, k / 5))
+                for kind in (kind for m, kind in marks if m == k):
+                    recording.event("actions", kind=kind, start=round(recording.t(), 3),
+                                    target_xyz_m=[0.4, 0.0, 0.2], arrived=True)
+                time.sleep(self.pace_s / n if self.pace_s else 0.01)
         fake = _RecordingPlanner()
         saved = runner.make_planner
         runner.make_planner = lambda pc, client=None: fake

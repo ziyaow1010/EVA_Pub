@@ -56,8 +56,21 @@ def _no_record(exp, a):
     return exp
 
 
+_FAKE = {"checks": 0}
+
+
 def fake_judge(system, images, text, schema):
-    """A stand-in judge (no model): done for every other task, from the task's wording."""
+    """A stand-in judge (no model): done for every other task, from the task's wording; a set-up that matches four
+    times in five; a made-up failure description."""
+    props = schema["properties"]
+    if "matches" in props:
+        _FAKE["checks"] += 1
+        ok = _FAKE["checks"] % 5 != 4
+        return {"matches": ok, "differences": "" if ok else "fake check: the bowl is about 3 cm further left than in "
+                "the reference"}, {"agent_calls": 1}
+    if "what_went_wrong" in props:
+        return {"what_went_wrong": "fake description: the gripper closed next to the object and lifted nothing",
+                "moment_s": 0.1}, {"agent_calls": 1}
     task = text.split("Task:")[-1].split("\n")[0].strip()
     done = sum(map(ord, task)) % 2 == 0
     return {"done": done, "confidence": "medium", "reason": f"fake judge: {'done' if done else 'not done'}",
@@ -83,7 +96,7 @@ def cmd_web(a):
     exp = _no_record(_exp(a), a)
     if a.fake:  # no robot and no model: to try the page
         exp.out_dir = str(Path(exp.out_dir) / "fake")
-        cell = FakeCell(lambda instruction, text: "note:" in text or sum(map(ord, instruction)) % 3 == 0)
+        cell = FakeCell(lambda instruction, text: "note:" in text or sum(map(ord, instruction)) % 3 == 0, pace_s=6.0)
         serve(exp, cell, a.host, a.port, judge=fake_judge if exp.judge or a.fake else None, ask=fake_review)
         return 0
     gate = "none" if a.yes else "step" if a.step else "first"

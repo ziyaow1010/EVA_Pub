@@ -5,7 +5,10 @@ Resumable: an episode with a result in results.jsonl is not run again; a void ep
 round.
 
 The operator (ConsoleOperator; spar_rsi.web.WebOperator; AutoOperator for tests) is asked:
-  setup(i, n, item, task, arm, ref, cfg) -> "go" | "skip" | "quit"   (ref: the first set-up of this task, an image)
+  setup(i, n, item, task, arm, ref, cfg, check) -> "go" | "skip" | "quit"
+      ref: the first set-up of this task in the round (an image path); check(live, reference) -> the judge's set-up
+      check (or None), for an operator that can see the cameras
+  start_check                   -> that check at the start, if made (attribute; optional)
   before_image()                -> the side image when the person pressed start, or None        (optional)
   running(recording, control)   -> the episode starts: what to show live, the stop button       (optional)
   images(saved)                 -> the images before and after were saved (relative paths)      (optional)
@@ -13,20 +16,26 @@ The operator (ConsoleOperator; spar_rsi.web.WebOperator; AutoOperator for tests)
   label(rec, task, arm, dt, judged, need) -> {"void": bool, "human": True | False | None, "note": str}
       need: the person's verdict is required (label: human, or the judge gave none)
   result(row)                   -> what was recorded                                            (optional)
+  updated(row)                  -> the same episode later, with the judge's failure description (optional)
+
+Without a person: a success ends (t_end) when the gripper let go after its last grasp; for a failure the judge
+watches the recording and says what went wrong (the note for the review) and from when it could no longer succeed.
 """
 from __future__ import annotations
 
 import shutil
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
 from spar_rsi.cell import arm_config
 from spar_rsi.digest import episode_text, memory_plan
 from spar_rsi.evolve import Ask, evolve_arm
-from spar_rsi.experiment import Experiment, Paths, append_result, key, load_results, schedule, success
+from spar_rsi.experiment import (Experiment, Paths, append_result, key, load_results, schedule, success,
+                                 update_result)
 from spar_rsi.inject import applied, entries_picked
-from spar_rsi.judge import judge_ask, judge_episode
-from spar_rsi.record import DEFAULT_RECORD, Control, Recording, jpeg_bytes
+from spar_rsi.judge import check_setup, describe_failure, judge_ask, judge_episode
+from spar_rsi.record import DEFAULT_RECORD, Control, Recording, jpeg_bytes, pick_frames, read_jsonl, release_time
 from spar_rsi.state import load_state
 
 
@@ -37,7 +46,7 @@ class ConsoleOperator:
     def __init__(self, input_fn: Callable[[str], str] = input, out: Callable[[str], None] = print):
         self.input, self.out = input_fn, out
 
-    def setup(self, i: int, n: int, item: Dict[str, Any], task, arm, ref=None, cfg=None) -> str:
+    def setup(self, i: int, n: int, item: Dict[str, Any], task, arm, ref=None, cfg=None, check=None) -> str:
         self.out(f"\n[round {item['round']}  {i + 1}/{n}]  arm {arm.id} ({arm.method})  task {task.id} ({task.split})"
                  f"  trial {item['trial'] + 1}\n  instruction: {task.instruction}"
                  + (f"\n  set up: {task.setup}" if task.setup else "")
@@ -79,7 +88,7 @@ class AutoOperator:
     def __init__(self, out: Callable[[str], None] = lambda s: None, human: bool = True):
         self.out, self.human = out, human
 
-    def setup(self, *a) -> str:
+    def setup(self, *a, **kw) -> str:
         return "go"
 
     def label(self, rec, task, arm, dt, judged=None, need=True):
@@ -145,6 +154,7 @@ def run_round(exp: Experiment, r: int, cell, operator, arms: Optional[List[str]]
         ensure_state(exp, paths, a, r, ask)
     rc = {**DEFAULT_RECORD, **exp.record}
     judges: Dict[str, Optional[Ask]] = {}
+    pending: List[threading.Thread] = []  # failure descriptions still being written
     skipped, ran, stop = set(), 0, False
     while not stop:  # a void episode comes back in the next pass
         done = {key(x) for x in load_results(paths)}
@@ -153,13 +163,15 @@ def run_round(exp: Experiment, r: int, cell, operator, arms: Optional[List[str]]
             break
         out(f"round {r}: {len(todo)} episodes to run ({len(done)} already in the experiment)")
         for i, s in enumerate(todo):
-            res = _episode(exp, paths, r, s, i, len(todo), cell, operator, rc, judges, judge, out)
+            res = _episode(exp, paths, r, s, i, len(todo), cell, operator, rc, judges, judge, out, pending)
             if res == "quit":
                 stop = True
                 break
             if res == "skip":
                 skipped.add((r, s["arm"], s["task"], s["trial"]))
             ran += res == "ran"
+    for th in pending:
+        th.join()
     logs = {}
     if evolve:
         for a in ids:
@@ -174,12 +186,67 @@ def run_round(exp: Experiment, r: int, cell, operator, arms: Optional[List[str]]
     return {"ran": ran, "updates": logs}
 
 
-def _episode(exp, paths, r, s, i, n, cell, operator, rc, judges, judge, out) -> str:
+INFRA_ERRORS = ("request_failed", "cli_timeout", "no result from the cli", "Connection refused", "timed out",
+                "URLError")
+
+
+def void_hint(rec: Dict[str, Any], stopped: bool, start_check: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Why this episode should perhaps be run again rather than counted (the person decides)."""
+    if start_check and start_check.get("matches") is False:
+        return f"set-up did not match the reference at the start: {start_check.get('differences', '')}"[:300]
+    if rec.get("backend_fault") and not stopped:
+        return f"arm fault: {rec['backend_fault']}"[:300]
+    plan = rec.get("plan") or {}
+    text = " ".join(str(x) for x in (plan.get("rationale"), (plan.get("usage") or {}).get("error"),
+                                       rec.get("failure_detail"), rec.get("error")) if x)
+    if any(m in text for m in INFRA_ERRORS):
+        return f"the model did not answer: {text}"[:300]
+    if rec.get("failure_category") == "agent_error":
+        return f"the program stopped with an error: {rec.get('failure_detail')}"[:300]
+    return None
+
+
+def _judge_of(exp, arm, judges, judge, out):
+    if not (exp.judge or judge is not None):
+        return None
+    if arm.id not in judges:
+        judges[arm.id] = judge or _try(lambda: judge_ask(exp, arm), out, "set up the judge")
+    return judges[arm.id]
+
+
+def _describe_later(exp, paths, k, rdir, instruction, reason, jask, operator, out) -> threading.Thread:
+    """The judge watches the recording of a failed episode; the row gets its description and, unless the person set
+    one, the end of the episode."""
+    def work():
+        frames = pick_frames(rdir)
+        d = describe_failure(jask, instruction, frames, read_jsonl(rdir / "actions.jsonl"), reason or "")
+        if "error" in d:
+            out(f"  failure description: {d['error']}"[:200])
+            return
+
+        def change(row):
+            row.update(failure_note=d["what_went_wrong"], failure_moment_s=d["moment_s"])
+            if row.get("t_end_by") != "person" and d["moment_s"] is not None:
+                row.update(t_end=d["moment_s"], t_end_by="auto")
+            return row
+        new = update_result(paths, k, change)
+        if new is not None and hasattr(operator, "updated"):
+            operator.updated(new)
+    th = threading.Thread(target=work, daemon=True, name="rsi-describe")
+    th.start()
+    return th
+
+
+def _episode(exp, paths, r, s, i, n, cell, operator, rc, judges, judge, out, pending) -> str:
     task, arm = exp.task(s["task"]), exp.arm(s["arm"])
     st = load_state(paths, arm.id, r, arm.method)
     cfg = arm_config(arm)
     open_agent = bool((cfg.open_agent or {}).get("enabled"))
-    go = operator.setup(i, n, s, task, arm, reference_image(paths, r, task.id, s["trial"]), cfg)
+    jask = _judge_of(exp, arm, judges, judge, out)
+    check = None
+    if jask is not None and (exp.judge or {}).get("setup_check", True):
+        check = lambda live, ref: check_setup(jask, task.instruction, task.setup, live, ref)
+    go = operator.setup(i, n, s, task, arm, reference_image(paths, r, task.id, s["trial"]), cfg, check)
     if go in ("quit", "skip"):
         return go
     rdir = paths.recording(arm.id, r, task.id, s["trial"], time.strftime("%Y%m%d_%H%M%S"))
@@ -214,10 +281,7 @@ def _episode(exp, paths, r, s, i, n, cell, operator, rc, judges, judge, out) -> 
     if exp.judge or judge is not None:
         if hasattr(operator, "judging"):
             operator.judging()
-        if arm.id not in judges:
-            judges[arm.id] = judge or _try(lambda: judge_ask(exp, arm), out, "set up the judge")
-        judged = (judge_episode(judges[arm.id], task.instruction, before, after) if judges[arm.id]
-                  else {"error": "no judge"})
+        judged = judge_episode(jask, task.instruction, before, after) if jask else {"error": "no judge"}
     jd = judged.get("done") if judged else None
     need = (arm.label or exp.label) == "human" or jd is None
     lab = operator.label(rec, task, arm, dt, judged, need)
@@ -229,13 +293,17 @@ def _episode(exp, paths, r, s, i, n, cell, operator, rc, judges, judge, out) -> 
     if open_agent:
         used["entries"] = entries_picked(rec)
     j = judged or {}
+    start_check = getattr(operator, "start_check", None)
+    t_end = release_time(rdir) if (verdict and recording) else None
     row = {
         "round": r, "arm": arm.id, "method": arm.method, "task": task.id, "trial": s["trial"], "split": task.split,
         "instruction": task.instruction, "success": verdict, "human_success": human, "judge_success": jd,
         "label_note": lab.get("note", ""), "judge_confidence": j.get("confidence"), "judge_reason": j.get("reason"),
         "judge_scene_changed": j.get("scene_changed"), "judge_error": j.get("error"), "judge_s": j.get("judge_s"),
         "claimed_success": rec.get("claimed_success"), "failure_category": rec.get("failure_category"),
-        "time_s": round(dt, 1), "t_end": None,
+        "time_s": round(dt, 1), "t_end": t_end, "t_end_by": "auto" if t_end is not None else None,
+        "failure_note": None, "failure_moment_s": None, "setup_check": start_check,
+        "void_hint": void_hint(rec, control.stop_requested, start_check),
         "planner_s": round(float((rec.get("usage") or {}).get("latency_s") or 0), 1),
         "stopped_by_operator": control.stop_requested, "stop_t": control.stopped_at,
         "notes_used": used["notes"], "entries_used": used["entries"], "memory_used": used["memory"],
@@ -248,6 +316,10 @@ def _episode(exp, paths, r, s, i, n, cell, operator, rc, judges, judge, out) -> 
     append_result(paths, row)
     if hasattr(operator, "result"):
         operator.result(row)
+    if (verdict is False and recording is not None and jask is not None
+            and (exp.judge or {}).get("describe_failures", True)):
+        pending.append(_describe_later(exp, paths, key(row), rdir, task.instruction, j.get("reason"), jask,
+                                       operator, out))
     return "ran"
 
 
@@ -257,17 +329,21 @@ def correct(exp: Experiment, round_: int, arm: str, task: str, trial: int, **cha
     results.jsonl (the last line wins)."""
     paths = Paths(exp)
     k = (int(round_), arm, task, int(trial))
-    row = next((x for x in load_results(paths) if key(x) == k), None)
-    if row is None:
-        raise KeyError(f"no episode {k}")
     bad = set(changes) - {"human_success", "label_note", "t_end", "void"}
     if bad:
         raise ValueError(f"cannot change {sorted(bad)}")
-    row = {**row, **changes, "corrected_ts": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    if "human_success" in changes:
-        h = changes["human_success"]
-        row["success"] = h if h is not None else row.get("judge_success")
-    append_result(paths, row)
+
+    def change(row):
+        row = {**row, **changes, "corrected_ts": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        if "human_success" in changes:
+            h = changes["human_success"]
+            row["success"] = h if h is not None else row.get("judge_success")
+        if "t_end" in changes:
+            row["t_end_by"] = "person" if changes["t_end"] is not None else None
+        return row
+    row = update_result(paths, k, change)
+    if row is None:
+        raise KeyError(f"no episode {k}")
     return row
 
 

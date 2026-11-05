@@ -137,6 +137,26 @@ where the person and the judge disagree. Mark the moment the task was done or lo
 which the report then uses for the seconds per episode), set or clear the person's verdict, add a note, or void the
 episode. Every change is a new line of results.jsonl (the last line wins).
 
+**What the judge's model decides instead of the person** (the person can change each of them):
+
+- **The set-up.** When the set-up page opens, and again when start is pressed, it compares the live side camera with
+  the first set-up of the task in the round (or, for the first arm, with the set-up line): "matches, start as it is"
+  (after an episode that left the scene untouched, nothing needs to be set up again) or what to move where. A
+  mismatch at start holds the episode until the person fixes it (checked again) or starts anyway (the episode is
+  then marked as perhaps void). `judge: {setup_check: false}` turns it off.
+- **The end of the episode** (`t_end`, the seconds the report counts): for a success, when the gripper let go after
+  its last grasp (placed and released); for a failure, the moment it watched in the recording from which the task
+  could no longer succeed.
+- **The note for the agent's review**: for a failure, what went wrong, from the recording (side camera frames around
+  the gripper actions, and the arm's motions); the person's note, if any, comes with it. `judge:
+  {describe_failures: false}` turns it off. "让 AI 看录像说哪里出了问题" on the review tab asks for any episode.
+- **Perhaps void**: an arm fault, a model that did not answer, an error of the program, or a set-up that did not match
+  at the start mark the episode; the page shows why, and voiding it is one click.
+- Verdicts given with low confidence are marked for a look.
+
+The person still sets the scene up, starts each episode, confirms the first move (unless `--yes`), stops an episode
+and moves the arm between episodes.
+
 The same rounds run in the terminal with `spar-rsi run --exp ... --round R [--arms ...] [--dry-run]`: Enter starts an
 episode, after it Enter takes the judge's verdict, `y` / `n` / `x` (void) give the person's, then an optional note.
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -138,6 +139,9 @@ class Experiment:
                     raise ExperimentError(f"arm {a.id}: control must be another arm with method none")
         if self.label not in LABELS:
             raise ExperimentError(f"label must be one of {LABELS}")
+        bad = set(self.judge) - {"config", "planner", "own", "setup_check", "describe_failures"}
+        if bad:
+            raise ExperimentError(f"unknown judge settings: {sorted(bad)}")
         if self.judge and not self.judge.get("own"):
             if not self.judge.get("config") or not Path(self.judge["config"]).exists():
                 raise ExperimentError("judge.config must name a SPAR config (or set judge.own: true)")
@@ -205,10 +209,27 @@ def load_results(paths: Paths) -> List[Dict[str, Any]]:
     return list(out.values())
 
 
+_WRITE = threading.Lock()  # the round's thread, the page's corrections and the failure descriptions all append
+
+
 def append_result(paths: Paths, rec: Dict[str, Any]) -> None:
     paths.results.parent.mkdir(parents=True, exist_ok=True)
-    with open(paths.results, "a") as f:
+    with _WRITE, open(paths.results, "a") as f:
         f.write(json.dumps(rec) + "\n")
+
+
+def update_result(paths: Paths, k: Tuple, fn) -> Optional[Dict[str, Any]]:
+    """Append the episode `k` changed by fn(latest row) -> new row (None: no change). Atomic against other writers."""
+    with _WRITE:
+        row = next((x for x in load_results(paths) if key(x) == tuple(k)), None)
+        if row is None:
+            return None
+        new = fn(dict(row))
+        if new is None:
+            return row
+        with open(paths.results, "a") as f:
+            f.write(json.dumps(new) + "\n")
+        return new
 
 
 def schedule(exp: Experiment, r: int, arms: Optional[List[str]] = None) -> List[Dict[str, Any]]:

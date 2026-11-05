@@ -161,8 +161,18 @@ def test_recorded_backend_logs_motions_and_obeys_the_stop(tmp_path, monkeypatch)
     assert len(robot) >= 2 and json.loads(robot[0])["position"][0] == 400.0
 
 
-def judge_by_color(answer):
+def judge_by_color(answer, matches=lambda: True, calls=None):
+    """A stand-in for the judge's model: the verdict from `answer(text)`, the set-up check from `matches()`, and a
+    failure description."""
     def ask(system, images, text, schema):
+        if calls is not None:
+            calls.append(next(k for k in ("done", "matches", "what_went_wrong") if k in schema["properties"]))
+        if "matches" in schema["properties"]:
+            ok = matches()
+            return {"matches": ok, "differences": "" if ok else "the bowl is 3 cm further left"}, {}
+        if "what_went_wrong" in schema["properties"]:
+            assert "Image 1: t = " in text and "gripper closed" in text
+            return {"what_went_wrong": "the cup slipped out when lifted", "moment_s": 99.0}, {}
         assert schema == JUDGE_SCHEMA and "Task:" in text and len(images) == 3
         return {"done": answer(text), "confidence": "high", "reason": "the carrot is in the bowl",
                 "scene_changed": ""}, {}
@@ -189,7 +199,7 @@ def test_the_judge_labels_the_round_and_the_arms_learn_from_it(tmp_path):
     assert len(res) == 6 and all(x["human_success"] is None for x in res)
     assert {x["task"]: x["success"] for x in res if x["arm"] == "l"} == {"carrot": True, "cube": False, "red": False}
     x = next(x for x in res if x["arm"] == "l" and x["task"] == "carrot")
-    assert x["recording_frames"] == 3 and set(x["after_images"]) == {"side", "wrist"} and x["before_image"]
+    assert x["recording_frames"] == 6 and set(x["after_images"]) == {"side", "wrist"} and x["before_image"]
     root = Paths(exp).root
     assert (root / x["before_image"]).exists() and (root / x["recording"] / "frames.jsonl").exists()
     assert len(seen) == 1 and "seen in the cameras afterwards: the carrot is in the bowl" in seen[0]
@@ -336,3 +346,84 @@ def test_a_page_on_the_network_needs_the_token(tmp_path):
         get(base, "/api/state")
     assert get(base, "/api/state?token=s3cret")["phase"] == "idle"
     srv.shutdown()
+
+
+# ------------------------------------------------------------------------------- what the AI decides instead
+def test_release_time_and_frames_for_the_judge(tmp_path):
+    from spar_rsi.record import pick_frames, release_time
+    rec = Recording(tmp_path / "r")
+    for k in range(12):
+        rec.frame("side", np.full((36, 64, 3), k * 20, np.uint8))
+    for kind in ("open", "close", "move", "open", "move", "open"):
+        rec.event("actions", kind=kind, start=0.0)
+    rec.close()
+    acts = [json.loads(x) for x in (tmp_path / "r" / "actions.jsonl").read_text().splitlines()]
+    assert release_time(tmp_path / "r") == round(acts[3]["t"], 2)  # the first opening after the last closing
+    fr = pick_frames(tmp_path / "r", k=4)
+    assert len(fr) == 4 and int(fr[-1][1][0, 0, 0]) == 220  # the last frame is always there
+
+
+def test_void_hints():
+    from spar_rsi.loop import void_hint
+    assert void_hint({}, False, {"matches": False, "differences": "bowl 3 cm left"}).startswith("set-up did not match")
+    assert void_hint({"backend_fault": "controller error 31"}, False, None).startswith("arm fault")
+    assert void_hint({"backend_fault": "stopped by the operator"}, True, None) is None
+    rec = {"plan": {"status": "error", "rationale": "request_failed: URLError(ConnectionRefusedError)"}}
+    assert void_hint(rec, False, None).startswith("the model did not answer")
+    assert void_hint({"failure_category": "grasp_failed"}, False, {"matches": True}) is None
+
+
+def test_without_a_person_the_ai_ends_and_describes_the_episodes(tmp_path):
+    exp = exp_file(tmp_path, [{"id": "f", "method": "none", "config": CFG}], rounds=1, label="judge",
+                   judge={"config": CFG})
+    calls = []
+    run_round(exp, 0, FakeCell(lambda i, t: True), AutoOperator(human=False),
+              judge=judge_by_color(lambda text: "carrot" in text, calls=calls), out=lambda s: None)
+    res = {x["task"]: x for x in load_results(Paths(exp))}
+    ok, bad = res["carrot"], res["cube"]
+    assert ok["success"] and ok["t_end_by"] == "auto" and 0 <= ok["t_end"] <= ok["time_s"] + 1
+    assert ok["failure_note"] is None and bad["failure_note"] == "the cup slipped out when lifted"
+    assert bad["t_end_by"] == "auto" and bad["t_end"] < 99.0  # clamped to the recording
+    assert calls.count("what_went_wrong") == 2 and calls.count("matches") == 0  # no set-up check without a camera view
+    correct(exp, 0, "f", "cube", 0, t_end=0.5)
+    x = next(x for x in load_results(Paths(exp)) if x["task"] == "cube")
+    assert x["t_end"] == 0.5 and x["t_end_by"] == "person"
+
+
+def test_the_page_checks_the_set_up_before_starting(web):
+    app, base = web
+    answers = iter([False, False, True] + [True] * 50)  # opened: wrong; start: still wrong; start again: right
+    app.judge = judge_by_color(lambda t: "carrot" in t, matches=lambda: next(answers))
+    post(base, {"action": "start_round", "round": 0, "arms": ["f"]})
+    s = wait_phase(base, {"setup"})
+    for _ in range(100):
+        s = get(base, "/api/state")
+        if s["setup_check"] and not s["setup_check"].get("running"):
+            break
+        time.sleep(0.05)
+    assert s["setup_check"]["matches"] is False and s["setup_check"]["when"] == "opened"
+    post(base, {"action": "go"})
+    for _ in range(100):
+        s = get(base, "/api/state")
+        if s.get("mismatch"):
+            break
+        time.sleep(0.05)
+    assert s["phase"] == "setup" and s["setup_check"]["when"] == "start"
+    item = s["item"]
+    post(base, {"action": "go"})  # checked again: right this time
+    s = wait_next(base, item)
+    x = load_results(Paths(app.exp))[0]
+    assert x["setup_check"]["matches"] is True and x["void_hint"] is None
+    item = s["item"]
+    post(base, {"action": "go"})
+    s = wait_next(base, item)
+    post(base, {"action": "quit"})
+    wait_phase(base, {"done"})
+
+
+def test_the_review_reads_what_the_judge_saw_and_the_recording_showed():
+    from spar_rsi.evolve import _result_line
+    line = _result_line({"judge_success": False, "judge_reason": "the cup lies on its side", "time_s": 40,
+                         "failure_note": "the cup slipped out when lifted at 12 s", "label_note": ""}, "judge")
+    assert line.startswith("result: not done; seen in the cameras afterwards: the cup lies on its side")
+    assert "what the recording shows: the cup slipped out when lifted at 12 s" in line

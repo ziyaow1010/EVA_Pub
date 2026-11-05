@@ -73,6 +73,8 @@ def _result_line(rec: Dict[str, Any], label: str) -> str:
     seen = f"; seen in the cameras afterwards: {_words_cap(rec['judge_reason'], 60)}" if (
         label == "judge" and rec.get("judge_reason")) else ""
     note = f"; their note: {rec['label_note']}" if rec.get("label_note") else ""
+    if rec.get("failure_note"):
+        note += f"; what the recording shows: {_words_cap(rec['failure_note'], 60)}"
     return f"result: {res}{seen}{note} ({rec.get('time_s', 0):.0f} s)"
 
 

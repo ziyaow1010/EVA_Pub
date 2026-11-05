@@ -387,3 +387,55 @@ def move_home(cfg, speed_rad_s: float = 0.35, open_gripper: bool = False) -> str
         return "gripper open" if code == 0 else f"gripper failed (SDK code {code})"
     finally:
         arm.disconnect()
+
+
+# ------------------------------------------------------------------------------------- reading a recording back
+def read_jsonl(path) -> List[Dict[str, Any]]:
+    p = Path(path)
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text().splitlines():
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+def release_time(rdir) -> Optional[float]:
+    """When the gripper last let go of something: the end of the first opening after the last closing (the moment a
+    pick-and-place is done: placed and released). None without such an opening."""
+    acts = read_jsonl(Path(rdir) / "actions.jsonl")
+    closes = [i for i, a in enumerate(acts) if a.get("kind") == "close"]
+    if not closes:
+        return None
+    opens = [a for a in acts[closes[-1] + 1:] if a.get("kind") == "open"]
+    return round(float(opens[0]["t"]), 2) if opens else None
+
+
+def pick_frames(rdir, cam: str = "side", k: int = 6) -> List[Any]:
+    """Up to k recorded frames [(t, rgb)]: those right after each gripper action, then evenly spread, and the last."""
+    from PIL import Image
+    rdir = Path(rdir)
+    fr = [x for x in read_jsonl(rdir / "frames.jsonl") if x.get("cam") == cam]
+    if not fr:
+        return []
+    ts = [x["t"] for x in fr]
+
+    def near(t):
+        return min(range(len(ts)), key=lambda i: abs(ts[i] - t))
+    want = [len(fr) - 1] + [near(a["t"] + 0.3) for a in read_jsonl(rdir / "actions.jsonl")
+                            if a.get("kind") in ("close", "open")]
+    want += [round(i * (len(fr) - 1) / max(k - 1, 1)) for i in range(k)]
+    idx = sorted(dict.fromkeys(want))
+    while len(idx) > k:  # drop the frame closest to its neighbour, never the last
+        gaps = [(ts[idx[i + 1]] - ts[idx[i]], i) for i in range(len(idx) - 2)]
+        idx.pop(min(gaps)[1] + 1 if min(gaps)[1] + 1 < len(idx) - 1 else min(gaps)[1])
+    out = []
+    for i in idx:
+        try:
+            out.append((ts[i], np.asarray(Image.open(rdir / fr[i]["file"]).convert("RGB"))))
+        except OSError:
+            pass
+    return out
