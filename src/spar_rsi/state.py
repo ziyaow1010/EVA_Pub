@@ -23,7 +23,7 @@ def load_state(paths: Paths, arm: str, r: int, method: str) -> Dict[str, Any]:
     p = paths.state(arm, r)
     if p.exists():
         return json.loads(p.read_text())
-    if r == 0:
+    if r == 0 or method == "none":  # an arm without updates keeps the empty state
         return empty_state(method)
     raise FileNotFoundError(f"{p}: the update after round {r - 1} has not been made (spar-rsi evolve)")
 

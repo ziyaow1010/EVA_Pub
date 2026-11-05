@@ -78,13 +78,30 @@ def unwrap_schema_shaped(data, schema: Dict, usage: Dict):
     return {k: found[k] for k in req}
 
 
+def rescale_coord01(data: Dict) -> bool:
+    """A pick-and-place plan whose coordinates (objects' point_px and bbox_px, skill calls' grasp_point_px) are all
+    within [0, 1] is answered in fractions of the image: scale them to the 0-1000 grid. Returns whether it did. The
+    coevo CaPtain-4B runs in SPAR (11-02) did the same; without it no plan of that model could be used."""
+    found = []
+    for key, fields in (("objects", ("point_px", "bbox_px")), ("skill_calls", ("grasp_point_px",))):
+        for d in data.get(key) or [] if isinstance(data, dict) else []:
+            if isinstance(d, dict):
+                found += [(d, f) for f in fields if isinstance(d.get(f), list) and d[f]
+                          and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in d[f])]
+    if not found or not all(0.0 <= v <= 1.0 for d, f in found for v in d[f]):
+        return False
+    for d, f in found:
+        d[f] = [v * 1000.0 for v in d[f]]
+    return True
+
+
 class OpenAICompatPlanner(VLMPlanner):
     agent_id = "openai_compat_planner_v1"
 
     def __init__(self, base_url: str, model: str, coord_space: str = "pixel", max_tokens: int = 8192,
                  temperature: float = 0.0, timeout_s: float = 600.0, api_key_env: Optional[str] = None,
                  structured_output: bool = True, opener=None, thinking: Optional[bool] = None, json_retry: int = 0,
-                 schema_unwrap: bool = False):
+                 schema_unwrap: bool = False, coord01_rescale: bool = False):
         self.base_url = os.path.expandvars(base_url).rstrip("/")
         self.model = model
         self.coord_space = coord_space
@@ -94,6 +111,7 @@ class OpenAICompatPlanner(VLMPlanner):
         self.api_key = os.environ.get(api_key_env, "") if api_key_env else ""
         self.structured_output = structured_output
         self.thinking, self.json_retry, self.schema_unwrap = thinking, int(json_retry), bool(schema_unwrap)
+        self.coord01_rescale = bool(coord01_rescale)
         self._open = opener or urllib.request.urlopen  # injectable for tests
 
     def _post(self, body: Dict) -> Dict:
@@ -102,6 +120,11 @@ class OpenAICompatPlanner(VLMPlanner):
                                               **({"Authorization": f"Bearer {self.api_key}"} if self.api_key else {})})
         with self._open(req, timeout=self.timeout_s) as r:
             return json.loads(r.read().decode())
+
+    def _coords(self, data: Dict, usage: Dict) -> Dict:
+        if self.coord01_rescale and rescale_coord01(data):
+            usage["coord01_rescaled"] = 1
+        return data
 
     def _ask(self, system: str, images_b64: List[str], text: str, schema: Dict) -> Tuple[Optional[Dict], Dict]:
         content = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + b}} for b in images_b64]
@@ -150,7 +173,7 @@ class OpenAICompatPlanner(VLMPlanner):
                 data = unwrap_schema_shaped(data, schema, usage)
             # a truncated reply can still contain a complete nested object: accept only the full top-level answer
             if data is not None and all(k in data for k in schema.get("required", [])):
-                return data, usage
+                return self._coords(data, usage), usage
             last_err = (f"no complete JSON answer (finish_reason={usage['finish_reason']}, {len(text)} chars): "
                         f"{text[:150]!r} ... {text[-150:]!r}")
         # ask again with the requirement restated instead of giving up on the episode (json_retry > 0)
@@ -181,7 +204,7 @@ class OpenAICompatPlanner(VLMPlanner):
                 data = unwrap_schema_shaped(data, schema, usage)
             if data is not None and all(k in data for k in schema.get("required", [])):
                 usage["json_retry_ok"] = True
-                return data, usage
+                return self._coords(data, usage), usage
         usage["agent_calls"] = max(usage["agent_calls"], 1)
         usage["error"] = last_err
         return None, usage

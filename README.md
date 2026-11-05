@@ -163,8 +163,9 @@ recorded in this repository yet.
 
 Rounds of self-improvement on the cell (arms that improve the agent between rounds through notes, general know-how or
 remembered successes, against a control arm; a person sets up and judges each episode): `spar-rsi`, see
-`docs/setup/real_rsi.md` and `configs/rsi/uf850_rsi_9b.yaml` (the agent with a local Qwen3.5-9B,
-`configs/experiments/uf850_pickplace_qwen35_9b.yaml`).
+`docs/setup/real_rsi.md` and `configs/rsi/uf850_rsi.yaml` (the pick-and-place agent with a local Qwen3.5-9B,
+`configs/experiments/uf850_pickplace_qwen35_9b.yaml`, and with Claude Opus through the Claude Code CLI; CaPtain-4B,
+`configs/experiments/uf850_pickplace_captain4b.yaml`, as a fixed baseline model).
 
 ## Experiment configs
 

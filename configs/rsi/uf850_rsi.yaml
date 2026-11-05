@@ -1,0 +1,75 @@
+# Rounds of self-improvement (RSI) of the SPAR agent alone (no VLA) on the UFACTORY 850 cell. docs/setup/real_rsi.md
+#   export SPAR_VLM_URL=http://127.0.0.1:8301/v1    # Qwen3.5-9B (scripts/rsi/serve_vlm.sh; SSH tunnel to the GPU host)
+#   export CAPTAIN_URL=http://127.0.0.1:8302/v1     # CaPtain-4B, the fixed baseline model
+#   claude --version                                # Opus goes through the Claude Code CLI, logged in on this host
+#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0 --dry-run    # plans only, nothing moves
+#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0              # then rounds 1, 2, 3
+#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0 --arms 9b_fixed,9b_lessons,9b_knowledge,captain  # a part
+#   spar-rsi report --exp configs/rsi/uf850_rsi.yaml
+name: uf850_rsi_v1
+out_dir: outputs/rsi/uf850_rsi_v1
+rounds: 4              # round 0 with empty states, then three updated rounds
+trials_per_task: 1     # every arm runs every task once per round, from the same set-up
+label: human           # the updates learn from the person's verdict; "self" = from the agent's own claim only
+seed: 0
+# The review after each round is made by the arm's own model (the agent improves itself). For the 9B: thinking on and
+# room for it, as in the coevo 10-14 self-improvement runs. The Claude CLI ignores these; its arms set a higher effort
+# than for planning (arm `reviewer`, applied over these).
+reviewer:
+  thinking: true
+  max_tokens: 12000
+  temperature: 0.6
+
+# Replace with the objects on the table. "evolve" tasks are reviewed after every round; "heldout" tasks are only run
+# (they measure whether what was learned carries over). Keep the set-up the same for every arm of a task.
+tasks:
+  - {id: carrot_bowl,   split: evolve,  instruction: "put the carrot in the blue bowl",
+     setup: "carrot and blue bowl apart on the table, a second bowl as a distractor"}
+  - {id: corn_bowl,     split: evolve,  instruction: "put the corn in the bowl",
+     setup: "corn and one bowl"}
+  - {id: green_cube,    split: evolve,  instruction: "put the green cube into the plastic cup",
+     setup: "red, green and blue cubes, the plastic cup"}
+  - {id: chili_plate,   split: evolve,  instruction: "put the chili on the plate",
+     setup: "chili and a plate, the carrot as a distractor"}
+  - {id: cups_bowls,    split: evolve,  instruction: "put each cup into the bowl of the matching color",
+     setup: "three cups and three bowls of matching colors, mixed"}
+  - {id: two_veg,       split: evolve,  instruction: "put the carrot and the corn in the bowl",
+     setup: "carrot, corn and one bowl"}
+  - {id: red_cube,      split: heldout, instruction: "put the red cube into the plastic cup",
+     setup: "red, green and blue cubes, the plastic cup"}
+  - {id: cabbage_bowl,  split: heldout, instruction: "put the cabbage in the bowl that is closest to it",
+     setup: "cabbage and two bowls at different distances"}
+
+# The same pick-and-place agent and cell settings throughout; only the model and the way of improving differ. An arm
+# that updates itself is compared with the "none" arm of the same config and planner (its control).
+arms:
+  # the local Qwen3.5-9B
+  - {id: 9b_fixed,       method: none,      config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  - {id: 9b_lessons,     method: lessons,   config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  - {id: 9b_knowledge,   method: knowledge, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # Claude Opus through the Claude Code CLI (`claude` on PATH; effort low for planning, about 8 s a plan)
+  - {id: opus_fixed,     method: none,      config: configs/experiments/uf850_claude_code.yaml,
+     planner: {cli_path: claude}}
+  - {id: opus_lessons,   method: lessons,   config: configs/experiments/uf850_claude_code.yaml,
+     planner: {cli_path: claude}, reviewer: {effort: high, timeout_s: 900}}
+  - {id: opus_knowledge, method: knowledge, config: configs/experiments/uf850_claude_code.yaml,
+     planner: {cli_path: claude}, reviewer: {effort: high, timeout_s: 900}}
+  # Baseline model, no updates: CaPtain-4B in the same agent, in the first and the last round only
+  - {id: captain,        method: none,      config: configs/experiments/uf850_pickplace_captain4b.yaml, rounds: [0, 3]}
+
+  # Optional arms (each adds one episode per task per round it runs in):
+  # The same notes, learned from the agent's own verdict instead of the person's (no human in the loop):
+  # - {id: 9b_lessons_self, method: lessons, label: self, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # Remembered successes shown as example plans (per-task replay, as the benchmark agents that evolve per task):
+  # - {id: 9b_memory, method: memory, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # The 9B plans, Opus reviews (a teacher, not self-improvement):
+  # - {id: 9b_lessons_opus_review, method: lessons, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml,
+  #    reviewer: {kind: claude_code, model: opus, cli_path: claude, effort: high, timeout_s: 900}}
+  # The open agent of the real-speed branch (stage by stage), whose triage picks learned entries like hand-written ones:
+  # - {id: opus_open_fixed, method: none, config: configs/experiments/uf850_open_claude_code.yaml,
+  #    planner: {cli_path: claude}}
+  # - {id: opus_open_knowledge, method: knowledge, config: configs/experiments/uf850_open_claude_code.yaml,
+  #    planner: {cli_path: claude}, reviewer: {effort: high, timeout_s: 900}}
+  # Another fixed model in the same agent, e.g. the AgenticRoboRL weights served by vLLM:
+  # - {id: arl, method: none, rounds: [0, 3], config: configs/experiments/uf850_pickplace_qwen35_9b.yaml,
+  #    planner: {model: <served name>, base_url: "${ARL_VLM_URL}"}}

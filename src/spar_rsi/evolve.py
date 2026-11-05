@@ -108,11 +108,12 @@ def failure_images(rows: List[Dict[str, Any]], k: int) -> List[str]:
 
 
 def reviewer_ask(exp: Experiment, arm: Arm) -> Ask:
-    """The review call goes to the arm's own planner model (with the experiment's reviewer overrides, e.g. thinking on):
-    the agent improves itself. Point `reviewer` at another model for a teacher variant."""
+    """The review call goes to the arm's own planner model, with the review settings of the experiment and then of the
+    arm over it (e.g. thinking on for the 9B, a higher effort for Claude): the agent improves itself. Point the arm's
+    `reviewer` at another model for a teacher variant."""
     from spar_rsi.cell import arm_config
     from spar_real.runner import real_planner
-    cfg = arm_config(arm, exp.reviewer)
+    cfg = arm_config(arm, {**exp.reviewer, **arm.reviewer})
     planner = real_planner(cfg.agent.planner, True)
     return planner._ask
 

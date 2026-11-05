@@ -68,8 +68,8 @@ def round_complete(exp: Experiment, paths: Paths, arm_id: str, r: int) -> bool:
 
 
 def ensure_state(exp: Experiment, paths: Paths, arm_id: str, r: int, ask: Optional[Ask] = None) -> None:
-    """State r exists, or round r-1 is complete and the update is made now."""
-    if r == 0 or paths.state(arm_id, r).exists():
+    """State r exists, or round r-1 is complete and the update is made now. An arm without updates needs none."""
+    if r == 0 or exp.arm(arm_id).method == "none" or paths.state(arm_id, r).exists():
         return
     if not round_complete(exp, paths, arm_id, r - 1):
         raise RuntimeError(f"arm {arm_id}: round {r - 1} is not complete, so round {r} cannot start")
@@ -83,7 +83,7 @@ def run_round(exp: Experiment, r: int, cell, operator, arms: Optional[List[str]]
     snap = paths.root / "experiment.yaml"
     if exp.source_path and not snap.exists():
         shutil.copy(exp.source_path, snap)
-    ids = [a.id for a in exp.arms if arms is None or a.id in arms]
+    ids = [a.id for a in exp.arms if (arms is None or a.id in arms) and a.runs_in(r)]
     for a in ids:
         ensure_state(exp, paths, a, r, ask)
     done = {(int(x["round"]), x["arm"], x["task"], int(x["trial"])) for x in load_results(paths)}
@@ -102,7 +102,11 @@ def run_round(exp: Experiment, r: int, cell, operator, arms: Optional[List[str]]
             continue
         with applied(st, arm.method, task.instruction, open_agent, exp.limit("memory_min_overlap")) as used:
             t0 = time.monotonic()
-            rec = cell.run(cfg, task.instruction, paths.episodes(arm.id, r), one_pass=arm.one_pass)
+            try:
+                rec = cell.run(cfg, task.instruction, paths.episodes(arm.id, r), one_pass=arm.one_pass)
+            except Exception as e:  # e.g. a reply the agent's code cannot use: the person still gives the verdict
+                out(f"  the episode stopped with an error: {e!r}"[:400])
+                rec = error_record(task.instruction, e)
             dt = time.monotonic() - t0
         verdict, note = operator.label(rec, task, arm, dt)
         if verdict is None:
@@ -123,10 +127,17 @@ def run_round(exp: Experiment, r: int, cell, operator, arms: Optional[List[str]]
     logs = {}
     if evolve:
         for a in ids:
-            if round_complete(exp, paths, a, r) and r + 1 < exp.rounds:
+            if exp.arm(a).method != "none" and round_complete(exp, paths, a, r) and r + 1 < exp.rounds:
                 logs[a] = evolve_arm(exp, paths, a, r, ask=ask)
                 out(f"update after round {r}, arm {a}: {summary_of(logs[a])}")
     return {"ran": ran, "updates": logs}
+
+
+def error_record(instruction: str, e: Exception) -> Dict[str, Any]:
+    """An episode that stopped with an exception, in the shape of an episode record."""
+    detail = f"{type(e).__name__}: {e}"[:300]
+    return {"instruction": instruction, "agent": "classic", "claimed_success": None, "failure_category": "agent_error",
+            "failure_detail": detail, "error": detail, "plan": None, "steps": [], "episode_json": None}
 
 
 def summary_of(log: Dict[str, Any]) -> str:

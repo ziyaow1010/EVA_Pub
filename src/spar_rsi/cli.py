@@ -43,7 +43,8 @@ def cmd_status(a):
     for r in range(exp.rounds):
         n = len(schedule(exp, r))
         k = sum(1 for x in res if int(x["round"]) == r)
-        states = [a.id for a in exp.arms if paths.state(a.id, r).exists() or r == 0]
+        states = [a.id for a in exp.arms if a.runs_in(r) and a.method != "none"
+                  and (paths.state(a.id, r).exists() or r == 0)]
         print(f"  round {r}: {k}/{n} episodes labelled; state ready for: {', '.join(states) or '-'}")
     return 0
 
@@ -64,7 +65,7 @@ def cmd_evolve(a):
     from spar_rsi.loop import round_complete, summary_of
     exp = _exp(a)
     paths = Paths(exp)
-    for arm in _arms(a) or [x.id for x in exp.arms]:
+    for arm in _arms(a) or [x.id for x in exp.arms if x.method != "none"]:
         if not round_complete(exp, paths, arm, a.round) and not a.force:
             print(f"{arm}: round {a.round} is not complete (use --force to update from what there is)")
             continue

@@ -1,5 +1,7 @@
 """Per arm and round: success on the tasks learned from and on the held-out tasks, time per episode, size of the state,
-and paired comparisons (same task and trial) against the arm's round 0 and against the control arm in the same round."""
+and paired comparisons (same task and trial) against the arm's round 0 and against its control arm (the same agent and
+model without updates) in the same round; then the updated rounds together against the control, and every pair of arms
+in the last round both ran (e.g. an arm after its updates against a fixed baseline model)."""
 from __future__ import annotations
 
 import json
@@ -33,9 +35,9 @@ def _frac(xs: List[Dict]) -> str:
 def table(exp: Experiment) -> List[Dict[str, Any]]:
     paths = Paths(exp)
     res = load_results(paths)
-    control = next((a.id for a in exp.arms if a.method == "none"), None)
     rows = []
     for arm in exp.arms:
+        control = exp.control_of(arm.id)
         for r in range(exp.rounds):
             xs = [x for x in res if x["arm"] == arm.id and int(x["round"]) == r]
             if not xs:
@@ -51,7 +53,7 @@ def table(exp: Experiment) -> List[Dict[str, Any]]:
                 row["state"] = {"notes": len(s["notes"]), "entries": len(s["entries"]), "memory": len(s["memory"])}
             for name, other in (("vs_round0", [x for x in res if x["arm"] == arm.id and int(x["round"]) == 0]),
                                 ("vs_control", [x for x in res if x["arm"] == control and int(x["round"]) == r])):
-                if (name == "vs_round0" and r == 0) or (name == "vs_control" and arm.id == control) or not other:
+                if (name == "vs_round0" and r == 0) or (name == "vs_control" and control is None) or not other:
                     continue
                 n, b, c = _paired(xs, other)
                 row[name] = {"pairs": n, "better": b, "worse": c, "p": round(mcnemar_p(b, c), 3)}
@@ -63,10 +65,10 @@ def pooled(exp: Experiment, first: int = 1) -> List[Dict[str, Any]]:
     """Each arm against the control arm over rounds >= first together, paired by round, task and trial: one round
     of a handful of tasks cannot show a difference; the updated rounds together can."""
     res = load_results(Paths(exp))
-    control = next((a.id for a in exp.arms if a.method == "none"), None)
     out = []
     for arm in exp.arms:
-        if arm.id == control:
+        control = exp.control_of(arm.id)
+        if control is None:
             continue
         for split in ("evolve", "heldout"):
             pick = lambda a: {(int(x["round"]), x["task"], int(x["trial"])): bool(x["success"]) for x in res
@@ -77,9 +79,35 @@ def pooled(exp: Experiment, first: int = 1) -> List[Dict[str, Any]]:
                 continue
             b = sum(ia[k] and not ic[k] for k in common)
             c = sum(ic[k] and not ia[k] for k in common)
-            out.append({"arm": arm.id, "split": split, "pairs": len(common), "arm_success": sum(ia[k] for k in common),
-                        "control_success": sum(ic[k] for k in common), "better": b, "worse": c,
-                        "p": round(mcnemar_p(b, c), 3)})
+            out.append({"arm": arm.id, "control": control, "split": split, "pairs": len(common),
+                        "arm_success": sum(ia[k] for k in common), "control_success": sum(ic[k] for k in common),
+                        "better": b, "worse": c, "p": round(mcnemar_p(b, c), 3)})
+    return out
+
+
+def head_to_head(exp: Experiment) -> List[Dict[str, Any]]:
+    """Every arm that updates itself against every other arm, in the last round both ran, all tasks, paired by task
+    and trial: e.g. the 9B after its updates against a fixed baseline model that runs only in some rounds."""
+    res = load_results(Paths(exp))
+    by = lambda a, r: {(x["task"], int(x["trial"])): bool(x["success"]) for x in res
+                       if x["arm"] == a and int(x["round"]) == r}
+    rounds = lambda a: {int(x["round"]) for x in res if x["arm"] == a}
+    out = []
+    for arm in exp.arms:
+        if arm.method == "none":
+            continue
+        for other in exp.arms:
+            both = rounds(arm.id) & rounds(other.id)
+            if other.id == arm.id or not both:
+                continue
+            r = max(both)
+            ia, io = by(arm.id, r), by(other.id, r)
+            common = sorted(set(ia) & set(io))
+            b = sum(ia[k] and not io[k] for k in common)
+            c = sum(io[k] and not ia[k] for k in common)
+            out.append({"arm": arm.id, "other": other.id, "round": r, "pairs": len(common),
+                        "arm_success": sum(ia[k] for k in common), "other_success": sum(io[k] for k in common),
+                        "better": b, "worse": c, "p": round(mcnemar_p(b, c), 3)})
     return out
 
 
@@ -98,9 +126,18 @@ def markdown(exp: Experiment) -> str:
     pl = pooled(exp)
     if pl:
         lines += ["", "## Updated rounds (1 and later) together, against the control arm, paired", "",
-                  "| arm | tasks | pairs | arm succeeded | control succeeded | +/- | p |", "|---|---|---|---|---|---|---|"]
-        lines += [f"| {x['arm']} | {'learned from' if x['split'] == 'evolve' else 'held out'} | {x['pairs']} | "
-                  f"{x['arm_success']} | {x['control_success']} | +{x['better']}/-{x['worse']} | {x['p']} |" for x in pl]
+                  "| arm | control | tasks | pairs | arm succeeded | control succeeded | +/- | p |",
+                  "|---|---|---|---|---|---|---|---|"]
+        lines += [f"| {x['arm']} | {x['control']} | {'learned from' if x['split'] == 'evolve' else 'held out'} | "
+                  f"{x['pairs']} | {x['arm_success']} | {x['control_success']} | +{x['better']}/-{x['worse']} | "
+                  f"{x['p']} |" for x in pl]
+    hh = head_to_head(exp)
+    if hh:
+        lines += ["", "## Each arm that updates itself against every other arm, in the last round both ran, all tasks, "
+                  "paired", "", "| arm | other arm | round | pairs | arm succeeded | other succeeded | +/- | p |",
+                  "|---|---|---|---|---|---|---|---|"]
+        lines += [f"| {x['arm']} | {x['other']} | {x['round']} | {x['pairs']} | {x['arm_success']} | "
+                  f"{x['other_success']} | +{x['better']}/-{x['worse']} | {x['p']} |" for x in hh]
     return "\n".join(lines) + "\n"
 
 

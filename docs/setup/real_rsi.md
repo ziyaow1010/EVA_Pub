@@ -20,34 +20,71 @@ settings (for the 9B: thinking on). `label: human` (default) makes the updates l
 `label: self` (per experiment or per arm) from the agent's own claim only, for an arm without a person in the loop.
 In simulation the agent's own claim was wrong in about a fifth of the episodes, so `self` is an ablation.
 
+## Models
+
+The same pick-and-place agent and cell settings throughout; an arm's config and `planner:` overrides choose the
+model. The example experiment `configs/rsi/uf850_rsi.yaml` has three of them:
+
+| arms | model | config |
+|---|---|---|
+| `9b_fixed`, `9b_lessons`, `9b_knowledge` | Qwen3.5-9B served by vLLM, with the settings of the coevo simulation runs | `uf850_pickplace_qwen35_9b.yaml` |
+| `opus_fixed`, `opus_lessons`, `opus_knowledge` | Claude Opus through the Claude Code CLI on the robot host (effort low for planning, high for the review) | `uf850_claude_code.yaml` with `planner: {cli_path: claude}` |
+| `captain` | CaPtain-4B served by vLLM, a fixed baseline: no updates, rounds 0 and 3 only | `uf850_pickplace_captain4b.yaml` |
+
+An arm that updates itself is compared with its **control**: the `none` arm with the same config and planner (the
+same agent and model), or the one named by `control:`. `rounds: [0, 3]` runs an arm in those rounds only (a fixed
+baseline model; arms that update themselves run every round). `reviewer:` sets the arm's review settings over the
+experiment's (`reviewer: {effort: high}` for Claude; `reviewer: {kind: claude_code, ...}` makes another model the
+reviewer, a teacher rather than self-improvement).
+
+CaPtain answers coordinates in 0-1 fractions of the image (the convention of its own harness);
+`coord01_rescale: true` maps a reply whose coordinates are all within [0, 1] to SPAR's 0-1000 grid, as the coevo
+simulation runs did (without it none of its plans could be used there).
+
 Held-out tasks (`split: heldout`) are run every round but never enter an update: not in the review, not in the use
 statistics. They measure whether what was learned carries over to tasks the agent did not learn from.
 
 ## Setup
 
-GPU host (any machine the robot host can reach):
+GPU host (one card of about 24 GB holds both open models):
 
 ```bash
-MODEL=/path/to/Qwen3.5-9B PORT=8301 GPU=0 bash scripts/rsi/serve_qwen35_9b.sh
+MODEL=/path/to/Qwen3.5-9B PORT=8301 GPU=0 UTIL=0.5 bash scripts/rsi/serve_vlm.sh
+MODEL=/path/to/CaPtain-4B NAME=captain-4b PORT=8302 GPU=0 UTIL=0.3 bash scripts/rsi/serve_vlm.sh
 ```
 
-Robot host (the cell's environment from [real_robot.md](real_robot.md); `pip install -e .` registers `spar-rsi`):
+The servers listen on 127.0.0.1 only. From the robot host, open an SSH tunnel to the GPU host and keep it open:
 
 ```bash
-export SPAR_VLM_URL=http://<gpu-host>:8301/v1
+ssh -N -L 8301:127.0.0.1:8301 -L 8302:127.0.0.1:8302 <user>@<gpu-host>
+```
+
+(`HOST=0.0.0.0 API_KEY=<secret>` makes a server listen on the network instead; then `export SPAR_VLM_KEY=<secret>` on
+the robot host.)
+
+Robot host (the cell's environment from [real_robot.md](real_robot.md); `pip install -e .` registers `spar-rsi`; the
+Claude Code CLI installed and logged in for the Opus arms):
+
+```bash
+export SPAR_VLM_URL=http://127.0.0.1:8301/v1 CAPTAIN_URL=http://127.0.0.1:8302/v1
 spar-real status --config configs/experiments/uf850_pickplace_qwen35_9b.yaml
-spar-real run --config configs/experiments/uf850_pickplace_qwen35_9b.yaml "put the carrot in the blue bowl" --dry-run
+for c in uf850_pickplace_qwen35_9b uf850_claude_code uf850_pickplace_captain4b; do
+  spar-real run --config configs/experiments/$c.yaml "put the carrot in the blue bowl" --dry-run; done
 ```
 
-Edit `configs/rsi/uf850_rsi_9b.yaml`: the tasks (the objects you have, a one-line set-up for each, which ones are
+(`uf850_claude_code.yaml` names the CLI by its path on the cell's original host; the experiment's Opus arms use
+`claude` from PATH.)
+
+Edit `configs/rsi/uf850_rsi.yaml`: the tasks (the objects you have, a one-line set-up for each, which ones are
 held out) and the arms. Every arm config is a normal SPAR experiment config; `planner:` overrides its planner
 settings (another served model, e.g. `{model: <name>, base_url: "${OTHER_URL}"}`).
 
 ## Running a round
 
 ```bash
-spar-rsi run --exp configs/rsi/uf850_rsi_9b.yaml --round 0 --dry-run   # plans only, nothing moves; results kept apart
-spar-rsi run --exp configs/rsi/uf850_rsi_9b.yaml --round 0             # then --round 1, 2, 3
+spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0 --dry-run   # plans only, nothing moves; results kept apart
+spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0             # then --round 1, 2, 3
+spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0 --arms 9b_fixed,9b_lessons,9b_knowledge,captain   # a part
 ```
 
 For every task (in an order fixed by the seed and the round), every arm runs back to back from the same set-up; the
@@ -57,14 +94,18 @@ is confirmed as with `spar-real run` (`--step`: every move; `--yes`: none). Afte
 `n` (not done) or `x` (void: a set-up or hardware problem; the episode is run again later), then an optional
 one-line note for the agent's review, e.g. "slipped out of the fingers when lifted", "placed next to the bowl".
 
-A round can be stopped and resumed at any time: labelled episodes are not run again. When an arm has every episode
+An episode that stops with an error (for example a reply the agent's code cannot use) is reported and labelled like any
+other: `n` if the arm did not do the task, `x` if it was the set-up or the hardware.
+
+A round can be stopped and resumed at any time: labelled episodes are not run again; `--arms` runs some arms now and
+the others later, and an arm's update is made as soon as its round is complete. When an arm has every episode
 of the round, its update is made (a few minutes per arm for the 9B with thinking) and printed; the next round
 starts with it. `spar-rsi evolve --round R` redoes or forces an update.
 
 ```bash
-spar-rsi status --exp configs/rsi/uf850_rsi_9b.yaml            # what is labelled, which states exist
-spar-rsi state  --exp configs/rsi/uf850_rsi_9b.yaml --arm lessons   # the notes / entries / memory an arm has now
-spar-rsi report --exp configs/rsi/uf850_rsi_9b.yaml --out report.md
+spar-rsi status --exp configs/rsi/uf850_rsi.yaml            # what is labelled, which states exist
+spar-rsi state  --exp configs/rsi/uf850_rsi.yaml --arm lessons   # the notes / entries / memory an arm has now
+spar-rsi report --exp configs/rsi/uf850_rsi.yaml --out report.md
 ```
 
 ## What is recorded
@@ -82,13 +123,15 @@ outputs/rsi/<name>/
 
 The report gives, per arm and round, the success rate on the tasks learned from and on the held-out tasks, seconds
 per episode and the size of the state, with exact McNemar tests paired by task and trial against the arm's round 0
-and against the control arm; then the updated rounds together against the control arm (one round of a handful of
-tasks cannot show a difference; three can), and every failure with the agent's category and the person's note.
+and against its control arm; then the updated rounds together against the control arm (one round of a handful of
+tasks cannot show a difference; three can); then every arm that updates itself against every other arm in the last
+round both ran (e.g. the 9B after three updates against CaPtain-4B); and every failure with the agent's category and
+the person's note.
 
 ## Without the robot
 
 ```bash
-spar-rsi selftest --exp configs/rsi/uf850_rsi_9b.yaml --out /tmp/rsi_selftest --fake-reviewer
+spar-rsi selftest --exp configs/rsi/uf850_rsi.yaml --out /tmp/rsi_selftest --fake-reviewer
 pytest tests/rsi
 ```
 

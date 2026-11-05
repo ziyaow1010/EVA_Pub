@@ -58,6 +58,9 @@ class PlannerConfig:
     thinking: Optional[bool] = None
     json_retry: int = 0
     schema_unwrap: bool = False
+    # openai_compat, pick-and-place plans: a model that answers in 0-1 fractions of the image (CaPtain-4B, the
+    # convention of its own harness) has a reply whose coordinates are all within [0, 1] scaled to the 0-1000 grid
+    coord01_rescale: bool = False
 
     def validate(self):
         if self.kind not in ("rule", "claude_api", "claude_code", "openai_compat"):

@@ -48,3 +48,22 @@ def test_schema_shaped_answer_is_unwrapped():
     assert planner(opener, schema_unwrap=True)._ask("s", [], "t", SCHEMA)[0] == {"objects": [1], "skill_calls": [2]}
     opener, _ = endpoint([json.dumps(nested)])
     assert planner(opener)._ask("s", [], "t", SCHEMA)[0] is None
+
+
+PLAN = {"objects": [{"object_id": "o1", "point_px": [0.42, 0.61], "bbox_px": [0.4, 0.58, 0.45, 0.65]}],
+        "skill_calls": [{"skill_name": "pick_place", "grasp_point_px": [0.43, 0.6]}]}
+
+
+def test_a_reply_in_0_1_fractions_is_scaled_to_the_grid_when_configured():
+    opener, _ = endpoint([json.dumps(PLAN)])
+    data, usage = planner(opener, coord01_rescale=True)._ask("s", [], "t", SCHEMA)
+    assert data["objects"][0]["point_px"] == [420.0, 610.0] and data["skill_calls"][0]["grasp_point_px"] == [430.0, 600.0]
+    assert usage["coord01_rescaled"] == 1
+    opener, _ = endpoint([json.dumps(PLAN)])
+    data, usage = planner(opener)._ask("s", [], "t", SCHEMA)  # off: as answered
+    assert data["objects"][0]["point_px"] == [0.42, 0.61] and "coord01_rescaled" not in usage
+    grid = json.loads(json.dumps(PLAN))
+    grid["objects"][0]["point_px"] = [420, 610]  # one coordinate above 1: the reply is on the grid already
+    opener, _ = endpoint([json.dumps(grid)])
+    data, usage = planner(opener, coord01_rescale=True)._ask("s", [], "t", SCHEMA)
+    assert data["skill_calls"][0]["grasp_point_px"] == [0.43, 0.6] and "coord01_rescaled" not in usage

@@ -49,6 +49,12 @@ class Arm:
     planner: Dict[str, Any] = field(default_factory=dict)  # overrides of agent.planner (e.g. another served model)
     one_pass: bool = False      # spar-real run --one-pass (the pick-and-place one-pass agent)
     label: Optional[str] = None  # overrides the experiment's label for this arm's updates (e.g. a "self" ablation)
+    reviewer: Dict[str, Any] = field(default_factory=dict)  # this arm's review settings, over the experiment's
+    rounds: Optional[List[int]] = None  # the rounds the arm runs in (default: all), e.g. [0, 3] for a fixed baseline
+    control: Optional[str] = None  # the "none" arm it is compared with (default: the one with the same config+planner)
+
+    def runs_in(self, r: int) -> bool:
+        return self.rounds is None or r in self.rounds
 
 
 @dataclass
@@ -73,6 +79,17 @@ class Experiment:
 
     def limit(self, key: str):
         return self.limits.get(key, DEFAULT_LIMITS[key])
+
+    def control_of(self, aid: str) -> Optional[str]:
+        """The arm without updates that `aid` is compared with: its `control`, else the first "none" arm with the same
+        config and planner (the same agent and model). None for a "none" arm itself."""
+        a = self.arm(aid)
+        if a.control:
+            return a.control
+        if a.method == "none":
+            return None
+        return next((b.id for b in self.arms if b.method == "none" and b.id != aid and b.config == a.config
+                     and b.planner == a.planner), None)
 
     @classmethod
     def from_yaml(cls, path) -> "Experiment":
@@ -106,6 +123,14 @@ class Experiment:
                 raise ExperimentError(f"arm {a.id}: label must be one of {LABELS}")
             if not Path(a.config).exists():
                 raise ExperimentError(f"arm {a.id}: config {a.config} not found (paths are relative to the repo root)")
+            if a.rounds is not None and (not a.rounds or any(not 0 <= int(r) < self.rounds for r in a.rounds)):
+                raise ExperimentError(f"arm {a.id}: rounds must be a non-empty list of rounds 0..{self.rounds - 1}")
+            if a.rounds is not None and a.method != "none" and sorted(a.rounds) != list(range(len(a.rounds))):
+                raise ExperimentError(f"arm {a.id}: an arm that updates itself runs every round from 0 on")
+            if a.control is not None:
+                c = next((b for b in self.arms if b.id == a.control), None)
+                if c is None or c.method != "none" or c.id == a.id:
+                    raise ExperimentError(f"arm {a.id}: control must be another arm with method none")
         if self.label not in LABELS:
             raise ExperimentError(f"label must be one of {LABELS}")
         bad = set(self.limits) - set(DEFAULT_LIMITS)
@@ -168,12 +193,12 @@ def append_result(paths: Paths, rec: Dict[str, Any]) -> None:
 
 def schedule(exp: Experiment, r: int, arms: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """The episodes of round r. Tasks and trials in a shuffled order (fixed by the seed and the round); for each, every
-    arm runs back to back from the same set-up, the arm that goes first rotating, so the arms are compared on the
+    arm that runs in round r runs back to back from the same set-up, the arm that goes first rotating, so the arms are compared on the
     same scenes at the same time of day."""
     rng = random.Random(f"{exp.seed}-{r}")
     units = [(t.id, k) for t in exp.tasks for k in range(exp.trials_per_task)]
     rng.shuffle(units)
-    ids = [a.id for a in exp.arms if arms is None or a.id in arms]
+    ids = [a.id for a in exp.arms if (arms is None or a.id in arms) and a.runs_in(r)]
     out = []
     for i, (tid, k) in enumerate(units):
         j = i % len(ids)
