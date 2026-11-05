@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>真机 RSI</title>
+<style>
+:root { --bg:#f6f7f9; --card:#fff; --fg:#1d2330; --mute:#667085; --line:#dde1e8; --acc:#2458d6; --ok:#1d8a4a;
+        --bad:#c4322b; --warn:#b26a00; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system, "Segoe UI", "PingFang SC",
+       "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:10px 16px; background:#1d2330; color:#fff; }
+header h1 { font-size:17px; margin:0 12px 0 0; font-weight:600; }
+nav button { background:transparent; color:#cfd6e4; border:0; padding:6px 12px; border-radius:6px; font-size:15px; cursor:pointer; }
+nav button.on { background:#3a4458; color:#fff; }
+#conn { margin-left:auto; font-size:13px; color:#cfd6e4; }
+main { padding:16px; max-width:1280px; margin:0 auto; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:14px; }
+.row { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; }
+.col { flex:1 1 380px; min-width:0; }
+h2 { font-size:16px; margin:0 0 10px; }
+.big { font-size:20px; font-weight:600; }
+.mute { color:var(--mute); font-size:13px; }
+.tag { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; background:#eef1f6; color:#344054; margin-right:6px; }
+.tag.heldout { background:#fff1db; color:#8a5300; }
+button.b { font-size:15px; padding:9px 16px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; margin:4px 6px 4px 0; }
+button.b:hover { border-color:#b8c0cc; }
+button.primary { background:var(--acc); border-color:var(--acc); color:#fff; font-weight:600; }
+button.ok { background:var(--ok); border-color:var(--ok); color:#fff; }
+button.bad { background:var(--bad); border-color:var(--bad); color:#fff; }
+button.stop { background:var(--bad); border-color:var(--bad); color:#fff; font-size:22px; padding:16px 36px; font-weight:700; }
+button:disabled { opacity:.5; cursor:default; }
+img.cam { width:100%; border-radius:8px; background:#222; display:block; min-height:120px; }
+.imgbox { position:relative; }
+.imgbox img.over { position:absolute; left:0; top:0; width:100%; border-radius:8px; pointer-events:none; }
+.verdict { font-size:18px; font-weight:700; }
+.yes { color:var(--ok); } .no { color:var(--bad); } .unk { color:var(--warn); }
+input[type=text], textarea, select { font-size:15px; padding:7px 9px; border:1px solid var(--line); border-radius:7px; }
+input[type=text] { width:100%; }
+table { border-collapse:collapse; width:100%; font-size:14px; }
+th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+tr.sel td { background:#eaf0ff; }
+tbody tr { cursor:pointer; }
+.scroll { overflow-x:auto; }
+pre { white-space:pre-wrap; font-size:12px; background:#0f1420; color:#cfd6e4; padding:10px; border-radius:8px; max-height:280px; overflow:auto; }
+.grid td.cell { text-align:center; }
+.question { border:2px solid var(--warn); background:#fff8eb; }
+.flash { animation: fl 1s ease-in-out infinite alternate; } @keyframes fl { from {opacity:1} to {opacity:.55} }
+#report table { margin:8px 0 18px; } #report h1 { font-size:18px; } #report h2 { font-size:15px; margin-top:18px; }
+.timeline { position:relative; height:18px; margin:4px 0; background:#eef1f6; border-radius:4px; }
+.timeline span { position:absolute; top:2px; width:3px; height:14px; border-radius:1px; background:#7a8699; }
+.timeline span.close { background:var(--bad); } .timeline span.open { background:var(--ok); }
+.timeline span.end { background:#000; width:3px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">真机 RSI</h1>
+  <nav><button data-tab="run" class="on">运行</button><button data-tab="review">回看与标注</button><button data-tab="report">结果</button></nav>
+  <span id="conn"></span>
+</header>
+<main>
+<!-- ============================================================ run -->
+<section id="tab-run">
+  <div id="p-idle" class="card" hidden>
+    <h2>进度（每格：已跑 / 应跑，成功数）</h2>
+    <div class="scroll"><table class="grid" id="grid"></table></div>
+    <div style="margin-top:12px" class="row">
+      <div>轮次 <select id="sel-round"></select></div>
+      <div id="arm-boxes" class="mute"></div>
+    </div>
+    <button class="b primary" id="btn-start">开始这一轮</button>
+    <span id="idle-msg" class="mute"></span>
+  </div>
+
+  <div id="p-setup" class="card" hidden>
+    <div class="mute" id="setup-pos"></div>
+    <div class="big" id="setup-instr"></div>
+    <div id="setup-tags" style="margin:6px 0"></div>
+    <div id="setup-text" style="margin-bottom:10px"></div>
+    <div class="row">
+      <div class="col"><div class="mute">参考摆放（本轮这个任务第一次开始时的画面）</div>
+        <div class="imgbox"><img class="cam" id="ref-img" alt="（这是本任务本轮的第一个回合，没有参考图）"></div></div>
+      <div class="col"><div class="mute">侧面相机实时画面 · <label><input type="checkbox" id="overlay"> 叠加参考图</label>
+        <input type="range" id="overlay-a" min="0" max="100" value="50" style="width:110px;vertical-align:middle"></div>
+        <div class="imgbox"><img class="cam" id="live-setup" alt="（没有实时画面）"><img class="over" id="ref-over" hidden></div></div>
+    </div>
+    <p>把场景摆成和其他组这个任务一样，夹爪在起始位置，然后：</p>
+    <button class="b primary" data-act="go" style="font-size:18px;padding:12px 28px">摆好了，开始</button>
+    <button class="b" data-act="skip">先跳过这个</button>
+    <button class="b" data-act="quit">退出本轮（之后可以接着跑）</button>
+  </div>
+
+  <div id="p-running" class="card" hidden>
+    <div class="row" style="align-items:center">
+      <div class="big" id="run-instr"></div><div class="mute" id="run-pos"></div>
+      <div style="margin-left:auto" class="big" id="elapsed"></div>
+    </div>
+    <div id="question" class="card question" hidden>
+      <div class="big">确认动作：<span id="q-text"></span></div>
+      <button class="b ok" data-answer="1">允许</button><button class="b bad" data-answer="0">拒绝（结束本回合）</button>
+    </div>
+    <div class="row">
+      <div class="col"><div class="mute">侧面相机</div><img class="cam" id="live-side"></div>
+      <div class="col"><div class="mute">手腕相机</div><img class="cam" id="live-wrist"></div>
+    </div>
+    <div style="margin-top:14px">
+      <button class="b stop" id="btn-stop">停止本回合</button>
+      <span class="mute">机械臂立即停住、不再接受动作；本回合按"停止"记录。紧急情况请按急停。</span>
+    </div>
+  </div>
+
+  <div id="p-judging" class="card" hidden><div class="big flash">对比前后相机画面，判定是否完成……</div></div>
+
+  <div id="p-label" class="card" hidden>
+    <h2>这个回合做成了吗？</h2>
+    <div id="label-judge"></div>
+    <div class="row" id="label-imgs"></div>
+    <input type="text" id="label-note" placeholder="给 agent 复盘的备注（可不填），例如：抓起来就滑掉了 / 放在碗边上">
+    <div style="margin-top:8px">
+      <button class="b" id="btn-agree" data-label="judge">和判定一致</button>
+      <button class="b ok" data-label="y">成功</button>
+      <button class="b bad" data-label="n">失败</button>
+      <button class="b" data-label="x">作废重跑（摆放或硬件问题）</button>
+    </div>
+  </div>
+
+  <div id="p-done" class="card" hidden></div>
+
+  <div id="p-last" class="card" hidden>
+    <h2>上一回合 <span class="mute">（随时可以改，改动会记下来）</span></h2>
+    <div id="last-body"></div>
+  </div>
+
+  <div class="card">
+    <button class="b" id="btn-home">机械臂回起始位姿（慢速）</button>
+    <button class="b" id="btn-grip">张开夹爪</button>
+    <span class="mute">只在没有回合运行时可用；会动机械臂，先确认周围没有人和障碍。</span>
+    <details style="margin-top:8px"><summary class="mute">运行日志</summary><pre id="log"></pre></details>
+  </div>
+</section>
+
+<!-- ============================================================ review -->
+<section id="tab-review" hidden>
+  <div class="card">
+    <div class="row" style="align-items:center">
+      <div>轮次 <select id="f-round"><option value="">全部</option></select></div>
+      <div>组 <select id="f-arm"><option value="">全部</option></select></div>
+      <label><input type="checkbox" id="f-unconf"> 只看没有人工确认的</label>
+      <label><input type="checkbox" id="f-disagree"> 只看人工和判定不一致的</label>
+      <button class="b" id="btn-reload">刷新</button>
+    </div>
+    <div class="scroll" style="max-height:330px;overflow-y:auto;margin-top:8px"><table id="ep-table"></table></div>
+  </div>
+  <div class="card" id="ep-detail" hidden></div>
+</section>
+
+<!-- ============================================================ report -->
+<section id="tab-report" hidden>
+  <div class="card">
+    <button class="b" id="btn-report">刷新</button>
+    <span style="margin-left:16px">轮次 <select id="upd-round"></select></span>
+    <button class="b" id="btn-update">用这一轮的结果更新各组</button>
+    <span class="mute" id="upd-msg">（平时每轮跑完会自动更新；补完人工确认后可以在这里手动更新）</span>
+    <div id="report"></div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+const TOKEN = new URLSearchParams(location.search).get("token");
+const u = p => TOKEN ? p + (p.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(TOKEN) : p;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fileUrl = rel => u("/files/" + rel.split("/").map(encodeURIComponent).join("/"));
+async function getJSON(p) { const r = await fetch(u(p)); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function post(body) {
+  const r = await fetch(u("/api/act"), {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json(); if (j.error) alert(j.error); return j;
+}
+const V = v => v === true ? '<span class="yes">成功</span>' : v === false ? '<span class="no">失败</span>' : '<span class="unk">—</span>';
+const CONF = {high:"高", medium:"中", low:"低"};
+const PHASE = {idle:"空闲", starting:"准备中", setup:"等待摆场景", running:"运行中", confirm:"等待确认动作",
+               judging:"判定中", label:"等待判定", done:"本轮完成", error:"出错"};
+
+// ------------------------------------------------------------------ tabs
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  ["run", "review", "report"].forEach(t => $("tab-" + t).hidden = (t !== b.dataset.tab));
+  if (b.dataset.tab === "review") loadEpisodes();
+  if (b.dataset.tab === "report") loadReport();
+});
+
+// ------------------------------------------------------------------ run tab
+let S = {}, STATUS = null, liveBusy = {};
+function refreshLive(imgId, cam) {
+  if (liveBusy[imgId]) return;
+  liveBusy[imgId] = true;
+  const img = $(imgId), t = new Image();
+  t.onload = () => { img.src = t.src; liveBusy[imgId] = false; };
+  t.onerror = () => { liveBusy[imgId] = false; };
+  t.src = u("/api/live.jpg?cam=" + cam + "&t=" + Date.now());
+}
+function show(id) { ["p-idle","p-setup","p-running","p-judging","p-label","p-done"].forEach(p => $(p).hidden = (p !== id)); }
+
+function renderStatus() {
+  if (!STATUS) return;
+  $("title").textContent = "真机 RSI · " + STATUS.name;
+  const arms = STATUS.arms.map(a => a.id);
+  let h = "<tr><th>轮</th>" + arms.map(a => `<th>${esc(a)}</th>`).join("") + "</tr>";
+  for (const g of STATUS.grid) {
+    h += `<tr><td>${g.round}</td>` + arms.map(a => {
+      const c = g.arms[a]; if (!c) return '<td class="cell mute">不跑</td>';
+      const full = c.done >= c.total;
+      return `<td class="cell" style="${full ? "color:#1d8a4a" : ""}">${c.done}/${c.total}` +
+             (c.done ? ` <span class="mute">成 ${c.success}</span>` : "") +
+             (c.judge_only ? ` <span class="mute" title="只有判定、没人工确认">(${c.judge_only})</span>` : "") + "</td>";
+    }).join("") + "</tr>";
+  }
+  $("grid").innerHTML = h;
+  const sel = $("sel-round"), cur = sel.value;
+  if (!sel.options.length) {
+    for (let r = 0; r < STATUS.rounds; r++) sel.add(new Option("第 " + r + " 轮", r));
+    sel.value = STATUS.next_round ?? 0;
+    sel.onchange = () => { sel.dataset.user = 1; renderArmBoxes(); };
+    for (const id of ["f-round", "upd-round"]) for (let r = 0; r < STATUS.rounds; r++) $(id).add(new Option(r, r));
+    for (const a of arms) $("f-arm").add(new Option(a, a));
+  } else sel.value = sel.dataset.user ? cur : (STATUS.next_round ?? cur);
+  renderArmBoxes();
+}
+function renderArmBoxes() {
+  const r = +$("sel-round").value, box = $("arm-boxes");
+  const ids = STATUS.arms.filter(a => !a.rounds || a.rounds.includes(r)).map(a => a.id);
+  if (box.dataset.r === String(r)) return;
+  box.dataset.r = r;
+  box.innerHTML = "组：" + ids.map(a => `<label style="margin-right:10px"><input type="checkbox" value="${esc(a)}" checked> ${esc(a)}</label>`).join("");
+}
+$("btn-start").onclick = async () => {
+  const arms = [...$("arm-boxes").querySelectorAll("input:checked")].map(x => x.value);
+  await post({action:"start_round", round:+$("sel-round").value, arms});
+};
+document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => post({action:b.dataset.act}));
+document.querySelectorAll("[data-answer]").forEach(b => b.onclick = () => post({action:"answer", yes:b.dataset.answer === "1"}));
+document.querySelectorAll("[data-label]").forEach(b => b.onclick = async () => {
+  await post({action:"label", verdict:b.dataset.label, note:$("label-note").value}); $("label-note").value = "";
+});
+$("btn-stop").onclick = () => post({action:"stop"});
+$("btn-home").onclick = async () => { if ($("btn-home").dataset.armed) { delete $("btn-home").dataset.armed;
+  $("btn-home").textContent = "机械臂回起始位姿（慢速）"; await post({action:"home"}); }
+  else { $("btn-home").dataset.armed = 1; $("btn-home").textContent = "再点一次确认：回起始位姿"; } };
+$("btn-grip").onclick = () => post({action:"open_gripper"});
+$("overlay").onchange = $("overlay-a").oninput = () => {
+  const o = $("ref-over"); o.hidden = !$("overlay").checked || !$("ref-img").getAttribute("src");
+  o.src = $("ref-img").getAttribute("src") || ""; o.style.opacity = $("overlay-a").value / 100; };
+
+function imgCol(title, rel) {
+  return rel ? `<div class="col"><div class="mute">${title}</div><img class="cam" src="${fileUrl(rel)}"></div>` : "";
+}
+function judgeLine(j, prefix) {
+  if (!j) return '<div class="mute">没有判定（本实验没设判定模型）</div>';
+  if (j.done === undefined || j.done === null) return `<div class="unk">${prefix}没给出结论：${esc(j.error || "")}</div>`;
+  return `<div>${prefix}<span class="verdict">${V(j.done)}</span> <span class="mute">把握 ${CONF[j.confidence] || j.confidence}</span>` +
+         `<div>${esc(j.reason)}</div>` + (j.scene_changed ? `<div class="mute">其他变化：${esc(j.scene_changed)}</div>` : "") + "</div>";
+}
+function renderLast(x) {
+  if (!x) { $("p-last").hidden = true; return; }
+  $("p-last").hidden = false;
+  const j = x.judge_success === null && !x.judge_reason ? null :
+            {done:x.judge_success, confidence:x.judge_confidence, reason:x.judge_reason, scene_changed:x.judge_scene_changed, error:x.judge_error};
+  $("last-body").innerHTML =
+    `<div><b>${esc(x.instruction)}</b> <span class="tag">${esc(x.arm)}</span><span class="tag">第 ${x.round} 轮</span>` +
+    `<span class="mute">${x.time_s} 秒${x.stopped_by_operator ? "，人工停止" : ""}</span></div>` +
+    `<div style="margin:6px 0">记为：<span class="verdict">${V(x.success)}</span> ` +
+    `<span class="mute">人工：${x.human_success === null ? "未确认" : (x.human_success ? "成功" : "失败")}</span></div>` +
+    judgeLine(j, "判定：") +
+    `<div class="row" style="margin-top:8px">${imgCol("之前", x.before_image)}${imgCol("之后（侧面）", (x.after_images || {}).side)}</div>` +
+    `<div style="margin-top:8px"><button class="b ok" data-fix="1">改为成功</button><button class="b bad" data-fix="0">改为失败</button>` +
+    `<button class="b" data-fix="void">作废重跑</button>` +
+    `<input type="text" id="last-note" style="max-width:420px" placeholder="备注" value="${esc(x.label_note)}"> <button class="b" data-fix="note">保存备注</button></div>`;
+  $("last-body").querySelectorAll("[data-fix]").forEach(b => b.onclick = async () => {
+    const k = {round:x.key[0], arm:x.key[1], task:x.key[2], trial:x.key[3]};
+    const f = b.dataset.fix;
+    if (f === "void") { if (!confirm("作废这个回合？它会在本轮稍后重跑。")) return; await post({action:"correct", ...k, void:true}); $("p-last").hidden = true; return; }
+    if (f === "note") await post({action:"correct", ...k, label_note:$("last-note").value});
+    else await post({action:"correct", ...k, human_success:f === "1"});
+  });
+}
+let lastKey = "";
+function renderState() {
+  const s = S, ph = s.phase;
+  $("conn").textContent = (PHASE[ph] || ph) + (s.busy ? "" : "");
+  $("log").textContent = (s.log || []).join("\n");
+  const busyMove = ["running", "confirm", "judging"].includes(ph);
+  $("btn-home").disabled = $("btn-grip").disabled = busyMove;
+  const lk = JSON.stringify(s.last || null);
+  if (lk !== lastKey) { lastKey = lk; renderLast(s.last); }
+  if (ph === "setup") {
+    show("p-setup");
+    const it = s.item;
+    $("setup-pos").textContent = `第 ${it.round} 轮 · 第 ${it.i}/${it.n} 个 · 组 ${it.arm}（${it.method}）· 第 ${it.trial} 次`;
+    $("setup-instr").textContent = it.instruction;
+    $("setup-tags").innerHTML = `<span class="tag">${esc(it.task)}</span><span class="tag ${it.split}">${it.split === "heldout" ? "留出任务（不进复盘）" : "学习任务"}</span>`;
+    $("setup-text").textContent = it.setup ? "摆放：" + it.setup : "";
+    const ref = s.ref_rel ? fileUrl(s.ref_rel) : "";
+    if ($("ref-img").getAttribute("src") !== ref) { if (ref) $("ref-img").src = ref; else $("ref-img").removeAttribute("src"); }
+    refreshLive("live-setup", "side");
+  } else if (ph === "running" || ph === "confirm") {
+    show("p-running");
+    const it = s.item || {};
+    $("run-instr").textContent = it.instruction || "";
+    $("run-pos").textContent = `组 ${it.arm} · ${it.task}`;
+    $("elapsed").textContent = (s.elapsed_s ?? 0).toFixed(0) + " 秒";
+    $("question").hidden = ph !== "confirm";
+    $("q-text").textContent = s.question || "";
+    refreshLive("live-side", "side"); refreshLive("live-wrist", "wrist");
+  } else if (ph === "judging") {
+    show("p-judging");
+  } else if (ph === "label") {
+    show("p-label");
+    $("label-judge").innerHTML = judgeLine(s.judged, "判定：") +
+      `<div class="mute">agent 自己说：${s.claimed === true ? "完成" : s.claimed === false ? "没完成" : "没核实"}${s.failure ? "（" + esc(s.failure) + "）" : ""}；${s.dt} 秒${s.fault ? "；机械臂故障：" + esc(s.fault) : ""}</div>`;
+    $("btn-agree").hidden = !(s.judged && (s.judged.done === true || s.judged.done === false));
+    const im = s.images || {};
+    $("label-imgs").innerHTML = imgCol("之前", im.before) + imgCol("之后（侧面）", im.after_side) + imgCol("之后（手腕）", im.after_wrist);
+  } else {
+    show(ph === "done" || ph === "error" ? "p-done" : "p-idle");
+    if (ph === "done" || ph === "error") {
+      $("p-done").innerHTML = (ph === "error" ? `<div class="no big">出错：${esc(s.error)}</div>` :
+        `<div class="big yes">这一轮跑完了</div><div class="mute">${Object.keys(s.updates || {}).length ?
+          "已用这一轮的结果更新：" + esc(Object.keys(s.updates).join("、")) : "这一轮之后没有要更新的组（或还在等人工确认）"}</div>`) +
+        `<button class="b primary" id="btn-back">回到进度页</button>`;
+      $("btn-back").onclick = () => { S.phase = "idle"; show("p-idle"); $("p-idle").hidden = false; };
+      $("p-idle").hidden = false;
+    }
+  }
+}
+async function poll() {
+  try { S = await getJSON("/api/state"); renderState(); }
+  catch (e) { $("conn").textContent = "连不上服务"; }
+  setTimeout(poll, ["setup", "running", "confirm"].includes(S.phase) ? 350 : 800);
+}
+async function pollStatus() {
+  try { if (!["running", "confirm"].includes(S.phase)) { STATUS = await getJSON("/api/status"); renderStatus(); } } catch (e) {}
+  setTimeout(pollStatus, 4000);
+}
+
+// ------------------------------------------------------------------ review tab
+let EPS = [], CUR = null, FR = null, playT = null;
+async function loadEpisodes() {
+  EPS = await getJSON("/api/episodes"); renderTable();
+}
+["f-round", "f-arm", "f-unconf", "f-disagree"].forEach(id => $(id).onchange = renderTable);
+$("btn-reload").onclick = loadEpisodes;
+function renderTable() {
+  const fr = $("f-round").value, fa = $("f-arm").value;
+  const xs = EPS.filter(x => (fr === "" || String(x.round) === fr) && (fa === "" || x.arm === fa) &&
+    (!$("f-unconf").checked || x.human_success === null) &&
+    (!$("f-disagree").checked || (x.human_success !== null && x.judge_success !== null && x.human_success !== x.judge_success)));
+  let h = "<thead><tr><th>轮</th><th>组</th><th>任务</th><th>记为</th><th>判定</th><th>人工</th><th>用时</th><th>结束时刻</th><th>备注</th></tr></thead><tbody>";
+  for (const x of xs) {
+    const k = x.key.join("|");
+    h += `<tr data-k="${esc(k)}" class="${CUR && CUR.key.join("|") === k ? "sel" : ""}"><td>${x.round}</td><td>${esc(x.arm)}</td>` +
+      `<td>${esc(x.task)}${x.split === "heldout" ? ' <span class="tag heldout">留出</span>' : ""}</td><td>${V(x.success)}</td>` +
+      `<td>${V(x.judge_success)} <span class="mute">${CONF[x.judge_confidence] || ""}</span></td><td>${V(x.human_success)}</td>` +
+      `<td>${x.time_s}</td><td>${x.t_end ?? ""}</td><td>${esc(x.label_note)}</td></tr>`;
+  }
+  $("ep-table").innerHTML = h + "</tbody>";
+  $("ep-table").querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => openEpisode(EPS.find(x => x.key.join("|") === tr.dataset.k)));
+}
+async function openEpisode(x) {
+  CUR = x; renderTable(); stopPlay();
+  FR = x.recording ? await getJSON("/api/frames?rec=" + encodeURIComponent(x.recording)) : {frames:{}, actions:[], meta:{}};
+  const cams = Object.keys(FR.frames);
+  const d = $("ep-detail"); d.hidden = false;
+  const j = {done:x.judge_success, confidence:x.judge_confidence, reason:x.judge_reason, scene_changed:x.judge_scene_changed, error:x.judge_error};
+  d.innerHTML =
+    `<div class="big">${esc(x.instruction)}</div><div class="mute">组 ${esc(x.arm)} · 第 ${x.round} 轮 · ${esc(x.task)} 第 ${x.trial + 1} 次 · ${x.time_s} 秒` +
+    `${x.stopped_by_operator ? " · 人工停止于 " + x.stop_t + " 秒" : ""}${x.backend_fault ? " · 机械臂：" + esc(x.backend_fault) : ""} · agent 自己说：${x.claimed_success ? "完成" : "没完成"}${x.failure_category ? "（" + esc(x.failure_category) + "）" : ""}</div>` +
+    `<div style="margin:8px 0">记为 <span class="verdict">${V(x.success)}</span> · 人工 ${V(x.human_success)}</div>` +
+    (x.judge_success !== null || x.judge_error ? judgeLine(j, "判定：") : "") +
+    `<div class="row" style="margin-top:10px">${imgCol("之前", x.before_image)}${imgCol("之后（侧面）", (x.after_images || {}).side)}${imgCol("之后（手腕）", (x.after_images || {}).wrist)}</div>` +
+    (cams.length ? `<h2 style="margin-top:14px">录像 <span class="mute">${FR.meta.fps || ""} 帧/秒${FR.meta.dropped ? "，丢帧 " + FR.meta.dropped : ""}</span></h2>
+      <div class="row" style="align-items:center"><select id="pl-cam">${cams.map(c => `<option>${c}</option>`).join("")}</select>
+      <button class="b" id="pl-play">播放</button><span id="pl-t" class="big"></span></div>
+      <img class="cam" id="pl-img" style="max-width:820px">
+      <input type="range" id="pl-slider" min="0" value="0" style="width:100%;max-width:820px">
+      <div class="timeline" id="pl-line" style="max-width:820px"></div>
+      <div class="mute">时间轴上的竖线：灰 = 机械臂移动，红 = 夹爪闭合，绿 = 张开，黑 = 标的结束时刻</div>` : '<div class="mute" style="margin-top:10px">这个回合没有录像</div>') +
+    `<div style="margin-top:12px">` +
+    (cams.length ? `<button class="b primary" id="mk-end">把当前时刻标为结束（任务做成或彻底失败的那一刻）</button><button class="b" id="clr-end">清除结束时刻</button>` : "") +
+    `<span class="mute"> 结束时刻：<b id="cur-end">${x.t_end ?? "未标"}</b></span></div>` +
+    `<div style="margin-top:8px">人工判定：<button class="b ok" data-h="1">成功</button><button class="b bad" data-h="0">失败</button><button class="b" data-h="null">清除（用判定的结论）</button>` +
+    `<button class="b" id="ep-void">作废重跑</button></div>` +
+    `<div style="margin-top:8px"><input type="text" id="ep-note" style="max-width:600px" value="${esc(x.label_note)}" placeholder="备注（会给 agent 复盘看）"> <button class="b" id="ep-save-note">保存备注</button></div>`;
+  const k = {round:x.key[0], arm:x.key[1], task:x.key[2], trial:x.key[3]};
+  const after = async r => { if (r && r.result && r.result.key) { Object.assign(x, r.result); await loadEpisodes(); openEpisode(EPS.find(e => e.key.join("|") === x.key.join("|")) || x); } };
+  d.querySelectorAll("[data-h]").forEach(b => b.onclick = async () => after(await post({action:"correct", ...k, human_success:b.dataset.h === "null" ? null : b.dataset.h === "1"})));
+  $("ep-save-note").onclick = async () => after(await post({action:"correct", ...k, label_note:$("ep-note").value}));
+  $("ep-void").onclick = async () => { if (!confirm("作废这个回合？它会在这一轮里重跑（下次开始这一轮时）。")) return;
+    await post({action:"correct", ...k, void:true}); d.hidden = true; CUR = null; loadEpisodes(); };
+  if (cams.length) setupPlayer(x, k, after);
+}
+function setupPlayer(x, k, after) {
+  const cam = () => $("pl-cam").value, frames = () => FR.frames[cam()] || [];
+  const sl = $("pl-slider");
+  const draw = () => { const f = frames()[+sl.value]; if (!f) return; $("pl-img").src = fileUrl(f.file); $("pl-t").textContent = "t = " + f.t.toFixed(1) + " 秒"; };
+  const reset = () => { sl.max = Math.max(0, frames().length - 1); draw(); drawLine(); };
+  const drawLine = () => {
+    const fs = frames(), T = fs.length ? fs[fs.length - 1].t : 1, line = $("pl-line");
+    line.innerHTML = FR.actions.map(a => `<span class="${a.kind}" title="${a.kind} @ ${a.start}s" style="left:${(100 * a.start / T).toFixed(2)}%"></span>`).join("") +
+      (x.t_end != null ? `<span class="end" style="left:${(100 * x.t_end / T).toFixed(2)}%"></span>` : "");
+    line.onclick = e => { const r = line.getBoundingClientRect(), t = T * (e.clientX - r.left) / r.width;
+      let i = fs.findIndex(f => f.t >= t); sl.value = i < 0 ? fs.length - 1 : i; draw(); };
+  };
+  $("pl-cam").onchange = () => { const t = (frames()[+sl.value] || {}).t || 0; reset(); const i = frames().findIndex(f => f.t >= t); sl.value = i < 0 ? 0 : i; draw(); };
+  sl.oninput = draw;
+  $("pl-play").onclick = () => { if (playT) return stopPlay();
+    $("pl-play").textContent = "暂停";
+    playT = setInterval(() => { if (+sl.value >= +sl.max) return stopPlay(); sl.value = +sl.value + 1; draw(); }, 1000 / (FR.meta.fps || 5)); };
+  $("mk-end").onclick = async () => { const f = frames()[+sl.value]; if (f) after(await post({action:"correct", ...k, t_end:f.t})); };
+  $("clr-end").onclick = async () => after(await post({action:"correct", ...k, t_end:null}));
+  reset();
+}
+function stopPlay() { if (playT) clearInterval(playT); playT = null; if ($("pl-play")) $("pl-play").textContent = "播放"; }
+
+// ------------------------------------------------------------------ report tab
+function md(text) {  // headings, tables, list items and paragraphs: enough for spar-rsi report
+  const out = [], lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith("|")) {
+      const rows = []; while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]); i--;
+      const cells = r => r.split("|").slice(1, -1).map(c => esc(c.trim()));
+      out.push('<div class="scroll"><table><tr>' + cells(rows[0]).map(c => `<th>${c}</th>`).join("") + "</tr>" +
+        rows.slice(2).map(r => "<tr>" + cells(r).map(c => `<td>${c}</td>`).join("") + "</tr>").join("") + "</table></div>");
+    } else if (l.startsWith("## ")) out.push(`<h2>${esc(l.slice(3))}</h2>`);
+    else if (l.startsWith("# ")) out.push(`<h1>${esc(l.slice(2))}</h1>`);
+    else if (l.startsWith("- ")) out.push(`<div>• ${esc(l.slice(2))}</div>`);
+    else if (l.trim()) out.push(`<p>${esc(l)}</p>`);
+  }
+  return out.join("\n");
+}
+async function loadReport() { const r = await fetch(u("/api/report")); $("report").innerHTML = md(await r.text()); }
+$("btn-report").onclick = loadReport;
+$("btn-update").onclick = async () => { const j = await post({action:"update", round:+$("upd-round").value});
+  $("upd-msg").textContent = JSON.stringify(j.result || j.error); loadReport(); };
+
+poll(); pollStatus();
+</script>
+</body>
+</html>

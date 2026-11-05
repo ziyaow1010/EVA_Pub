@@ -31,7 +31,7 @@ ROBOT = ("You plan the moves of a real robot arm (a 6-joint UFACTORY 850 with a 
 
 LESSONS_SYSTEM = """{robot} {agent}
 
-You keep a short list of notes that is shown to you before each attempt (only the notes whose "when" words occur in the task instruction). You will see your current notes, with how often each was shown since it was written and how many of those attempts succeeded, then what happened in this round's attempts. "result" is what the person at the robot saw; "their note" is their comment, if any.
+You keep a short list of notes that is shown to you before each attempt (only the notes whose "when" words occur in the task instruction). You will see your current notes, with how often each was shown since it was written and how many of those attempts succeeded, then what happened in this round's attempts. "result" is the outcome as checked from the cameras or by the person at the robot; "their note" is the person's comment, if any.
 
 Edit the notes so that your next attempts succeed more often. You may add a note, rewrite a note (keep its id), or delete a note that is not helping. At most {max_edits} edits. Every note must be concrete and usable from the instruction and the image alone, before anything is measured (for example: how to tell look-alike objects apart, which grasp for which kind of object, where to point on a container, how high to let go). At most {words} words per note. Base every edit on the evidence. The "when" words decide in which tasks a note is shown: name words from the task instructions it is about ("any" only if it truly helps every task).
 
@@ -39,7 +39,7 @@ Answer with one JSON object only: {{"edits": [{{"op": "add", "when": "word, word
 
 KNOWLEDGE_SYSTEM = """{robot} {agent}
 
-Before each task a triage step picks, from a library of know-how entries, the ones whose "use_when" fits the task; only those are in your prompt. You will see the entries learned from earlier rounds (with how often each was picked and how many of those episodes succeeded), the hand-written entries (id: use_when; do not repeat them), then what happened in this round's episodes. "result" is what the person at the robot saw; "their note" is their comment, if any.
+Before each task a triage step picks, from a library of know-how entries, the ones whose "use_when" fits the task; only those are in your prompt. You will see the entries learned from earlier rounds (with how often each was picked and how many of those episodes succeeded), the hand-written entries (id: use_when; do not repeat them), then what happened in this round's episodes. "result" is the outcome as checked from the cameras or by the person at the robot; "their note" is the person's comment, if any.
 
 Turn what went wrong into general manipulation know-how that would have prevented it: how kinds of objects, containers and parts behave and how to handle them with this robot (grip, approach, heights, order, what to check). Never a recipe for one task, never positions or coordinates of this scene, never the wording of a task. Add an entry, rewrite one of the learned entries (keep its id), or delete a learned entry that is not helping. At most {max_ops} edits. Each entry: a title, a one-line use_when (when it applies, in general terms), and a body of a few lines starting with "- ", at most {words} words. Base every edit on the evidence.
 
@@ -70,8 +70,10 @@ def _words_cap(s: str, n: int) -> str:
 def _result_line(rec: Dict[str, Any], label: str) -> str:
     s = success(rec, label)
     res = "done" if s else "not done" if s is False else "unknown"
+    seen = f"; seen in the cameras afterwards: {_words_cap(rec['judge_reason'], 60)}" if (
+        label == "judge" and rec.get("judge_reason")) else ""
     note = f"; their note: {rec['label_note']}" if rec.get("label_note") else ""
-    return f"result: {res}{note} ({rec.get('time_s', 0):.0f} s)"
+    return f"result: {res}{seen}{note} ({rec.get('time_s', 0):.0f} s)"
 
 
 def _section(rows: List[Dict[str, Any]], label: str, shown_key: str, limit: int = 20) -> str:
@@ -89,12 +91,20 @@ def _agent_kind(arm: Arm) -> str:
     return "open" if (cfg.open_agent or {}).get("enabled") else "classic"
 
 
-def failure_images(rows: List[Dict[str, Any]], k: int) -> List[str]:
-    """The last side-camera observation of up to k failed episodes, as PNG base64 (best effort)."""
+def failure_images(rows: List[Dict[str, Any]], k: int, root=None) -> List[str]:
+    """Up to k failed episodes as PNG base64 (best effort): the side camera after the episode when it was recorded
+    (paths relative to `root`, the experiment's directory), else the agent's last side-camera observation."""
     import numpy as np
     from spar.planning.vlm import encode_png_b64
     out = []
     for x in rows:
+        after = (x.get("after_images") or {}).get("side")
+        if after and root is not None and os.path.exists(os.path.join(root, after)):
+            from PIL import Image
+            out.append(encode_png_b64(np.asarray(Image.open(os.path.join(root, after)).convert("RGB"))))
+            if len(out) >= k:
+                break
+            continue
         d = os.path.dirname(x.get("episode_json") or "")
         files = sorted(glob.glob(os.path.join(d, "obs_*_side_*.npz")), key=os.path.getmtime)
         if not files:
@@ -173,7 +183,8 @@ def update_lessons(exp: Experiment, arm: Arm, st: Dict[str, Any], r: int, rows_a
             f"\n\n## What worked this round\n{_section(succ, exp.label, 'notes_used')}")
     system = LESSONS_SYSTEM.format(robot=ROBOT, agent=AGENT_DESC[kind], max_edits=exp.limit("max_edits"),
                                    words=exp.limit("note_words"))
-    images = failure_images(fails, exp.limit("max_review_images")) if exp.limit("reviewer_images") else []
+    images = (failure_images(fails, exp.limit("max_review_images"), exp.out_dir)
+              if exp.limit("reviewer_images") else [])
     log: Dict[str, Any] = {"dropped_by_rule": dropped, "stats": stats, "n_fail": len(fails), "n_succ": len(succ),
                            "n_images": len(images)}
     applied = []
@@ -220,7 +231,8 @@ def update_knowledge(exp: Experiment, arm: Arm, st: Dict[str, Any], r: int, rows
             f"{_section(succ, exp.label, 'entries_used')}")
     system = KNOWLEDGE_SYSTEM.format(robot=ROBOT, agent=AGENT_DESC[kind], max_ops=exp.limit("max_entry_edits"),
                                      words=exp.limit("entry_words"))
-    images = failure_images(fails, exp.limit("max_review_images")) if exp.limit("reviewer_images") else []
+    images = (failure_images(fails, exp.limit("max_review_images"), exp.out_dir)
+              if exp.limit("reviewer_images") else [])
     log: Dict[str, Any] = {"dropped_by_rule": dropped, "stats": stats, "n_fail": len(fails), "n_succ": len(succ),
                            "n_images": len(images)}
     ops = _call(ask, system, images, text, OPS_SCHEMA, "ops", log) if rows else []

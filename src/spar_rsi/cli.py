@@ -1,7 +1,8 @@
 """spar-rsi: rounds of self-improvement of the SPAR agent on the real cell.
 
   spar-rsi status   --exp configs/rsi/uf850_rsi.yaml
-  spar-rsi run      --exp configs/rsi/uf850_rsi.yaml --round 0           # interactive; resumable
+  spar-rsi web      --exp configs/rsi/uf850_rsi.yaml                     # the same from a web page, with recording
+  spar-rsi run      --exp configs/rsi/uf850_rsi.yaml --round 0           # in the terminal; resumable
   spar-rsi evolve   --exp configs/rsi/uf850_rsi.yaml --round 0           # normally done by `run` at the end of a round
   spar-rsi state    --exp configs/rsi/uf850_rsi.yaml --arm lessons       # what an arm has learned so far
   spar-rsi report   --exp configs/rsi/uf850_rsi.yaml
@@ -49,10 +50,51 @@ def cmd_status(a):
     return 0
 
 
+def _no_record(exp, a):
+    if getattr(a, "no_record", False):
+        exp.record = {**exp.record, "enabled": False}
+    return exp
+
+
+def fake_judge(system, images, text, schema):
+    """A stand-in judge (no model): done for every other task, from the task's wording."""
+    task = text.split("Task:")[-1].split("\n")[0].strip()
+    done = sum(map(ord, task)) % 2 == 0
+    return {"done": done, "confidence": "medium", "reason": f"fake judge: {'done' if done else 'not done'}",
+            "scene_changed": ""}, {"agent_calls": 1}
+
+
+def fake_review(system, images, text, schema):
+    """A stand-in reviewer (no model): a note naming each failed task, or one general entry."""
+    import re
+    from spar_rsi.state import content_words
+    wrong = text.split("## What went wrong this round")[-1].split("## What worked this round")[0]
+    fails = re.findall(r"task: '([^']+)'", wrong)
+    if "edits" in schema["properties"]:
+        words = [sorted(content_words(t))[0] for t in dict.fromkeys(fails)]
+        return {"edits": [{"op": "add", "when": w, "text": f"note:{w}"} for w in words]}, {"agent_calls": 1}
+    entry = {"op": "add", "title": "a rule", "use_when": "always", "body": "- grip deeper"}
+    return {"ops": [entry]}, {"agent_calls": 1}
+
+
+def cmd_web(a):
+    from spar_rsi.cell import FakeCell, RealCell
+    from spar_rsi.web import serve
+    exp = _no_record(_exp(a), a)
+    if a.fake:  # no robot and no model: to try the page
+        exp.out_dir = str(Path(exp.out_dir) / "fake")
+        cell = FakeCell(lambda instruction, text: "note:" in text or sum(map(ord, instruction)) % 3 == 0)
+        serve(exp, cell, a.host, a.port, judge=fake_judge if exp.judge or a.fake else None, ask=fake_review)
+        return 0
+    gate = "none" if a.yes else "step" if a.step else "first"
+    serve(exp, RealCell(dry_run=a.dry_run, gate=gate, ask=None), a.host, a.port)
+    return 0
+
+
 def cmd_run(a):
     from spar_rsi.cell import RealCell
     from spar_rsi.loop import ConsoleOperator, run_round
-    exp = _exp(a)
+    exp = _no_record(_exp(a), a)
     gate = "none" if a.yes else "step" if a.step else "first"
     run_round(exp, a.round, RealCell(dry_run=a.dry_run, gate=gate, ask=_ask), ConsoleOperator(), arms=_arms(a),
               evolve=not a.no_evolve)
@@ -122,18 +164,6 @@ def cmd_selftest(a):
             return True
         return sum(map(ord, instruction)) % 2 == 0
 
-    def fake_review(system, images, text, schema):
-        import re
-        wrong = text.split("## What went wrong this round")[-1].split("## What worked this round")[0]
-        fails = re.findall(r"task: '([^']+)'", wrong)
-        key = "edits" if "edits" in schema["properties"] else "ops"
-        if key == "edits":
-            items = [{"op": "add", "when": sorted(content_words(t))[0], "text": f"note:{sorted(content_words(t))[0]}"}
-                     for t in dict.fromkeys(fails)]
-        else:
-            items = [{"op": "add", "title": "a rule", "use_when": "always", "body": "- grip deeper"}]
-        return {key: items}, {"agent_calls": 1}
-
     for r in range(exp.rounds):
         run_round(exp, r, FakeCell(judge), AutoOperator(), ask=fake_review if a.fake_reviewer else None)
     print(markdown(exp))
@@ -158,6 +188,16 @@ def main(argv=None) -> int:
     r.add_argument("--step", action="store_true", help="confirm every arm move")
     r.add_argument("--yes", action="store_true", help="never ask before moving")
     r.add_argument("--no-evolve", action="store_true", help="do not update the arms at the end of the round")
+    r.add_argument("--no-record", action="store_true", help="no camera / arm recording")
+    w = add("web", cmd_web, "run the rounds and look through the recordings from a web page")
+    w.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to open it from another machine (a token is required)")
+    w.add_argument("--port", type=int, default=8765)
+    w.add_argument("--dry-run", action="store_true", help="perceive and plan only, nothing moves (separate results)")
+    w.add_argument("--step", action="store_true", help="confirm every arm move on the page")
+    w.add_argument("--yes", action="store_true", help="never ask before moving")
+    w.add_argument("--no-record", action="store_true", help="no camera / arm recording")
+    w.add_argument("--fake", action="store_true", help="no robot and no model: a stand-in cell and judge, to try "
+                                                       "the page (results under <out_dir>/fake)")
     e = add("evolve", cmd_evolve, "update arms from a finished round")
     e.add_argument("--round", type=int, required=True)
     e.add_argument("--arms", default=None)

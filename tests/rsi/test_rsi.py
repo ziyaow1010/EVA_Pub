@@ -21,8 +21,9 @@ def vlm_url(monkeypatch):
     monkeypatch.setenv("SPAR_VLM_URL", "http://127.0.0.1:1/v1")
 
 
-def exp_file(tmp_path, arms, rounds=3, trials=1, label="human"):
+def exp_file(tmp_path, arms, rounds=3, trials=1, label="human", **extra):
     d = {"name": "t", "out_dir": str(tmp_path / "out"), "rounds": rounds, "trials_per_task": trials, "label": label,
+         **extra,
          "tasks": [{"id": "carrot", "instruction": "put the carrot in the blue bowl", "split": "evolve"},
                    {"id": "cube", "instruction": "put the green cube into the cup", "split": "evolve"},
                    {"id": "red", "instruction": "put the red cube into the cup", "split": "heldout"}],
@@ -168,8 +169,8 @@ def test_a_failed_review_carries_the_state_over(tmp_path):
 
 def test_a_void_episode_is_run_again_and_labelled_ones_are_not(tmp_path):
     exp = exp_file(tmp_path, [{"id": "f", "method": "none", "config": CFG}], rounds=1)
-    # episode 1 void; episode 2 done, no note; episode 3 not done, with a note
-    answers = iter(["", "x", "", "y", "", "", "n", "slipped"])
+    # episode 1 void; episode 2 done, no note; episode 3 not done, with a note; then episode 1 again: quit
+    answers = iter(["", "x", "", "y", "", "", "n", "slipped", "q"])
     op = ConsoleOperator(input_fn=lambda q: next(answers), out=lambda s: None)
     run_round(exp, 0, FakeCell(lambda i, t: False), op, out=lambda s: None)
     res = load_results(Paths(exp))
@@ -179,6 +180,13 @@ def test_a_void_episode_is_run_again_and_labelled_ones_are_not(tmp_path):
     for _ in range(2):  # the void one runs again, once
         run_round(exp, 0, FakeCell(lambda i, t: calls.append(i)), AutoOperator(), out=lambda s: None)
     assert len(calls) == 1 and len(load_results(Paths(exp))) == 3
+    # a void given in the same pass is run again before the round ends
+    (tmp_path / "b").mkdir()
+    exp2 = exp_file(tmp_path / "b", [{"id": "f", "method": "none", "config": CFG}], rounds=1)
+    answers = iter(["", "x", "", "y", "", "", "n", "", "", "y", ""])
+    run_round(exp2, 0, FakeCell(lambda i, t: False), ConsoleOperator(input_fn=lambda q: next(answers),
+                                                                    out=lambda s: None), out=lambda s: None)
+    assert len(load_results(Paths(exp2))) == 3
 
 
 def test_open_agent_config_is_accepted(tmp_path):

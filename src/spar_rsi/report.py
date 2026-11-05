@@ -27,6 +27,11 @@ def _paired(a: List[Dict], b: List[Dict]) -> Tuple[int, int, int]:
     return len(common), sum(ia[k] and not ib[k] for k in common), sum(ib[k] and not ia[k] for k in common)
 
 
+def _time(x: Dict) -> float:
+    """Seconds of the episode; up to the moment the person marked as the end (t_end), when they did."""
+    return float(x["t_end"]) if x.get("t_end") is not None else float(x["time_s"])
+
+
 def _frac(xs: List[Dict]) -> str:
     k = sum(bool(x["success"]) for x in xs)
     return f"{k}/{len(xs)} ({100 * k / len(xs):.0f}%)" if xs else "-"
@@ -46,7 +51,9 @@ def table(exp: Experiment) -> List[Dict[str, Any]]:
                                    "learned_from": _frac([x for x in xs if x["split"] == "evolve"]),
                                    "held_out": _frac([x for x in xs if x["split"] == "heldout"]),
                                    "all": _frac(xs),
-                                   "time_s": round(sum(x["time_s"] for x in xs) / len(xs), 1)}
+                                   "time_s": round(sum(_time(x) for x in xs) / len(xs), 1),
+                                   "judge_only": sum(1 for x in xs if x.get("human_success") is None
+                                                     and x.get("judge_success") is not None)}
             st = paths.state(arm.id, r)
             if st.exists():
                 s = json.loads(st.read_text())
@@ -111,18 +118,29 @@ def head_to_head(exp: Experiment) -> List[Dict[str, Any]]:
     return out
 
 
+def judge_agreement(exp: Experiment) -> Dict[str, Any]:
+    """The judge's verdicts against the person's, on the episodes that have both."""
+    both = [x for x in load_results(Paths(exp)) if x.get("judge_success") is not None
+            and x.get("human_success") is not None]
+    fp = sum(1 for x in both if x["judge_success"] and not x["human_success"])
+    fn = sum(1 for x in both if not x["judge_success"] and x["human_success"])
+    return {"n": len(both), "agree": len(both) - fp - fn, "judge_done_person_not": fp, "judge_not_person_done": fn}
+
+
 def markdown(exp: Experiment) -> str:
     rows = table(exp)
     head = ("| arm | method | round | tasks learned from | held-out tasks | all | s / episode | state | "
-            "vs round 0 (+/-, p) | vs control (+/-, p) |\n|---|---|---|---|---|---|---|---|---|---|")
-    lines = [f"# {exp.name}", "", f"label used by the updates: {exp.label}; trials per task per round: "
-             f"{exp.trials_per_task}", "", head]
+            "vs round 0 (+/-, p) | vs control (+/-, p) | judge only |\n|---|---|---|---|---|---|---|---|---|---|---|")
+    lines = [f"# {exp.name}", "", f"verdicts the updates learn from: {exp.label}; trials per task per round: "
+             f"{exp.trials_per_task}. Success is the person's verdict where given, else the judge's (\"judge only\" "
+             "counts those); seconds run to the end the person marked, where marked.", "", head]
     for x in rows:
         st = x.get("state") or {}
         st_s = " ".join(f"{k} {v}" for k, v in st.items() if v) or "-"
         cmp = lambda d: f"+{d['better']}/-{d['worse']}, p={d['p']}" if d else "-"
         lines.append(f"| {x['arm']} | {x['method']} | {x['round']} | {x['learned_from']} | {x['held_out']} | {x['all']}"
-                     f" | {x['time_s']} | {st_s} | {cmp(x.get('vs_round0'))} | {cmp(x.get('vs_control'))} |")
+                     f" | {x['time_s']} | {st_s} | {cmp(x.get('vs_round0'))} | {cmp(x.get('vs_control'))} | "
+                     f"{x['judge_only']} |")
     pl = pooled(exp)
     if pl:
         lines += ["", "## Updated rounds (1 and later) together, against the control arm, paired", "",
@@ -138,6 +156,11 @@ def markdown(exp: Experiment) -> str:
                   "|---|---|---|---|---|---|---|---|"]
         lines += [f"| {x['arm']} | {x['other']} | {x['round']} | {x['pairs']} | {x['arm_success']} | "
                   f"{x['other_success']} | +{x['better']}/-{x['worse']} | {x['p']} |" for x in hh]
+    ja = judge_agreement(exp)
+    if ja["n"]:
+        lines += ["", f"## The judge against the person: {ja['agree']} of {ja['n']} agree; judge said done and the "
+                  f"person not: {ja['judge_done_person_not']}; judge said not done and the person done: "
+                  f"{ja['judge_not_person_done']}"]
     return "\n".join(lines) + "\n"
 
 
@@ -149,5 +172,6 @@ def failures(exp: Experiment, arm: Optional[str] = None) -> str:
         if x["success"] or (arm and x["arm"] != arm):
             continue
         out.append(f"- {x['arm']} r{x['round']} {x['task']}: agent {x.get('failure_category') or 'claimed done'}"
+                   + (f"; judge: {x['judge_reason']}" if x.get("judge_reason") else "")
                    + (f"; note: {x['label_note']}" if x.get("label_note") else ""))
     return "\n".join(out) + "\n"

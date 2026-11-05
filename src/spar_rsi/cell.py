@@ -23,16 +23,35 @@ def arm_config(arm: Arm, extra: Optional[Dict[str, Any]] = None):
 
 
 class RealCell:
-    """One episode on the robot. gate: "first" (confirm the first arm move), "step" (confirm every move), "none"."""
+    """One episode on the robot. gate: "first" (confirm the first arm move), "step" (confirm every move), "none".
+    With a recording, the cameras, the arm's state and the commanded motions are recorded (spar_rsi.record); the
+    control's stop refuses the next motion and stops the arm."""
 
     def __init__(self, dry_run: bool = False, gate: str = "first", ask: Optional[Callable[[str], bool]] = None):
         self.dry_run, self.gate, self.ask = dry_run, gate, ask
 
-    def run(self, cfg, instruction: str, out_root: Path, one_pass: bool = False) -> Dict[str, Any]:
+    def run(self, cfg, instruction: str, out_root: Path, one_pass: bool = False, recording=None,
+            control=None) -> Dict[str, Any]:
         from spar_real.runner import run_instruction
+        from spar_rsi.record import Control, recorded
         Path(out_root).mkdir(parents=True, exist_ok=True)
-        return run_instruction(cfg, instruction, out_root=str(out_root), dry_run=self.dry_run, gate=self.gate,
-                               ask=self.ask, one_pass=one_pass)
+        with recorded(cfg, recording, control or Control()):
+            return run_instruction(cfg, instruction, out_root=str(out_root), dry_run=self.dry_run, gate=self.gate,
+                                   ask=self.ask, one_pass=one_pass)
+
+    def snapshot(self, cfg, cameras=("side", "wrist")) -> Dict[str, Any]:
+        from spar_rsi.record import snapshot
+        return snapshot(cfg, cameras)
+
+    def preview(self, cfg):
+        from spar_rsi.record import Preview
+        return Preview(cfg)
+
+    def move_home(self, cfg, open_gripper: bool = False) -> str:
+        if self.dry_run:
+            return "dry run: nothing moves"
+        from spar_rsi.record import move_home
+        return move_home(cfg, open_gripper=open_gripper)
 
 
 class _RecordingPlanner:
@@ -55,9 +74,44 @@ class FakeCell:
     def __init__(self, judge: Callable[[str, str], bool]):
         self.judge = judge
 
-    def run(self, cfg, instruction: str, out_root: Path, one_pass: bool = False) -> Dict[str, Any]:
+    @staticmethod
+    def image(seed: str, t: float = 0.0):
+        """A made-up camera image (the colour depends on `seed`, a bar moves with `t`)."""
+        import numpy as np
+        h = sum(map(ord, seed))
+        img = np.zeros((360, 640, 3), np.uint8)
+        img[:] = (h * 37 % 200 + 30, h * 91 % 200 + 30, h * 53 % 200 + 30)
+        x = int(t * 80) % 600
+        img[150:210, x:x + 40] = 255
+        return img
+
+    def snapshot(self, cfg, cameras=("side", "wrist")) -> Dict[str, Any]:
+        return {c: self.image(c + str(time.time() // 1)) for c in cameras}
+
+    def preview(self, cfg):
+        cell = self
+
+        class _Preview:
+            t0 = time.monotonic()
+
+            def latest(self):
+                return cell.image("preview", time.monotonic() - self.t0)
+
+            def close(self):
+                pass
+        return _Preview()
+
+    def move_home(self, cfg, open_gripper: bool = False) -> str:
+        return "fake cell: nothing moves"
+
+    def run(self, cfg, instruction: str, out_root: Path, one_pass: bool = False, recording=None,
+            control=None) -> Dict[str, Any]:
         import spar_real.runner as runner
         from spar.planning.vlm import PLAN_SCHEMA
+        if recording is not None:
+            for k in range(3):
+                recording.frame("side", self.image(instruction, k))
+            recording.event("actions", kind="move", start=0.0, target_xyz_m=[0.4, 0.0, 0.2])
         fake = _RecordingPlanner()
         saved = runner.make_planner
         runner.make_planner = lambda pc, client=None: fake

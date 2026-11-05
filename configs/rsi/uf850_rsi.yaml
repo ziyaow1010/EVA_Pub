@@ -2,16 +2,26 @@
 #   export SPAR_VLM_URL=http://127.0.0.1:8301/v1    # Qwen3.5-9B (scripts/rsi/serve_vlm.sh; SSH tunnel to the GPU host)
 #   export CAPTAIN_URL=http://127.0.0.1:8302/v1     # CaPtain-4B, the fixed baseline model
 #   claude --version                                # Opus goes through the Claude Code CLI, logged in on this host
-#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0 --dry-run    # plans only, nothing moves
-#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0              # then rounds 1, 2, 3
-#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0 --arms 9b_fixed,9b_lessons,9b_knowledge,captain  # a part
+#   spar-rsi web --exp configs/rsi/uf850_rsi.yaml --fake       # try the page: no robot, no model
+#   spar-rsi web --exp configs/rsi/uf850_rsi.yaml --dry-run    # plans only, nothing moves (separate results)
+#   spar-rsi web --exp configs/rsi/uf850_rsi.yaml              # open http://127.0.0.1:8765/ and run round 0, 1, ...
+#   spar-rsi run --exp configs/rsi/uf850_rsi.yaml --round 0    # the same in the terminal
 #   spar-rsi report --exp configs/rsi/uf850_rsi.yaml
 name: uf850_rsi_v1
 out_dir: outputs/rsi/uf850_rsi_v1
 rounds: 4              # round 0 with empty states, then three updated rounds
 trials_per_task: 1     # every arm runs every task once per round, from the same set-up
-label: human           # the updates learn from the person's verdict; "self" = from the agent's own claim only
+# What the updates learn from: "judge" = the judge's verdict below (the person corrects it on the page when it is
+# wrong), "human" = the person's verdict on every episode, "self" = the agent's own claim only.
+label: judge
 seed: 0
+# The judge: one model for every arm, looking at the side camera before and the side and wrist cameras after each
+# episode. Opus through the Claude Code CLI (no GPU); {own: true} would make every arm's model judge itself.
+judge:
+  config: configs/experiments/uf850_claude_code.yaml
+  planner: {cli_path: claude, effort: medium}
+# Recording of every episode (frames of both cameras, the arm's state, the commanded motions); enabled: false to skip.
+record: {fps: 5, width: 640}
 # The review after each round is made by the arm's own model (the agent improves itself). For the 9B: thinking on and
 # room for it, as in the coevo 10-14 self-improvement runs. The Claude CLI ignores these; its arms set a higher effort
 # than for planning (arm `reviewer`, applied over these).

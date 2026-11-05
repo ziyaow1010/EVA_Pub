@@ -11,7 +11,7 @@ import yaml
 
 METHODS = ("none", "lessons", "knowledge", "memory")
 SPLITS = ("evolve", "heldout")
-LABELS = ("human", "self")
+LABELS = ("human", "judge", "self")
 
 # limits of the updates (the lessons values are those of the coevo 10-14 rule)
 DEFAULT_LIMITS: Dict[str, Any] = {
@@ -65,9 +65,14 @@ class Experiment:
     arms: List[Arm]
     rounds: int = 4             # round 0 runs every arm with an empty state
     trials_per_task: int = 1
-    label: str = "human"        # what the updates learn from: the person's verdict, or the agent's own claim ("self")
+    label: str = "human"        # what the updates learn from: the person's verdict, the VLM judge's ("judge"), or the
+                                # agent's own claim ("self")
     seed: int = 0
     reviewer: Dict[str, Any] = field(default_factory=dict)  # overrides of agent.planner for the review call
+    # the VLM that says from the images before and after an episode whether the task was done (spar_rsi.judge):
+    # {config: <SPAR config>, planner: {...}} for one judge of every arm, or {own: true} for each arm's own model
+    judge: Dict[str, Any] = field(default_factory=dict)
+    record: Dict[str, Any] = field(default_factory=dict)  # spar_rsi.record.DEFAULT_RECORD overrides; enabled: false
     limits: Dict[str, Any] = field(default_factory=dict)
     source_path: str = ""
 
@@ -133,6 +138,14 @@ class Experiment:
                     raise ExperimentError(f"arm {a.id}: control must be another arm with method none")
         if self.label not in LABELS:
             raise ExperimentError(f"label must be one of {LABELS}")
+        if self.judge and not self.judge.get("own"):
+            if not self.judge.get("config") or not Path(self.judge["config"]).exists():
+                raise ExperimentError("judge.config must name a SPAR config (or set judge.own: true)")
+        if (self.label == "judge" or any(a.label == "judge" for a in self.arms)) and not self.judge:
+            raise ExperimentError("label: judge needs a judge")
+        bad = set(self.record) - {"enabled", "fps", "width", "quality", "robot_hz"}
+        if bad:
+            raise ExperimentError(f"unknown record settings: {sorted(bad)}")
         bad = set(self.limits) - set(DEFAULT_LIMITS)
         if bad:
             raise ExperimentError(f"unknown limits: {sorted(bad)}")
@@ -169,19 +182,26 @@ class Paths:
     def episodes(self, arm: str, r: int) -> Path:
         return self.root / "episodes" / arm / f"r{r}"
 
+    def recording(self, arm: str, r: int, task: str, trial: int, stamp: str) -> Path:
+        return self.root / "recordings" / f"r{r}" / arm / f"{task}_t{trial}_{stamp}"
+
 
 def key(rec: Dict[str, Any]) -> Tuple[int, str, str, int]:
     return int(rec["round"]), rec["arm"], rec["task"], int(rec["trial"])
 
 
 def load_results(paths: Paths) -> List[Dict[str, Any]]:
-    """Every labelled episode; when an episode was labelled again, the last line wins."""
+    """Every labelled episode; when an episode was labelled again, the last line wins; a line with void: true takes
+    the episode out (it is run again)."""
     out: Dict[Tuple, Dict[str, Any]] = {}
     if paths.results.exists():
         for line in paths.results.read_text().splitlines():
             if line.strip():
                 r = json.loads(line)
-                out[key(r)] = r
+                if r.get("void"):
+                    out.pop(key(r), None)
+                else:
+                    out[key(r)] = r
     return list(out.values())
 
 
@@ -193,8 +213,8 @@ def append_result(paths: Paths, rec: Dict[str, Any]) -> None:
 
 def schedule(exp: Experiment, r: int, arms: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     """The episodes of round r. Tasks and trials in a shuffled order (fixed by the seed and the round); for each, every
-    arm that runs in round r runs back to back from the same set-up, the arm that goes first rotating, so the arms are compared on the
-    same scenes at the same time of day."""
+    arm that runs in round r runs back to back from the same set-up, the arm that goes first rotating, so the arms are
+    compared on the same scenes at the same time of day."""
     rng = random.Random(f"{exp.seed}-{r}")
     units = [(t.id, k) for t in exp.tasks for k in range(exp.trials_per_task)]
     rng.shuffle(units)
@@ -208,8 +228,11 @@ def schedule(exp: Experiment, r: int, arms: Optional[List[str]] = None) -> List[
 
 
 def success(rec: Dict[str, Any], label: str) -> Optional[bool]:
-    """What the updates learn from: the person's verdict, or (label: self) the agent's own claim (None = no claim)."""
+    """What the updates learn from: the person's verdict (human), the VLM judge's (judge), or the agent's own claim
+    (self). None = not given (yet)."""
     if label == "human":
-        return rec.get("success")
+        return rec["human_success"] if "human_success" in rec else rec.get("success")
+    if label == "judge":
+        return rec.get("judge_success")
     c = rec.get("claimed_success")
     return None if c is None else bool(c)

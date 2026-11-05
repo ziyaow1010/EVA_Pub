@@ -5,6 +5,7 @@
 # reasoning out of the answer text.
 #   MODEL=/path/to/Qwen3.5-9B PORT=8301 GPU=0 bash scripts/rsi/serve_vlm.sh
 #   MODEL=/path/to/CaPtain-4B NAME=captain-4b PORT=8302 GPU=0 UTIL=0.35 bash scripts/rsi/serve_vlm.sh
+#   ... bash scripts/rsi/serve_vlm.sh --quantization fp8      # further arguments go to vllm serve (e.g. on a Jetson)
 # By default the server listens on 127.0.0.1 only: the robot host reaches it through an SSH tunnel,
 #   ssh -N -L 8301:127.0.0.1:8301 -L 8302:127.0.0.1:8302 <user>@<gpu-host>
 # and uses SPAR_VLM_URL=http://127.0.0.1:8301/v1 (CAPTAIN_URL=http://127.0.0.1:8302/v1). HOST=0.0.0.0 listens on the
@@ -23,4 +24,4 @@ KEY=()
 CUDA_VISIBLE_DEVICES=$GPU exec vllm serve "$MODEL" --served-model-name "$NAME" --host "$HOST" --port "$PORT" \
   --max-model-len 32768 --gpu-memory-utilization "$UTIL" --max-num-seqs 16 \
   --default-chat-template-kwargs '{"enable_thinking": false}' --reasoning-parser qwen3 \
-  --limit-mm-per-prompt '{"image": 8}' "${KEY[@]}"
+  --limit-mm-per-prompt '{"image": 8}' "${KEY[@]}" "$@"

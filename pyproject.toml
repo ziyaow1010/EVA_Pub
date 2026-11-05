@@ -33,6 +33,9 @@ spar-rsi = "spar_rsi.cli:main"
 where = ["src"]
 include = ["spar*", "spar_bench*", "spar_real*", "spar_rsi*"]
 
+[tool.setuptools.package-data]
+spar_rsi = ["web_page.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["libero: integration tests that need the LIBERO environment (slow)"]
