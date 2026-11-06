@@ -43,6 +43,7 @@ model. The example experiment `configs/rsi/uf850_rsi.yaml` has three of them:
 | `9b_fixed`, `9b_lessons`, `9b_knowledge` | Qwen3.5-9B served by vLLM, with the settings of the coevo simulation runs | `uf850_pickplace_qwen35_9b.yaml` |
 | `opus_fixed`, `opus_lessons`, `opus_knowledge` | Claude Opus through the Claude Code CLI on the robot host (effort low for planning, high for the review) | `uf850_claude_code.yaml` with `planner: {cli_path: claude}` |
 | `captain` | CaPtain-4B served by vLLM, a fixed baseline: no updates, rounds 0 and 3 only | `uf850_pickplace_captain4b.yaml` |
+| `4b_fixed`, `4b_lessons`, `4b_knowledge` (commented out) | Qwen3.5-4B served by vLLM, the 9B's settings; its own server (`QWEN4B_URL`) | `uf850_pickplace_qwen35_4b.yaml` |
 
 An arm that updates itself is compared with its **control**: the `none` arm with the same config and planner (the
 same agent and model), or the one named by `control:`. `rounds: [0, 3]` runs an arm in those rounds only (a fixed
@@ -58,6 +59,9 @@ Held-out tasks (`split: heldout`) are run every round but never enter an update:
 statistics. They measure whether what was learned carries over to tasks the agent did not learn from.
 
 ## Setup
+
+With the models served on a Jetson Thor next to the robot (no GPU host, no tunnel), and for running the
+agent directly without RSI: [thor.md](thor.md).
 
 `python3 scripts/rsi/check_vlm.py --url <server>/v1` (standard library only) checks from the robot host that a model
 server can be reached and times a one-word reply, a camera-sized image and a long reply (a 9B planning call writes

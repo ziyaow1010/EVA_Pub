@@ -184,11 +184,11 @@ button.b.sm { font-size:13px; padding:5px 10px; margin:0 6px 0 0; }
 <section id="tab-report" hidden>
   <div class="card">
     <button class="b" id="btn-report">刷新</button>
-    <span style="margin-left:16px">轮次 <select id="upd-round"></select></span>
+    <span id="upd-box"><span style="margin-left:16px">轮次 <select id="upd-round"></select></span>
     <button class="b" id="btn-update">用这一轮的结果更新各组</button>
-    <span class="mute" id="upd-msg">（平时每轮跑完会自动更新；补完人工确认后可以在这里手动更新）</span>
-    <h2 style="margin-top:14px">学习任务成功率随轮次（最近 3 轮合起来算）</h2>
-    <div id="chart" class="scroll"></div>
+    <span class="mute" id="upd-msg">（平时每轮跑完会自动更新；补完人工确认后可以在这里手动更新）</span></span>
+    <div id="chart-box"><h2 style="margin-top:14px">学习任务成功率随轮次（最近 3 轮合起来算）</h2>
+    <div id="chart" class="scroll"></div></div>
     <div id="report"></div>
   </div>
 </section>
@@ -557,7 +557,10 @@ function chart(cv) {
 }
 async function loadReport() {
   const r = await fetch(u("/api/report")); $("report").innerHTML = md(await r.text());
-  $("chart").innerHTML = chart(await getJSON("/api/curve"));
+  const cv = await getJSON("/api/curve"), many = Object.keys(cv).length > 0;
+  $("chart-box").hidden = !many;  // one round (a plain test): no curve
+  if (many) $("chart").innerHTML = chart(cv);
+  $("upd-box").hidden = !!STATUS && !STATUS.arms.some(a => a.method !== "none");  // nothing that updates itself
 }
 $("btn-report").onclick = loadReport;
 $("btn-update").onclick = async () => { const j = await post({action:"update", round:+$("upd-round").value});

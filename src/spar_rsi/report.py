@@ -160,6 +160,7 @@ def markdown(exp: Experiment) -> str:
         lines.append(f"| {x['arm']} | {x['method']} | {x['round']} | {x['learned_from']} | {x['held_out']} | {x['all']}"
                      f" | {x['time_s']} | {st_s} | {cmp(x.get('vs_round0'))} | {cmp(x.get('vs_control'))} | "
                      f"{x['judge_only']} |")
+    lines += by_task(exp)
     pl = pooled(exp)
     if pl:
         lines += ["", "## Updated rounds (1 and later) together, against the control arm, paired", "",
@@ -168,7 +169,7 @@ def markdown(exp: Experiment) -> str:
         lines += [f"| {x['arm']} | {x['control']} | {'learned from' if x['split'] == 'evolve' else 'held out'} | "
                   f"{x['pairs']} | {x['arm_success']} | {x['control_success']} | +{x['better']}/-{x['worse']} | "
                   f"{x['p']} |" for x in pl]
-    cv = curve(exp)
+    cv = curve(exp) if exp.rounds > 1 else None
     if cv:
         arms = list(cv)
         rounds = sorted({p["round"] for pts in cv.values() for p in pts})
@@ -193,6 +194,30 @@ def markdown(exp: Experiment) -> str:
                   f"person not: {ja['judge_done_person_not']}; judge said not done and the person done: "
                   f"{ja['judge_not_person_done']}"]
     return "\n".join(lines) + "\n"
+
+
+def by_task(exp: Experiment) -> List[str]:
+    """Success per task and arm, every round together; then the failed episodes by the agent's own category (where
+    a chain of perception, grasp and placement broke)."""
+    res = load_results(Paths(exp))
+    arms = [a.id for a in exp.arms if any(x["arm"] == a.id for x in res)]
+    if not res:
+        return []
+    lines = ["", "## By task, every round together", "", "| task | " + " | ".join(arms) + " |",
+             "|---|" + "---|" * len(arms)]
+    for t in exp.tasks:
+        lines.append(f"| {t.id} | " + " | ".join(_frac([x for x in res if x["arm"] == a and x["task"] == t.id])
+                                                  for a in arms) + " |")
+    cats: Dict[Tuple[str, str], int] = {}
+    for x in res:
+        if not x["success"]:
+            k = (x["arm"], x.get("failure_category") or "none (the agent claimed done)")
+            cats[k] = cats.get(k, 0) + 1
+    if cats:
+        lines += ["", "## Failed episodes by the agent's own failure category", "", "| arm | category | episodes |",
+                  "|---|---|---|"]
+        lines += [f"| {a} | {c} | {n} |" for (a, c), n in sorted(cats.items(), key=lambda kv: (kv[0][0], -kv[1]))]
+    return lines
 
 
 def failures(exp: Experiment, arm: Optional[str] = None) -> str:

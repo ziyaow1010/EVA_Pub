@@ -1,6 +1,7 @@
 """Arms of several models in one experiment: the 9B, Claude Opus through the Claude Code CLI, and a fixed baseline
 model that runs in some rounds only."""
 import json
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -123,3 +124,53 @@ def test_an_episode_that_stops_with_an_error_is_still_labelled(tmp_path):
     res = load_results(Paths(exp))
     assert len(res) == 3 and all(x["failure_category"] == "agent_error" and not x["success"] for x in res)
     assert "KeyError" in res[0]["digest"] and any("stopped with an error" in s for s in out)
+
+
+def test_the_9b_test_on_the_cell_is_one_round_of_every_task(tmp_path):
+    import yaml
+    from spar_rsi.cli import fake_judge
+    d = yaml.safe_load(open("configs/rsi/uf850_9b_eval.yaml"))
+    d["out_dir"] = str(tmp_path / "out")
+    (tmp_path / "eval.yaml").write_text(yaml.safe_dump(d))
+    exp = Experiment.from_yaml(tmp_path / "eval.yaml")
+    plan = schedule(exp, 0)
+    assert len(plan) == 16 and {s["arm"] for s in plan} == {"9b"} and exp.control_of("9b") is None
+    assert arm_config(exp.arm("9b")).agent.planner.model == "Qwen3.5-9B"
+    run_round(exp, 0, FakeCell(lambda i, t: True), AutoOperator(human=False), judge=fake_judge, out=lambda s: None)
+    res = load_results(Paths(exp))
+    assert len(res) == 16 and all(x["judge_success"] is not None for x in res)
+    md = markdown(exp)
+    assert "9b" in md and f"{sum(x['success'] for x in res)}/16" in md.replace(" ", "")
+
+
+def test_the_4b_config_is_the_9b_config_with_the_smaller_model():
+    from spar import SparConfig
+    c9 = SparConfig.from_yaml("configs/experiments/uf850_pickplace_qwen35_9b.yaml")
+    c4 = SparConfig.from_yaml("configs/experiments/uf850_pickplace_qwen35_4b.yaml")
+    assert (c9.agent.planner.model, c4.agent.planner.model) == ("Qwen3.5-9B", "Qwen3.5-4B")
+    c4.agent.planner.model = c9.agent.planner.model
+    assert c4.agent.planner == c9.agent.planner and c4.perception == c9.perception
+    assert c4.method_id != c9.method_id
+
+
+def test_the_4b_arms_of_the_rsi_experiment_work_when_switched_on(tmp_path, monkeypatch):
+    import re
+    import yaml
+    monkeypatch.setenv("QWEN4B_URL", "http://127.0.0.1:3/v1")
+    text = Path("configs/rsi/uf850_rsi.yaml").read_text()
+    on = re.sub(r"^  # (- \{id: 4b_\w+.*\n)  #(    planner.*\n)", r"  \1  \2", text, flags=re.M)
+    d = yaml.safe_load(on)
+    d["out_dir"] = str(tmp_path / "out")
+    (tmp_path / "rsi.yaml").write_text(yaml.safe_dump(d))
+    exp = Experiment.from_yaml(tmp_path / "rsi.yaml")
+    assert exp.control_of("4b_lessons") == "4b_fixed" and exp.control_of("4b_knowledge") == "4b_fixed"
+    pc = arm_config(exp.arm("4b_lessons")).agent.planner
+    assert pc.model == "Qwen3.5-4B" and pc.base_url == "${QWEN4B_URL}"
+    assert {a.id for a in exp.arms if a.runs_in(1)} >= {"9b_fixed", "4b_fixed", "4b_lessons", "4b_knowledge"}
+
+
+def test_the_review_may_take_as_long_as_a_slow_local_server_needs():
+    from spar_rsi.evolve import reviewer_ask
+    exp = Experiment.from_yaml("configs/rsi/uf850_rsi.yaml")
+    assert reviewer_ask(exp, exp.arm("9b_lessons")).__self__.timeout_s == 1800
+    assert reviewer_ask(exp, exp.arm("9b_lessons")).__self__.thinking is True

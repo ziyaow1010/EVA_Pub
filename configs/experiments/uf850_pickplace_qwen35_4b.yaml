@@ -1,0 +1,35 @@
+# Real robot: the pick-and-place agent (SparAgent) on the UFACTORY 850 with a local Qwen3.5-4B served by vLLM: the
+# 9B config (uf850_pickplace_qwen35_9b.yaml) with the smaller model of the same family (same architecture and chat
+# template); every other setting is the same, so the two compare the model alone. docs/setup/thor.md
+#   MODEL=/path/to/Qwen3.5-4B NAME=Qwen3.5-4B PORT=8301 UTIL=0.3 bash scripts/rsi/serve_vlm.sh
+#   export SPAR_VLM_URL=http://127.0.0.1:8301/v1
+#   spar-real run --config configs/experiments/uf850_pickplace_qwen35_4b.yaml "put the carrot in the bowl" --dry-run
+method_id: spar_uf850_pickplace_qwen35_4b
+agent:
+  planner:
+    kind: openai_compat
+    model: Qwen3.5-4B
+    base_url: ${SPAR_VLM_URL}
+    api_key_env: SPAR_VLM_KEY   # sent only when set
+    coord_space: norm1000
+    # vLLM's schema-constrained decoding pads the finished JSON with whitespace until max_tokens; unconstrained
+    # replies stop by themselves
+    structured_output: false
+    thinking: false
+    json_retry: 1
+    schema_unwrap: true
+    max_tokens: 4096
+    timeout_s: 300
+  active_perception:
+    mode: "off"
+perception:
+  max_observation_age_s: 300
+  mask_erosion_px: 2
+  ring_px: 9
+  obstacle_exclusion_px: 4
+  min_points: 40
+  grasp_depth_m: 0.025
+  finger_table_clearance_m: 0.016
+skills_config: configs/skills/pick_place_uf850.yaml
+robot_config: configs/robot/uf850_xarm_gripper.yaml
+real_config: configs/real/uf850_lab.yaml

@@ -429,7 +429,7 @@ def make_handler(app: App):
                     return self._json(app.frames(q.get("rec", [""])[0]))
                 if u.path == "/api/curve":
                     from spar_rsi.report import curve
-                    return self._json(curve(app.exp))
+                    return self._json(curve(app.exp) if app.exp.rounds > 1 else {})
                 if u.path == "/api/report":
                     from spar_rsi.report import failures, markdown
                     text = markdown(app.exp) + "\n## Failures\n" + failures(app.exp)

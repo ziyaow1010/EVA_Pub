@@ -1,6 +1,7 @@
 # Rounds of self-improvement (RSI) of the SPAR agent alone (no VLA) on the UFACTORY 850 cell. docs/setup/real_rsi.md
 #   export SPAR_VLM_URL=http://127.0.0.1:8301/v1    # Qwen3.5-9B (scripts/rsi/serve_vlm.sh; SSH tunnel to the GPU host)
 #   export CAPTAIN_URL=http://127.0.0.1:8302/v1     # CaPtain-4B, the fixed baseline model
+#   export QWEN4B_URL=http://127.0.0.1:8303/v1      # Qwen3.5-4B, if its arms below are on
 #   claude --version                                # Opus goes through the Claude Code CLI, logged in on this host
 #   spar-rsi web --exp configs/rsi/uf850_rsi.yaml --fake       # try the page: no robot, no model
 #   spar-rsi web --exp configs/rsi/uf850_rsi.yaml --dry-run    # plans only, nothing moves (separate results)
@@ -34,6 +35,7 @@ reviewer:
   thinking: true
   max_tokens: 12000
   temperature: 0.6
+  timeout_s: 1800   # a 12k-token review at ~12 tokens/s (a 9B served on a Jetson Thor) takes ~17 min; the GPU host ~4
 
 # Replace with the objects on the table. "evolve" tasks are reviewed after every round; "heldout" tasks are only run
 # (they measure whether what was learned carries over). Keep the set-up the same for every arm of a task.
@@ -62,6 +64,14 @@ arms:
   - {id: 9b_fixed,       method: none,      config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
   - {id: 9b_lessons,     method: lessons,   config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
   - {id: 9b_knowledge,   method: knowledge, config: configs/experiments/uf850_pickplace_qwen35_9b.yaml}
+  # the local Qwen3.5-4B instead of (or next to) the 9B: the same three arms, its own server (QWEN4B_URL, e.g.
+  # MODEL=.../Qwen3.5-4B NAME=Qwen3.5-4B PORT=8303 bash scripts/rsi/serve_vlm.sh); docs/setup/thor.md
+  # - {id: 4b_fixed,     method: none,      config: configs/experiments/uf850_pickplace_qwen35_4b.yaml,
+  #    planner: {base_url: "${QWEN4B_URL}"}}
+  # - {id: 4b_lessons,   method: lessons,   config: configs/experiments/uf850_pickplace_qwen35_4b.yaml,
+  #    planner: {base_url: "${QWEN4B_URL}"}}
+  # - {id: 4b_knowledge, method: knowledge, config: configs/experiments/uf850_pickplace_qwen35_4b.yaml,
+  #    planner: {base_url: "${QWEN4B_URL}"}}
   # Claude Opus through the Claude Code CLI (`claude` on PATH; effort low for planning, about 8 s a plan)
   - {id: opus_fixed,     method: none,      config: configs/experiments/uf850_claude_code.yaml,
      planner: {cli_path: claude}}
