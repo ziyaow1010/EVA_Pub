@@ -1,5 +1,5 @@
 # A plain test of the local Qwen3.5-9B in the cell's pick-and-place agent (RealSense depth grounding), nothing
-# learned: every task a few times, in one round, on the same web page as the RSI runs. docs/setup/thor_9b.md
+# learned: every task a few times, in one round, on the same web page as the RSI runs. docs/setup/thor.md
 #   export SPAR_VLM_URL=http://127.0.0.1:8301/v1       # the 9B server (on the Jetson itself, or an SSH tunnel)
 #   spar-rsi web --exp configs/rsi/uf850_9b_eval.yaml --fake      # try the page: no robot, no model
 #   spar-rsi web --exp configs/rsi/uf850_9b_eval.yaml --dry-run   # plans only, nothing moves (separate results)
