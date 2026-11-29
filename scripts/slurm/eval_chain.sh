@@ -22,7 +22,7 @@ while true; do
   last=$left
   jobs=""
   for ((i=0;i<K;i++)); do
-    jobs="$jobs $(SPAR_ROOT=$ROOT sbatch --parsable --job-name=eval_$(basename $OUT)_$i $ROOT/scripts/slurm/job.sbatch \
+    jobs="$jobs $(SPAR_ROOT=$ROOT sbatch --parsable ${SPAR_SBATCH_ARGS:-} --job-name=eval_$(basename $OUT)_$i $ROOT/scripts/slurm/job.sbatch \
       "\$LIBERO_PY -m spar_bench.cli eval --out $OUT --shard $i/$K $*")"
   done
   for j in $jobs; do while [ -n "$(squeue -h -j $j 2>/dev/null)" ]; do sleep 60; done; done
