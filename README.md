@@ -92,6 +92,39 @@ tasks with 1–5 episodes each.
 Known weak spots: turning the stove knob, taking the bowl out of the top drawer, pushing the plate next to the
 cabinet. Most failures are a first attempt that fails mechanically and a retry that runs out of the step budget.
 
+### Ablation: sparse vs stepwise execution (2026-11-29)
+
+Same model (Opus via the Claude Code CLI, effort medium), RGB-D input, waypoint format, IK, controller and control-step
+budget; only the execution mode differs. **Sparse** (the method): the model writes the whole waypoint program, the
+controller runs it to the end or to an abort, then the model is called again. **Stepwise**: after every waypoint the
+scene is observed again and the model rewrites the remaining program from the current pose; only its first waypoint
+runs. Between waypoints the arm stays where it is and the gripper and grip state carry over; both modes return to the
+start pose and look again when a program ends or aborts. Both modes allow 3 planning rounds; stepwise calls inside a
+round are not capped by it (a guard of 80 model calls per episode was never reached).
+
+LIBERO-PRO position perturbation, `libero_spatial_swap` and `libero_goal_swap`, all 10 tasks × initial states 0–4,
+the same 100 scenes for both modes (200 episodes).
+
+| | sparse | stepwise |
+|---|---|---|
+| success | **67/100** (Spatial 31/50, Goal 36/50) | 65/100 (Spatial 30/50, Goal 35/50) |
+| model calls per episode | 4.8 (median 4) | 10.5 (median 9, max 22) |
+| model calls per planning round | 2.8 | 6.1 |
+| time waiting for the model per episode | 145 s | 264 s |
+| episode wall time | 218 s (median 163) | 350 s (median 261) |
+| API-equivalent cost, 100 episodes | $94 | $203 |
+
+Success is the same within noise (paired: 11 scenes only sparse solves, 9 only stepwise; exact McNemar p = 0.82).
+Sparse needs fewer than half the model calls and about 62% of the wall time; the difference is almost all model
+waiting (+119 s of the +132 s mean). The gap is larger on Goal (multi-step tasks: 12.1 vs 5.6 calls, 431 vs 258 s).
+
+Caveat: the sparse result here (67/100) is below what v9 reached on the same 100 scenes in October (82/100) with the
+same method code and prompt; the cause has not been investigated. The comparison between the two modes is unaffected
+(run concurrently), but these absolute numbers should not be mixed with the October results.
+
+Code: branch `exp/stepwise` (`open_agent.execution: sparse | stepwise`, `open_agent.max_model_calls`), configs
+`configs/experiments/ablation_exec_{sparse,stepwise}.yaml`; runs in `outputs/runs/abl_exec_{sparse,stepwise}`.
+
 ## Install
 
 ```bash
