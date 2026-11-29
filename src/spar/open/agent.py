@@ -41,7 +41,21 @@ log = logging.getLogger("spar.open")
 DEFAULTS = {"max_rounds": 3, "max_waypoints": 24, "max_points": 8, "view_px": 1024,
             # triage: one short call before the first plan rates the task and picks knowledge entries for it; off =
             # every entry is put into the prompt and the agent always lists its challenges
-            "triage": True}
+            "triage": True,
+            # execution: 'sparse' runs the whole program, then the arm returns to its start pose and the next
+            # round reviews; 'stepwise' runs one waypoint, observes from where the arm is and asks again for the
+            # rest (same rounds, same return home when the program ends or aborts). Ablation of the execution mode.
+            "execution": "sparse",
+            # guard against a runaway episode: model calls per episode; reaching it ends the episode as 'call_cap'
+            "max_model_calls": 80}
+
+STEPWISE_NOTE = (
+    "STEPWISE EXECUTION\n"
+    "Your program is executed one waypoint at a time. After each waypoint you are shown the scene again, with the "
+    "arm where that waypoint left it and the gripper in its state, and you write the program for everything that "
+    "still remains from the tool's current position; again only its first waypoint is executed. A program with a "
+    "single waypoint ends the current program: after that waypoint the arm returns to its start pose and you review "
+    "the result as described under LATER ROUNDS. An abort also ends it.")
 
 _STEP_PROPERTIES = {
     "assessment": {"type": "string"},
@@ -217,7 +231,7 @@ class OpenAgent:
             tr["rounds"].append(rnd)
             step, program = self._plan_round(instruction, obs, view, prev, rnd, tr)
             if step is None:  # no answer from the model (quota, timeout, transport): not a judgement about the task
-                return self._done(tr, t0, None, "infrastructure_failure", "a model call failed")
+                return self._no_answer(tr, t0)
             if step["task_done"]:
                 return self._done(tr, t0, True, None)
             if step["status"] == "impossible":
@@ -229,10 +243,19 @@ class OpenAgent:
             if program is None:
                 return self._done(tr, t0, False, "relation_or_planning_error", rnd.get("program_problems", "no program"))
             start_closed = prev["gripper_still_closed"] if prev is not None else False
-            exec_log, ex, closed = run_program(self.robot, program, start_closed=start_closed)
-            rnd["execution"] = exec_log
-            rnd["events"] = self.rec.write_events(ex.events, f"round{n}")
-            rnd["control_steps"] = int(sum(e.get("steps", 0) for e in exec_log))
+            if self.opt["execution"] == "stepwise":
+                exec_log, closed, step, stop = self._run_stepwise(instruction, view, step, program, start_closed, rnd, tr)
+                rnd["execution"] = exec_log
+                rnd["control_steps"] = int(sum(e.get("steps", 0) for e in exec_log))
+                if stop == "no_answer":
+                    return self._no_answer(tr, t0)
+                if stop is not None:
+                    return self._done(tr, t0, *stop)
+            else:
+                exec_log, ex, closed = run_program(self.robot, program, start_closed=start_closed)
+                rnd["execution"] = exec_log
+                rnd["events"] = self.rec.write_events(ex.events, f"round{n}")
+                rnd["control_steps"] = int(sum(e.get("steps", 0) for e in exec_log))
             home_cmd = motion_command("go_home", T_to_pose(self.T_home), {"max_steps_per_segment": 150}, self.robot.now())
             # keep holding whatever is held; the agent decides in the next round what to do about it
             home_cmd.parameters.update({"gripper_closed": closed, "pos_tol_m": 0.02, "rot_tol_rad": 0.2})
@@ -245,6 +268,53 @@ class OpenAgent:
         return self._done(tr, t0, False, "manipulation_pose_error")
 
     # ----------------------------------------------------------------------------------------------- helpers
+    def _no_answer(self, tr, t0):
+        if tr.get("call_cap_hit"):
+            return self._done(tr, t0, False, "call_cap", f"{self.opt['max_model_calls']} model calls reached")
+        return self._done(tr, t0, None, "infrastructure_failure", "a model call failed")
+
+    def _run_stepwise(self, instruction, view0, step, program, closed, rnd, tr):
+        """One program, executed one waypoint at a time with a model call after each. The arm stays where each
+        waypoint leaves it; gripper and grip state carry over. Ends when the program written last has a single
+        waypoint, on an abort, when the step budget is spent, or when the agent says the task is done (the round
+        loop then returns the arm home and reviews, as in sparse execution).
+        Returns (log, closed, effective step, stop); stop is None (go home and review), "no_answer", or
+        (claimed, failure, detail) to end the episode."""
+        log_all, executed, holding, k = [], [], False, 0
+        rnd["substeps"] = []
+        while True:
+            wlog, ex, closed = run_program(self.robot, program[:1], start_closed=closed, start_holding=holding)
+            holding = ex.holding
+            log_all += wlog
+            executed.append(step["waypoints"][0])
+            sub = rnd["substeps"][-1] if rnd["substeps"] else {"index": 0, "planned_waypoints": len(program)}
+            if not rnd["substeps"]:
+                rnd["substeps"].append(sub)
+            sub.update(execution=wlog, events=self.rec.write_events(ex.events, f"round{rnd['round']}_w{k}"))
+            rest = program[1:]
+            why = ex.aborted or ("step budget exhausted" if self.robot.budget_exhausted() else "")
+            if why or not rest:  # an aborted or exhausted program shows its unexecuted rest as skipped, as in sparse
+                log_all += [{"name": w.name, "skipped": why} for w in rest] if why else []
+                return log_all, closed, dict(step, waypoints=executed + step["waypoints"][1:]), None
+            k += 1
+            obs, view = self._observe()
+            sub = {"index": k, "round": f"{rnd['round']}w{k}", "observation": self.rec.save_observation(obs, f"round{rnd['round']}_w{k}")}
+            rnd["substeps"].append(sub)
+            mid = {"view0": view0, "step": step, "log": log_all, "closed": closed,
+                   "tool": self.robot.tcp_T_base()[:3, 3].round(3).tolist()}
+            new_step, new_program = self._plan_round(instruction, obs, view, None, sub, tr, mid=mid)
+            eff = dict(step, waypoints=executed + step["waypoints"][1:])
+            if new_step is None:
+                return log_all, closed, eff, "no_answer"
+            if new_step["task_done"]:
+                return log_all, closed, eff, None
+            if new_step["status"] == "impossible":
+                return log_all, closed, eff, (False, "unsupported", new_step.get("assessment", ""))
+            if new_program is None:
+                return log_all, closed, eff, (False, "relation_or_planning_error", sub.get("program_problems", "no program"))
+            sub["planned_waypoints"] = len(new_program)
+            step, program = new_step, new_program
+
     def _observe(self):
         obs = self.robot.observe()
         try:
@@ -260,6 +330,9 @@ class OpenAgent:
         return obs, view
 
     def _ask(self, system, images, text, tr, key, schema):
+        if (tr["usage"].get("agent_calls") or 0) >= self.opt["max_model_calls"]:
+            tr["call_cap_hit"] = True
+            return None
         t = time.monotonic()
         data, usage = self.model._ask(system, [encode_png_b64(i) for i in images], text, schema)
         tr["timing_s"][key] = time.monotonic() - t
@@ -291,6 +364,8 @@ class OpenAgent:
         rest = [i for i in load_library() if i not in self.knowledge]
         if rest:
             parts.append("MORE KNOWLEDGE (ask by id in request_knowledge)\n" + catalog(rest))
+        if self.opt["execution"] == "stepwise":
+            parts.append(STEPWISE_NOTE)
         return "\n\n".join(parts)
 
     def _triage(self, text, image, tr, rnd) -> bool:
@@ -307,7 +382,7 @@ class OpenAgent:
         self.knowledge = [] if self.difficulty == "simple" else valid(data.get("knowledge") or [])
         return True
 
-    def _plan_round(self, instruction, obs, view, prev, rnd, tr):
+    def _plan_round(self, instruction, obs, view, prev, rnd, tr, mid=None):
         """Step calls until the agent declares the task done or delivers a valid program.
         Returns (step, program); step is None when a model call failed."""
         table_z = estimate_table_z(obs)
@@ -322,7 +397,16 @@ class OpenAgent:
         text = (f"Instruction: {instruction}\n\nRobot and frame:\n"
                 f"{json.dumps(scene_summary(obs, self.cfg.robot, self.T_home))}"
                 f"\n\nObject table (numbered on the image):\n{json.dumps(table)}")
-        if prev is None:
+        if mid is not None:  # stepwise, inside a program: the arm is where the last waypoint left it
+            images = [mid["view0"]["image"], self._labelled(view, marks)]
+            last = {k: mid["step"][k] for k in ("success_criteria", "challenges", "strategy", "waypoints") if k in mid["step"]}
+            text += (f"\n\nYou are in the middle of your program. Image 1: the scene before this program. Image 2: "
+                     f"the scene now, with the arm where the last waypoint left it (not at its start pose).\n\n"
+                     f"The program you wrote last (its first waypoint has now been executed):\n{json.dumps(last)}\n\n"
+                     f"What happened at each waypoint of this program so far:\n{json.dumps(mid['log'])}\n\n"
+                     f"The gripper is now {'closed' if mid['closed'] else 'open'} and the tool point is at "
+                     f"{mid['tool']}. Write the program for everything that remains from here.")
+        elif prev is None:
             images, text = [self._labelled(view, marks)], text + "\n\nThis is the first round. Image 1 is the scene now."
             if not self._triage(text, images[0], tr, rnd):
                 return None, None

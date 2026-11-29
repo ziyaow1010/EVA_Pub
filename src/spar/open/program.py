@@ -144,14 +144,15 @@ def _move(ex: Execution, name: str, T: np.ndarray, closed: bool, precision: str 
 
 
 def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = False,
-                params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
+                params: Optional[Dict[str, Any]] = None, start_holding: bool = False) -> Tuple[List[Dict[str, Any]], Execution, bool]:
     """Execute waypoints in order. A waypoint that is not reached (contact, joint stop) is recorded; whether that
     is expected (pushing a part to its stop) or a failure is the agent's call, per waypoint (`if_blocked`). The
     rest of the program is skipped after an abort, so no steps are spent on a plan that has already failed.
-    Returns (log, execution, closed)."""
+    `start_holding` carries a must_hold grip over from an earlier call (stepwise execution runs one waypoint per
+    call); the final hold state is left in `execution.holding`. Returns (log, execution, closed)."""
     ex = Execution(robot, dict(EXEC_PARAMS, **(params or {})))
     closed, log, aborted = start_closed, [], ""
-    holding = False  # a closing waypoint with must_hold succeeded and the gripper has not opened since
+    holding = start_holding  # a closing waypoint with must_hold succeeded and the gripper has not opened since
     for w in wps:
         if aborted or robot.budget_exhausted():
             log.append({"name": w.name, "skipped": aborted or "step budget exhausted"})
@@ -203,4 +204,5 @@ def run_program(robot: RobotBackend, wps: List[Waypoint], start_closed: bool = F
                     aborted = f"aborted: nothing between the fingers after closing at {w.name}"
                 holding = w.must_hold and entry["something_between_fingers"]
         log.append(entry)
+    ex.holding, ex.aborted = holding, aborted
     return log, ex, closed

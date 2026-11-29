@@ -1,0 +1,19 @@
+# Open-vocabulary agent (spar.open), the base config of `spar eval`: the suite and its standard step budget are filled
+# in per suite by the driver (spar_bench.evaluate.STANDARD_BUDGET), so one file serves all four LIBERO suites.
+method_id: eva_open_sparse
+agent:
+  planner:
+    kind: claude_code
+    model: opus
+    cli_path: /beacon-homes/ziyaow/.local/bin/claude-2.1.283
+    local_work_dir: /tmp/cc_ziyaow/agent_io   # must be a local disk: the CLI hangs with an NFS working directory
+open_agent:
+  enabled: true
+  max_rounds: 3
+  execution: sparse
+  max_model_calls: 80
+skills_config: configs/skills/pick_place.yaml
+robot_config: configs/robot/libero_panda.yaml
+benchmark:
+  libero:
+    suite: libero_goal   # overridden per suite
