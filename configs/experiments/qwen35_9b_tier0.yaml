@@ -1,6 +1,6 @@
 # Pick-and-place agent with the open Qwen3.5-9B as the planner, served locally by vLLM (scripts/serve_qwen35_9b.sh;
 # thinking is switched off on the server). Tier 0 of docs/qwen35_9b.md: only what the 9B needs to run reliably
-# (JSON repair and one JSON retry); execution is SPAR's own.
+# (JSON repair, one JSON retry, a compact plan without written reasoning); execution is SPAR's own.
 # SPAR_VLM_URL is the server's address, e.g. http://127.0.0.1:8000/v1.
 # Settings not listed here (perception, closed loop, active perception, recovery) are the defaults in
 # src/spar/config.py; `spar check-config --config <this file>` prints the resolved values.

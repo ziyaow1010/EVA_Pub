@@ -59,7 +59,7 @@ addons:
   tier: 2
 # or
 addons:
-  features: [json_repair, json_retry, multi_step, relative_placement]
+  features: [json_repair, json_retry, compact_plan, multi_step, relative_placement]
 ```
 
 ### Tier 0: run the 9B reliably
@@ -68,6 +68,7 @@ addons:
 |---|---|
 | `json_repair` | the 9B sometimes writes a complete plan inside a copy of the schema's shape (`{"type": "object", "properties": {...}}`) or with a misplaced brace that pushes every later key into `task_understanding`; each missing required key is lifted from the first nested object that has it |
 | `json_retry` | when a reply is still not one complete JSON object (e.g. it stopped mid-JSON), the request is sent once more with the requirement restated |
+| `compact_plan` | the plan is asked for without written reasoning: no `task_understanding`, `rationale`, `grasp_reason`, `approach_reason`, `relation_constraints` or `termination` fields, and short descriptions of only the objects that matter (the ones the instruction names, their look-alikes and the destination). About a quarter of the output tokens; shorter replies are also less often cut off mid-JSON. Applied to the prompt and schema as finally sent, after the add-ons that extend them, as in our runs |
 
 Execution is SPAR's own: in simulation only the first call of a plan is executed.
 
@@ -190,8 +191,9 @@ a fake robot and a scripted model server), not re-run end to end in the simulato
 | `src/spar/addons/more_skills.py` | `container_center`, `compartments`, `elevated_object_grasp`, `relation_reference`, `drawer_place`, `close_drawer`, `look_fix`, `wrist_reject`, `descend_tolerance`, `high_place` |
 | `src/spar/addons/articulated.py` | `articulated_skills`, `low_object_pick`, `handle_grasp` |
 | `src/spar/planning/openai_compat.py` | the planner switches behind `json_repair` and `json_retry` (off by default) |
+| `src/spar/planning/vlm.py` | the planner switch behind `compact_plan` (off by default) |
 | `src/spar/agent/core.py` | applies the config's selection; the `multi_step` and `numbered_selection` hooks |
 | `src/spar/config.py` | the `addons` config key (validated, left out of the hash when empty) |
-| `tests/addons/` | CPU tests: JSON repair and retry, installation of each tier, end-to-end runs on a synthetic scene |
+| `tests/addons/` | CPU tests: JSON repair and retry, the compact plan request, installation of each tier, end-to-end runs on a synthetic scene |
 
 Run the tests with `python -m pytest tests/addons` (no simulator, GPU or model server needed).

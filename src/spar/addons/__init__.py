@@ -3,7 +3,7 @@
 They were built while running SPAR with the open Qwen3.5-9B as the planner (docs/qwen35_9b.md) and come in tiers;
 each tier includes the lower ones:
 
-  tier 0  run the 9B reliably                     json_repair, json_retry
+  tier 0  run the 9B reliably                     json_repair, json_retry, compact_plan
   tier 1  execute the whole plan and recover      multi_step, numbered_selection, relative_placement, grasp_fallback
   tier 2  more skills                             container_center, compartments, elevated_object_grasp,
                                                   relation_reference, drawer_place, close_drawer, look_fix,
@@ -23,7 +23,8 @@ object state or benchmark success.
 
 How they act: most are run-time patches of SPAR classes, installed in a fixed order (several wrap the same method,
 and the order is the one the measured runs used); some are switches read by small hooks in SPAR's own code
-(multi_step and numbered_selection in SparAgent.run, json_repair and json_retry in OpenAICompatPlanner).
+(multi_step and numbered_selection in SparAgent.run, json_repair and json_retry in OpenAICompatPlanner,
+compact_plan in VLMPlanner).
 Installation is process-wide: SparAgent applies the selection of its config when it is constructed (`configure`),
 and a config without add-ons removes every patch again, so the patched classes are restored exactly.
 """
@@ -40,6 +41,8 @@ FEATURES: Dict[str, Tuple[int, str, str]] = {
                     "recover a complete plan that the planner wrote in the wrong JSON nesting"),
     "json_retry": (0, "spar.addons:_install_json_retry",
                    "ask the planner once more when its reply is not one complete JSON object"),
+    "compact_plan": (0, "spar.addons:_install_compact_plan",
+                     "ask for the plan without written reasoning: about a quarter of the output tokens"),
     "multi_step": (1, "", "execute every call of the plan in order (in simulation SPAR runs only the first)"),
     "numbered_selection": (1, "", "the planner confirms the pick target by number on a view with numbered objects"),
     "relative_placement": (1, "spar.addons.relative_placement:install",
@@ -218,3 +221,8 @@ def _install_json_repair():
 def _install_json_retry():
     from spar.planning.openai_compat import OpenAICompatPlanner
     patch(OpenAICompatPlanner, "json_retries", 1)
+
+
+def _install_compact_plan():
+    from spar.planning.vlm import VLMPlanner
+    patch(VLMPlanner, "compact_plan", True)

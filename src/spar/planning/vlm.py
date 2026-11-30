@@ -115,6 +115,31 @@ SYSTEM = (
 )
 
 
+def compact_request(system: str, schema: Dict) -> Tuple[str, Dict]:
+    """The same plan request without written reasoning (opt-in: the compact_plan add-on, spar.addons): about a
+    quarter of the output tokens. Drops task_understanding, rationale and the grasp_reason, approach_reason,
+    relation_constraints and termination fields of the skill calls, and asks for short descriptions of only the
+    objects that matter. Applied to the formatted prompt and the schema as they are sent (after any add-on that
+    extends them)."""
+    s = json.loads(json.dumps(schema))
+    for k in ("task_understanding", "rationale"):
+        s["properties"].pop(k, None)
+    s["required"] = [k for k in s["required"] if k not in ("task_understanding", "rationale")]
+    sc = s["properties"]["skill_calls"]["items"]
+    for k in ("grasp_reason", "approach_reason", "relation_constraints", "termination"):
+        sc["properties"].pop(k, None)
+    sc["required"] = [k for k in sc["required"] if k in sc["properties"]]
+    i0 = system.index("Work through the task")
+    i1 = system.index("Then list every distinct object")
+    system = (system[:i0] + "Be brief: no explanations or reasoning text in the answer.\n\n"
+              + system[i1:].replace("Then list every distinct object you see (objects), each with a description that "
+                                    "separates it from look-alikes",
+                                    "List only the objects the instruction names, their look-alikes and the "
+                                    "destination (objects), each with a description of at most 8 words that "
+                                    "separates it from look-alikes").replace(" Give approach_reason.", ""))
+    return system, s
+
+
 def encode_png_b64(rgb: np.ndarray) -> str:
     from PIL import Image
     buf = io.BytesIO()
@@ -173,6 +198,7 @@ class VLMPlanner:
     model = ""
     gripper_description: str = DEFAULT_GRIPPER  # the agent overwrites both from the robot config
     reach_cm: int = 75
+    compact_plan: bool = False  # opt-in (compact_plan add-on): ask for the plan without written reasoning
 
     def _ask(self, system: str, images_b64: List[str], text: str, schema: Dict) -> Tuple[Optional[Dict], Dict]:
         raise NotImplementedError
@@ -194,7 +220,10 @@ class VLMPlanner:
         system = SYSTEM.format(w=vw, h=vh, skills=json.dumps(SKILLS_DOC), grasps=json.dumps(GRASP_STRATEGIES),
                                approaches=json.dumps(APPROACHES), reach_cm=self.reach_cm,
                                gripper=self.gripper_description)
-        data, usage = self._ask(system, [encode_png_b64(img)], f"Instruction: {instruction}", PLAN_SCHEMA)
+        schema = PLAN_SCHEMA
+        if self.compact_plan:
+            system, schema = compact_request(system, schema)
+        data, usage = self._ask(system, [encode_png_b64(img)], f"Instruction: {instruction}", schema)
         if data is None:
             return SemanticPlan(task_id, instruction, [], [], status="error", rationale=usage.get("error", ""),
                                 agent_id=self.agent_id, model_version=self.model, usage=usage)

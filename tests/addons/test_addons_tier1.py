@@ -135,7 +135,10 @@ def test_numbered_selection_corrects_a_wrong_pick_point(world):
     tr = agent.run("put the red box with the label on the plate")
     rec = tr["numbered_selection"]
     assert rec["status"] == "ok" and rec["chosen"] == number and rec["overridden"] is True
-    assert len([b for b in server.bodies if b["messages"][0]["role"] != "system"]) == 1  # one numbered-view request
+    marks = [b for b in server.bodies if b["messages"][0]["role"] != "system"]
+    plans = [b for b in server.bodies if b["messages"][0]["role"] == "system"]
+    assert len(marks) == 1 and "Answer with JSON only" in marks[0]["messages"][0]["content"][-1]["text"]
+    assert len(plans) == 2 and all("Be brief" in b["messages"][0]["content"] for b in plans)  # plan + repoint: compact
     assert np.allclose(scene.boxes["red"]["xy"], [0.55, 0.12], atol=0.02)
     assert np.allclose(scene.boxes["red2"]["xy"], [0.40, 0.02])
 

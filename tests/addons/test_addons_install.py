@@ -16,7 +16,8 @@ TIER_CONFIGS = sorted((ROOT / "configs" / "experiments").glob("qwen35_9b_tier*.y
 # "module.NAME" for a table edited in place; anything not listed must stay identical.
 EXPECTED = {
     0: {"spar.planning.openai_compat.OpenAICompatPlanner.json_repair",
-        "spar.planning.openai_compat.OpenAICompatPlanner.json_retries"},
+        "spar.planning.openai_compat.OpenAICompatPlanner.json_retries",
+        "spar.planning.vlm.VLMPlanner.compact_plan"},
     # multi_step and numbered_selection are switches read by SparAgent.run; the other two are patches
     1: {"spar.agent.core.SparAgent._run_call", "spar.agent.core.SparAgent._maybe_relocate",
         "spar.perception.grounding.GeometricGrounder.ground", "spar.planning.vlm.plan_from_json",

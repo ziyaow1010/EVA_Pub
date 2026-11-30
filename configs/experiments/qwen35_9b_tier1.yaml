@@ -1,8 +1,8 @@
 # Pick-and-place agent with the open Qwen3.5-9B as the planner, served locally by vLLM (scripts/serve_qwen35_9b.sh;
-# thinking is switched off on the server). Tier 1 of docs/qwen35_9b.md: tier 0 (JSON repair and one JSON retry) plus
-# execution of the whole plan and recovery: every call of the plan runs in order, the pick target is confirmed by
-# number on a view with numbered objects, relative placements (left of / right of / in front of / behind) and a
-# grasp-strategy fallback.
+# thinking is switched off on the server). Tier 1 of docs/qwen35_9b.md: tier 0 (JSON repair, one JSON retry, compact
+# plan) plus execution of the whole plan and recovery: every call of the plan runs in order, the pick target is
+# confirmed by number on a view with numbered objects, relative placements (left of / right of / in front of /
+# behind) and a grasp-strategy fallback.
 # SPAR_VLM_URL is the server's address, e.g. http://127.0.0.1:8000/v1.
 # Settings not listed here (perception, closed loop, active perception, recovery) are the defaults in
 # src/spar/config.py; `spar check-config --config <this file>` prints the resolved values.
