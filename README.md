@@ -172,6 +172,7 @@ recorded in this repository yet.
 | `libero_object_annotations.yaml` | pick-and-place | rule (regex) + annotation file | ablation: perception and control without planner errors |
 | `libero_object_oracle.yaml` | pick-and-place | rule + simulator masks | **oracle** ablation; never a main result |
 | `uf850_claude_code.yaml` | pick-and-place | Claude Code CLI | real robot |
+| `qwen35_9b_tier{0,1,2}.yaml` | pick-and-place | open Qwen3.5-9B via vLLM | three tiers of opt-in add-ons for the 9B (`spar.addons`); see `docs/qwen35_9b.md` |
 
 Unknown config keys are errors. Credentials come from the environment, never from config files.
 
