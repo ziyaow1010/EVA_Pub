@@ -51,8 +51,46 @@ def extract_json(text: str) -> Optional[Dict]:
     return None
 
 
+_SCHEMA_KEYS = {"type", "properties", "items", "required", "additionalProperties", "enum", "description"}
+
+
+def unwrap_schema_shaped(data: Optional[Dict], schema: Dict, usage: Dict) -> Optional[Dict]:
+    """Recover a complete answer that a small model wrote in the wrong nesting.
+
+    Small open models (e.g. Qwen3.5-9B) sometimes write every required field but inside a copy of the schema's own
+    shape ({"type": "object", "properties": {...}}), or with a misplaced brace that puts every later key inside the
+    first object (e.g. "task_understanding"). Each missing required key is lifted from the first nested object
+    (breadth first) that has it; values that are themselves schema descriptors are skipped. Returns the answer
+    unchanged when it is already complete or when some required key cannot be found.
+    """
+    req = schema.get("required", [])
+    if not isinstance(data, dict) or all(k in data for k in req):
+        return data
+
+    def descriptor(v):
+        return isinstance(v, dict) and v.get("type") in ("object", "array", "string", "number") and set(v) <= _SCHEMA_KEYS
+
+    found, queue = {k: data[k] for k in req if k in data and not descriptor(data[k])}, [data]
+    while queue and len(found) < len(req):
+        d = queue.pop(0)
+        for k, v in d.items():
+            if k in req and k not in found and not descriptor(v):
+                found[k] = v
+            if isinstance(v, dict):
+                queue.append(v)
+    if len(found) < len(req):
+        return data
+    usage["schema_unwrapped"] = usage.get("schema_unwrapped", 0) + 1
+    return {k: found[k] for k in req}
+
+
 class OpenAICompatPlanner(VLMPlanner):
     agent_id = "openai_compat_planner_v1"
+    # Opt-in robustness for small models, both off by default (switched on by the json_repair / json_retry add-ons,
+    # spar.addons): repair a complete answer written in the wrong nesting, and ask again this many times when no
+    # complete JSON answer came back.
+    json_repair: bool = False
+    json_retries: int = 0
 
     def __init__(self, base_url: str, model: str, coord_space: str = "pixel", max_tokens: int = 8192,
                  temperature: float = 0.0, timeout_s: float = 600.0, api_key_env: Optional[str] = None,
@@ -115,11 +153,44 @@ class OpenAICompatPlanner(VLMPlanner):
             text = msg.get("content") or ""
             usage["reasoning_chars"] = len(msg.get("reasoning_content") or msg.get("reasoning") or "")
             data = extract_json(text)
+            if self.json_repair:
+                data = unwrap_schema_shaped(data, schema, usage)
             # a truncated reply can still contain a complete nested object: accept only the full top-level answer
             if data is not None and all(k in data for k in schema.get("required", [])):
                 return data, usage
             last_err = (f"no complete JSON answer (finish_reason={usage['finish_reason']}, {len(text)} chars): "
                         f"{text[:150]!r} ... {text[-150:]!r}")
+        # Opt-in (json_retries > 0): a small model sometimes stops mid-JSON or returns a malformed object; ask the
+        # plain request again with the requirement restated instead of giving up on the episode. Not after a
+        # transport failure.
+        for _ in range(int(self.json_retries)):
+            if last_err.startswith("request_failed"):
+                break
+            rb = json.loads(json.dumps(fb))
+            rb["messages"][1]["content"][-1]["text"] += (
+                "\n\nIMPORTANT: your previous reply was not one complete JSON object with all required keys ("
+                + ", ".join(schema.get("required", [])) + "). Reply again with exactly one JSON object and nothing "
+                "else. Keep every string field short (one or two sentences).")
+            t0 = time.monotonic()
+            try:
+                resp = self._post(rb)
+            except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+                last_err = f"request_failed: {e!r}"
+                usage["latency_s"] += time.monotonic() - t0
+                break
+            usage["agent_calls"] += 1
+            usage["latency_s"] += time.monotonic() - t0
+            usage["json_retries"] = usage.get("json_retries", 0) + 1
+            u = resp.get("usage") or {}
+            usage["tokens_in"] += u.get("prompt_tokens") or 0
+            usage["tokens_out"] += u.get("completion_tokens") or 0
+            text = ((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            data = extract_json(text)
+            if self.json_repair:
+                data = unwrap_schema_shaped(data, schema, usage)
+            if data is not None and all(k in data for k in schema.get("required", [])):
+                usage["json_retry_ok"] = True
+                return data, usage
         usage["agent_calls"] = max(usage["agent_calls"], 1)
         usage["error"] = last_err
         return None, usage
