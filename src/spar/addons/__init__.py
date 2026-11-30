@@ -5,11 +5,15 @@ each tier includes the lower ones:
 
   tier 0  run the 9B reliably                     json_repair, json_retry
   tier 1  execute the whole plan and recover      multi_step, numbered_selection, relative_placement, grasp_fallback
+  tier 2  more skills                             container_center, compartments, elevated_object_grasp,
+                                                  relation_reference, drawer_place, close_drawer, look_fix,
+                                                  wrist_reject, descend_tolerance, high_place, articulated_skills,
+                                                  low_object_pick, handle_grasp
 
 Selection, in an experiment config (top-level key):
 
     addons:
-      tier: 1                              # a tier
+      tier: 2                              # a tier
     addons:
       features: [json_repair, json_retry]  # or an explicit list, e.g. for ablations
 
@@ -42,6 +46,32 @@ FEATURES: Dict[str, Tuple[int, str, str]] = {
                            "place to the left of / right of / in front of / behind an object, on a free table spot"),
     "grasp_fallback": (1, "spar.addons.grasp_fallback:install",
                        "try the other grasp strategy when the planned one finds no collision-free grasp"),
+    "container_center": (2, "spar.addons.more_skills:install_container_center",
+                         "drop into a bowl at the centre of its rim circle, not the middle of its visible points"),
+    "compartments": (2, "spar.addons.more_skills:install_compartments",
+                     "place into the front / back / left / right compartment that the instruction names"),
+    "elevated_object_grasp": (2, "spar.addons.more_skills:install_elevated_regrow",
+                              "segment an object standing on another object above its local support"),
+    "relation_reference": (2, "spar.addons.more_skills:install_relation_reference",
+                           "the reference of a relative placement is the object the instruction names"),
+    "drawer_place": (2, "spar.addons.more_skills:install_drawer_place",
+                     "place into an open drawer: its cavity found from depth inside the planner's box"),
+    "close_drawer": (2, "spar.addons.more_skills:install_close_drawer",
+                     "a close_drawer skill (push the open drawer shut), also after 'put X in the drawer and close it'"),
+    "look_fix": (2, "spar.addons.more_skills:install_look_fix",
+                 "after the wrist look: re-ground a pick that got too old, and use the side view's support height"),
+    "wrist_reject": (2, "spar.addons.more_skills:install_wrist_reject",
+                     "ignore a wrist grounding that saw less than half of the object"),
+    "descend_tolerance": (2, "spar.addons.more_skills:install_descend_tolerance",
+                          "a grasp descent that stops within 2 cm of its target counts as reached"),
+    "high_place": (2, "spar.addons.more_skills:install_high_place",
+                   "'on top of' a tall support = the centre of its top surface"),
+    "articulated_skills": (2, "spar.addons.articulated:install",
+                           "turn_on / turn_off a knob, open_drawer / close_drawer by the handle, open_door / close_door"),
+    "low_object_pick": (2, "spar.addons.articulated:install_low_object_pick",
+                        "a pick point on a part level with the support (inside a pan): use the object's box"),
+    "handle_grasp": (2, "spar.addons.articulated:install_handle_grasp",
+                     "lift a wide, low object with a long narrow end (a pan) by that handle"),
 }
 TIERS = sorted({t for t, _, _ in FEATURES.values()})
 
@@ -49,6 +79,7 @@ _installed: List[str] = []                  # selected features, in install orde
 _episode: Dict[str, bool] = {}             # per-episode overrides of a feature switch (see `override`)
 _originals: List[Tuple[Any, str, bool, Any]] = []   # (owner, attribute, owned, original value), first patch only
 _snapshots: List[Tuple[Any, Any]] = []      # (mutable list / dict, copy of its original content)
+_once: set = set()                          # keys of shared helpers installed by the first feature that needs them
 
 
 # ------------------------------------------------------------------------------------------------ selection
@@ -116,6 +147,7 @@ def uninstall() -> None:
             obj.update(saved)
     _installed.clear()
     _episode.clear()
+    _once.clear()
 
 
 # ------------------------------------------------------------------------------------------------ switches
@@ -148,6 +180,15 @@ def patch(owner: Any, attr: str, value: Any) -> None:
         owned = attr in vars(owner)
         _originals.append((owner, attr, owned, vars(owner)[attr] if owned else None))
     setattr(owner, attr, value)
+
+
+def once(key: str) -> bool:
+    """True the first time `key` is asked for since the last `uninstall` (a helper shared by several features
+    is installed by the first of them)."""
+    if key in _once:
+        return False
+    _once.add(key)
+    return True
 
 
 def keep(obj: Any) -> Any:

@@ -21,6 +21,10 @@ EXPECTED = {
     1: {"spar.agent.core.SparAgent._run_call", "spar.agent.core.SparAgent._maybe_relocate",
         "spar.perception.grounding.GeometricGrounder.ground", "spar.planning.vlm.plan_from_json",
         "spar.planning.vlm.SYSTEM", "spar.planning.vlm.PLAN_SCHEMA"},
+    2: {"spar.perception.grounding.GeometricGrounder._support_region", "spar.skills.pick_place.PickPlaceSkill.compile",
+        "spar.agent.targets.PromptLocator.locate", "spar.planning.vlm.SKILLS_DOC", "spar.agent.core.SparAgent.run",
+        "spar.agent.core.SparAgent._maybe_look", "spar.skills.base.Execution.move",
+        "spar.addons.numbered_marks.choose_pick"},
 }
 WATCHED_CLASSES = [
     ("spar.agent.core", "SparAgent"), ("spar.perception.grounding", "GeometricGrounder"),
@@ -28,7 +32,8 @@ WATCHED_CLASSES = [
     ("spar.skills.base", "Execution"), ("spar.planning.openai_compat", "OpenAICompatPlanner"),
     ("spar.planning.vlm", "VLMPlanner"),
 ]
-WATCHED_MODULE_ATTRS = [("spar.planning.vlm", "plan_from_json"), ("spar.planning.vlm", "SYSTEM")]
+WATCHED_MODULE_ATTRS = [("spar.planning.vlm", "plan_from_json"), ("spar.planning.vlm", "SYSTEM"),
+                        ("spar.addons.numbered_marks", "choose_pick")]
 WATCHED_TABLES = [("spar.planning.vlm", "PLAN_SCHEMA"), ("spar.planning.vlm", "SKILLS_DOC")]
 
 
