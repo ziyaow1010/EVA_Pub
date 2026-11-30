@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from spar import addons
 from spar.agent.targets import PromptLocator, TargetLocator, prompts_from_plan
 from spar.backends.base import RobotBackend
 from spar.config import SparConfig
@@ -65,6 +66,7 @@ class SparAgent:
 
     def __init__(self, config: SparConfig, robot: RobotBackend, planner: Optional[Planner] = None,
                  locator: Optional[TargetLocator] = None, recorder=None):
+        addons.configure(getattr(config, "addons", None))  # opt-in add-ons (spar.addons); none = SPAR unchanged
         self.cfg = config
         self.robot = robot
         self.planner = planner or make_planner(config.agent.planner)

@@ -1,8 +1,8 @@
 """Typed, validated SPAR configuration.
 
 An experiment YAML has the sections `agent`, `perception`, `skills`, `robot`, an opaque `benchmark` section
-(read only by the benchmark harness) and an opaque `real` section (hardware of a real robot cell, read only by
-`spar_real`). `robot`, `skills` and `real` may be given inline or as file references (`robot_config:`,
+(read only by the benchmark harness), an opaque `real` section (hardware of a real robot cell, read only by
+`spar_real`) and an optional `addons` selection (opt-in add-ons of the pick-and-place agent, `spar.addons`). `robot`, `skills` and `real` may be given inline or as file references (`robot_config:`,
 `skills_config:`, `real_config:`). Unknown keys are errors, so a misplaced setting cannot be silently ignored.
 """
 from __future__ import annotations
@@ -181,6 +181,9 @@ class SparConfig:
     # Open-vocabulary agent (spar.open). {"enabled": true} runs it instead of the pick-and-place agent; other keys
     # override spar.open.agent.DEFAULTS. Empty for the pick-and-place method, and then not part of its hash.
     open_agent: Dict[str, Any] = field(default_factory=dict)
+    # Opt-in execution add-ons of the pick-and-place agent (spar.addons, docs/qwen35_9b.md), e.g. {"tier": 2}.
+    # Empty = none (SPAR unchanged), and then not part of the hash.
+    addons: Dict[str, Any] = field(default_factory=dict)
     # Real robot cell (arm address, cameras, calibration file); read by spar_real only. Empty in simulation, and
     # then not part of the hash.
     real: Dict[str, Any] = field(default_factory=dict)
@@ -227,6 +230,14 @@ class SparConfig:
             b = self.robot.workspace_bounds_m.get(ax)
             if not (isinstance(b, list) and len(b) == 2 and b[0] < b[1]):
                 raise ConfigError(f"robot.workspace_bounds_m.{ax} must be [lo, hi]")
+        if self.addons:
+            if self.open_agent.get("enabled"):
+                raise ConfigError("addons apply to the pick-and-place agent; the open agent does not use them")
+            from spar.addons import parse
+            try:
+                parse(self.addons)
+            except ValueError as e:
+                raise ConfigError(f"addons: {e}") from None
 
     # -- views --------------------------------------------------------------------------------------------
     def as_dict(self) -> Dict[str, Any]:
@@ -235,7 +246,7 @@ class SparConfig:
     def hash(self) -> str:
         d = self.as_dict()
         d.pop("source_path", None)
-        for optional in ("open_agent", "real"):
+        for optional in ("open_agent", "real", "addons"):
             if not d.get(optional):
                 d.pop(optional, None)
         return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()[:16]
