@@ -50,9 +50,10 @@ def test_index_trials_and_labels(tmp_path):
         append_index(root, {"episode_id": f"ep{i}", "tag": "veg", "trial": next_trial(root, "veg")})
     append_index(root, {"episode_id": "ep9", "tag": "cups", "trial": next_trial(root, "cups")})
     assert [r["trial"] for r in read_index(root)] == ["1", "2", "1"]
-    label(os.path.join(root, "ep1"), True, "clean")
+    label(os.path.join(root, "ep1"), True, "clean", "3/3")
     r = {x["episode_id"]: x for x in read_index(root)}
     assert r["ep1"]["success"] == "1" and r["ep1"]["note"] == "clean" and r["ep0"]["success"] == ""
+    assert r["ep1"]["score"] == "3/3"
     assert json.load(open(os.path.join(root, "ep1", "outcome.json")))["success"] is True
 
 

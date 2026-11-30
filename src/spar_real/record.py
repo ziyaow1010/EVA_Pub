@@ -587,7 +587,7 @@ def summarize_timeline(events: List[Dict[str, Any]], motion: List[List[float]]) 
 # --------------------------------------------------------------------------------------------------- index
 INDEX_FIELDS = ["episode_id", "tag", "trial", "instruction", "config", "calibration_id", "wall_start", "episode_s",
                 "model_s", "model_calls", "plan_s", "perceive_s", "execute_s", "home_s", "arm_moving_s",
-                "agent_claimed", "backend_fault", "success", "note", "dir"]
+                "agent_claimed", "backend_fault", "success", "score", "note", "dir"]
 
 
 def next_trial(out_root: str, tag: str) -> int:
@@ -618,16 +618,17 @@ def append_index(out_root: str, row: Dict[str, Any]) -> None:
     write_index(out_root, rows)
 
 
-def label(episode_dir: str, success: bool, note: str = "") -> Dict[str, Any]:
-    """Set the real outcome of a recorded episode (in its folder and in the index next to it)."""
+def label(episode_dir: str, success: bool, note: str = "", score: str = "") -> Dict[str, Any]:
+    """Set the real outcome of a recorded episode (in its folder and in the index next to it).
+    score: partial completion of a multi-object task, e.g. "2/3" (empty: not scored)."""
     episode_dir = os.path.normpath(episode_dir)
     out_root, ep = os.path.dirname(episode_dir), os.path.basename(episode_dir)
-    doc = {"success": bool(success), "note": note, "labelled": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    doc = {"success": bool(success), "score": score, "note": note, "labelled": time.strftime("%Y-%m-%dT%H:%M:%S")}
     with open(os.path.join(episode_dir, "outcome.json"), "w") as fh:
         json.dump(doc, fh, indent=1)
     rows = read_index(out_root)
     for r in rows:
         if r["episode_id"] == ep:
-            r["success"], r["note"] = int(bool(success)), note
+            r["success"], r["score"], r["note"] = int(bool(success)), score, note
     write_index(out_root, rows)
     return doc

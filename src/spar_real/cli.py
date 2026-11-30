@@ -137,7 +137,7 @@ def _cmd_run(a):
 
 def _cmd_label(a):
     from spar_real.record import label
-    print(json.dumps(label(a.episode_dir, a.outcome == "success", a.note)))
+    print(json.dumps(label(a.episode_dir, a.outcome == "success", a.note, a.score)))
     return 0
 
 
@@ -198,6 +198,7 @@ def main(argv=None) -> int:
     lb.add_argument("episode_dir")
     lb.add_argument("outcome", choices=["success", "fail"])
     lb.add_argument("--note", default="")
+    lb.add_argument("--score", default="", help='partial completion, e.g. "2/3"')
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
