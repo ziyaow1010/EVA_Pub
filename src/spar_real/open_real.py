@@ -21,7 +21,8 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
   grasp point is re-aimed with the wrist camera at where the object is now (`spar_real.look`): objects moved by
   an earlier grasp are still found. Measurement only; the program is otherwise run as written.
 - Measurement. Every measured point also carries `ray_at_table_m` and, for thin parts, `nearest_surface_xyz_m`
-  (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own.
+  (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own. On a thin part the
+  nearest surface is the point's xyz_m; the plain value behind it is kept as background_xyz_m.
 """
 from __future__ import annotations
 
@@ -69,7 +70,8 @@ ROBOT_NOTE = (
     "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts. The fingertips (the tool point) "
     "are 18.2 cm below the flange. Every measured point also carries ray_at_table_m (where the camera ray "
     "through it meets the table) and, on thin parts, nearest_surface_xyz_m: glass and thin dark parts have no "
-    "reliable depth of their own."
+    "reliable depth of their own. When a nearer surface lies in front of the background, xyz_m already is that "
+    "nearer surface and background_xyz_m is the value behind it."
 )
 
 

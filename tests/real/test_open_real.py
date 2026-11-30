@@ -134,6 +134,8 @@ def test_measurement_extras_locate_glass_on_the_table_and_thin_parts_in_front():
         import importlib
         importlib.reload(M)
     assert np.allclose(out["nearest_surface_xyz_m"], [0.43, 0.0, 0.0])
+    assert np.allclose(out["xyz_m"], [0.43, 0.0, 0.0])  # the thin part, not the wall behind it
+    assert np.allclose(out["background_xyz_m"], [0.40, 0.0, 0.0])
     assert "ray_at_table_m" not in out  # this ray runs level with the camera: it never meets the table below
 
 
