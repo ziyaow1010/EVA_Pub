@@ -26,6 +26,7 @@ cameras:
     max_depth_m: 2.00
   wrist:
     serial: "845112070404"
+    fps: 15                     # USB 3 (2026-11-30); on a USB 2 port the D435 streams 1280x720 colour + 848x480 depth only at 6 fps
     mount: flange
     downsample: 2
     frames: 5

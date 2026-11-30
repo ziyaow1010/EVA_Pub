@@ -41,7 +41,7 @@ def test_grasp_is_in_the_middle_between_the_ends_and_lined_up_with_them():
     a = ParcelAgent.__new__(ParcelAgent)
     a.cfg = SimpleNamespace(perception=SimpleNamespace(finger_table_clearance_m=0.016))
     T, why = a._grasp(pb, {"id": "p", "ends": [[20, 30], [60, 30]]}, 1.0, 0.0, R_NOM)
-    assert not why and np.allclose(T[:2, 3], [0.38, 0.0]) and np.isclose(T[2, 3], 0.06 - 0.02, atol=1e-3)
+    assert not why and np.allclose(T[:2, 3], [0.38, 0.0]) and np.isclose(T[2, 3], 0.06 - PARAMS["grasp_depth_m"], atol=1e-3)
     assert abs(T[:3, 1] @ [1, 0, 0]) < 1e-9  # fingers close across the length
 
 

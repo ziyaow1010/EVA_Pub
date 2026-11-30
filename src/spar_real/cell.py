@@ -6,7 +6,7 @@ construction of the method-facing backend from both.
         ip: 192.168.1.230
         tcp_in_flange_m: [0, 0, 0.172]        # plus any other field of spar.backends.xarm.XArmParams
       cameras:
-        side:  {serial: "215222078407", mount: base}
+        side:  {serial: "215222079781", mount: base}
         wrist: {serial: "845112070404", mount: flange,
                 prior_xyz_m: [...], prior_rpy_rad: [...]}   # nominal pose on the flange; starts the calibration
       calibration_file: calibration/uf850.yaml

@@ -8,7 +8,7 @@ cameras (`spar.backends.realsense`), and where the camera poses come from (`spar
 - Arm: UFACTORY 850, firmware 2.7.1, at `192.168.1.230`, xArm Gripper. The controller's TCP offset is zero (it
   reports the flange); the backend converts to the fingertip TCP in software and changes nothing on the controller.
   The controller's reduced mode (100 mm/s, flange z >= 160 mm) stays in force.
-- Cameras: two RealSense D435 on USB 3. `215222078407` is fixed across the table facing the robot ("side");
+- Cameras: two RealSense D435 on USB 3. `215222079781` is fixed across the table facing the robot ("side");
   `845112070404` is on the gripper's camera bracket ("wrist").
 - Host: Jetson (Ubuntu 22.04, aarch64). PyPI's `pyrealsense2` for Python 3.12 needs glibc 2.38; use Python 3.10
   with `pyrealsense2==2.56.5.9235`. OpenCV 5 has no `calibrateHandEye`; the solver here does not need it.

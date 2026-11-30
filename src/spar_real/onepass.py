@@ -31,7 +31,7 @@ from spar.verification import verify_pick_place
 BLEND_RADIUS_M = 0.02
 SETTLE_TIMEOUT_S = 5.0
 # 45 deg/s at 450 deg/s^2 preceded a joint 1 'voltage insufficient' fault (servo code 40, 2026-10-30)
-HOME_JOINT_SPEED_RAD_S = np.radians(30)  # the reduced mode allows 90 deg/s
+HOME_JOINT_SPEED_RAD_S = np.radians(120)  # 2026-11-06: 180 -> 60 -> 120 (the joint maximum is 180)
 HOME_JOINT_ACC_RAD_S2 = np.radians(100)
 
 

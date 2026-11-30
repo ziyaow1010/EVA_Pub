@@ -33,7 +33,7 @@ from spar_real.onepass import OnePassAgent, build_program
 
 PARAMS = {"max_rounds": 6, "max_per_round": 4,
           # how far below the measured surface in the parcel's middle the fingertips go
-          "grasp_depth_m": 0.02,
+          "grasp_depth_m": 0.015,         # was 0.02 (2026-11-06: too low; closing pushes the fingertips ~1 cm down)
           "max_idle_rounds": 2,           # rounds in a row without a grasp attempt end the run
           "approach_clearance_m": 0.10,
           "carry_z_m": 0.30,              # TCP height for carrying: clears the box walls with a parcel hanging below

@@ -9,6 +9,8 @@
     spar-real check-calibration --config ... [--hover]
     spar-real snapshot  --config ... --out outputs/real/snapshot
     spar-real run       --config ... "put the carrot in the bowl" [--dry-run] [--step | --yes] [--one-pass]
+                        [--record --tag NAME --out outputs/real/<experiment>]   # videos + timeline + index row
+    spar-real label     outputs/real/<experiment>/<episode> success|fail [--note ...]
 
 Commands that move the arm ask first; `--yes` skips the question.
 """
@@ -93,7 +95,10 @@ def _cmd_calibrate(a):
             print("cameras and arm unchanged: the calibration is kept (`--force` to calibrate anyway)")
             return 0
         print("the cell changed or cannot be checked: calibrating")
-    if a.markerless:
+    if a.robot:
+        from spar_real.robot_target import run_robot_target
+        run_robot_target(cfg, (lambda q: True) if a.yes else _ask, out_path=a.out)
+    elif a.markerless:
         from spar_real.markerless import run_markerless
         run_markerless(cfg, out_path=a.out)
     else:
@@ -125,9 +130,15 @@ def _cmd_run(a):
     gate = "none" if a.yes else "step" if a.step else "first"
     rec = run_instruction(_cfg(a), a.instruction, a.out, dry_run=a.dry_run, gate=gate, ask=_ask,
                           fast_planner=not a.baseline_planner, one_pass=a.one_pass,
-                          skill=a.skill)
+                          skill=a.skill, record=a.record, tag=a.tag)
     print(summarize(rec))
     return 0 if a.dry_run or rec.get("claimed_success") is not False else 1
+
+
+def _cmd_label(a):
+    from spar_real.record import label
+    print(json.dumps(label(a.episode_dir, a.outcome == "success", a.note)))
+    return 0
 
 
 def main(argv=None) -> int:
@@ -148,6 +159,9 @@ def main(argv=None) -> int:
     b.add_argument("--marker-mm", type=float, default=None)
     add("status", _cmd_status, "arm, cameras and calibration at a glance (nothing moves)")
     c = add("calibrate", _cmd_calibrate, "camera poses: --markerless (nothing moves) or with the printed board (moves)")
+    c.add_argument("--robot", action="store_true",
+                   help="nothing on the table: the arm moves its closed fingertips through a few points and the "
+                        "fixed camera is located from them (spar_real.robot_target)")
     c.add_argument("--markerless", action="store_true",
                    help="no board, no motion: bracket's nominal pose + objects on the table seen by both cameras")
     c.add_argument("--marker-mm", type=float, default=None, help="measured marker side if the print is not 80 mm")
@@ -176,6 +190,14 @@ def main(argv=None) -> int:
                         "--config configs/experiments/uf850_open_claude_code.yaml")
     r.add_argument("--baseline-planner", action="store_true",
                    help="ask the CLI the original way (image read with a tool, default system prompt)")
+    r.add_argument("--record", action="store_true",
+                   help="video of both cameras + a timeline of model calls, captures and arm commands "
+                        "(spar_real.record); a row in <out>/index.csv")
+    r.add_argument("--tag", default="", help="task name for the index (trials are counted per tag)")
+    lb = add("label", _cmd_label, "set the real outcome of a recorded episode", config=False)
+    lb.add_argument("episode_dir")
+    lb.add_argument("outcome", choices=["success", "fail"])
+    lb.add_argument("--note", default="")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")

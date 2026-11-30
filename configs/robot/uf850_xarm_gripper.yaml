@@ -7,7 +7,7 @@ base_frame: base
 tcp_definition: fingertip end of the xArm Gripper, 190 mm from the flange along the tool axis (nominal 172 mm is for an open gripper; measured 182 open / 192 closed on this unit, 2026-11-03; controller TCP offset is zero)
 gripper_max_width_m: 0.084
 workspace_bounds_m:            # TCP in the base frame; the controller also enforces its own safety boundary
-  x: [0.15, 0.80]
+  x: [0.05, 0.80]            # was 0.15; lowered 2026-11-06 for a conveyor drop at x 0.08, y 0.55
   y: [-0.65, 0.65]           # controller safety boundary is +-0.70 m
   z: [-0.03, 0.60]
 gripper_occupancy:             # ESTIMATE: all of these
