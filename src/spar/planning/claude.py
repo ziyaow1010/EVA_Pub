@@ -105,8 +105,12 @@ class ClaudeCodePlanner(VLMPlanner):
     @staticmethod
     def clean_env():
         import os
-        return {k: v for k, v in os.environ.items()
-                if not (k.startswith("CLAUDE") or k.startswith("MCP_") or k in ("AI_AGENT", "ANTHROPIC_MODEL"))}
+        env = {k: v for k, v in os.environ.items()
+               if not (k.startswith("CLAUDE") or k.startswith("MCP_") or k in ("AI_AGENT", "ANTHROPIC_MODEL"))}
+        # Every call is a fresh context (new images, object table and log; the system prompt carries the steps left), so
+        # almost no prefix is ever re-read from the cache, and writing it costs 1.25x the input price: caching off.
+        env["DISABLE_PROMPT_CACHING"] = "1"
+        return env
 
     def _ask(self, system, images_b64, text, schema):
         import os

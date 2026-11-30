@@ -64,6 +64,7 @@ def test_one_turn_inline_images_own_system_prompt_pinned_and_clean(monkeypatch, 
     assert "--json-schema" not in cmd and cmd[cmd.index("--setting-sources") + 1] == ""
     assert "--strict-mcp-config" in cmd and "--disable-slash-commands" in cmd
     assert not any(k.startswith("CLAUDE") or k.startswith("MCP_") for k in seen["env"]) and "PATH" in seen["env"]
+    assert seen["env"]["DISABLE_PROMPT_CACHING"] == "1"
     blocks = seen["msgs"][0]["message"]["content"]
     assert [b["type"] for b in blocks] == ["image", "image", "text"]  # images inline, in order, before the text
     assert blocks[0]["source"]["data"] == "AAAA" and "JSON schema" in blocks[2]["text"]
