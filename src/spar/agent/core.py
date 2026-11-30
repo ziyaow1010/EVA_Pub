@@ -111,15 +111,19 @@ class SparAgent:
             return self._done(tr, t_start, False,
                               "unsupported" if plan.status == "unsupported" else "relation_or_planning_error")
         # Simulation (no `real:` section) runs the first call only, as validated on LIBERO; the real cell runs every
-        # call the planner made, in order.
-        calls = plan.ordered_skill_calls if self.cfg.real else plan.ordered_skill_calls[:1]
+        # call the planner made, in order. The opt-in multi_step add-on (spar.addons) runs every call in simulation too.
+        self._multi = bool(self.cfg.real) or addons.enabled("multi_step")
+        calls = plan.ordered_skill_calls if self._multi else plan.ordered_skill_calls[:1]
         if any(c.skill_name != "pick_place" for c in calls):
             bad = next(c.skill_name for c in calls if c.skill_name != "pick_place")
             return self._done(tr, t_start, False, "unsupported", f"skill {bad} not executable yet")
         q = {o.object_id: o for o in plan.object_queries}
         if any(c.semantic_targets["pick"] not in q or c.semantic_targets["place"] not in q for c in calls):
             return self._done(tr, t_start, False, "relation_or_planning_error", "skill call references unknown ids")
-        if not self.cfg.real:
+        if addons.enabled("numbered_selection"):  # opt-in add-on: the planner confirms the pick target by number
+            addons.select_pick_by_number(self.planner, obs, instruction, calls[0], q, tr,
+                                         hint=q[calls[0].semantic_targets["pick"]].description if len(calls) > 1 else None)
+        if not self._multi:
             claimed, failure = self._run_call(calls[0], 0, q, plan, obs, prompts, task_id, instruction, tr)
             return self._done(tr, t_start, claimed, failure)
         # Execute every move of the plan, in the planner's order. Each move grounds its targets in a fresh
@@ -131,6 +135,10 @@ class SparAgent:
                 if self.robot.budget_exhausted():
                     return self._done(tr, t_start, False, "timeout", f"budget used up before move {k + 1}")
                 obs = self._observe_for_planner()
+                if addons.enabled("numbered_selection"):
+                    addons.select_pick_by_number(self.planner, obs, instruction, call, q, tr,
+                                                 hint=q[call.semantic_targets["pick"]].description,
+                                                 key=f"numbered_selection_step{k}")
             n0 = len(tr["attempts"])
             claimed, failure = self._run_call(call, k, q, plan, obs, prompts, task_id, instruction, tr)
             tr["steps"].append({"step": k, "pick": call.semantic_targets["pick"], "place": call.semantic_targets["place"],
@@ -165,8 +173,9 @@ class SparAgent:
                                 "approach": call.approach, "approach_reason": call.approach_reason}
 
         failure, last_pick_xyz, claimed = "verification_error_or_unknown", None, False
+        multi = getattr(self, "_multi", bool(self.cfg.real))  # every call of the plan is executed (see run)
         for attempt in range(self.cfg.agent.closed_loop.max_attempts):
-            att: Dict[str, Any] = {"attempt": attempt, "step": k} if self.cfg.real else {"attempt": attempt}
+            att: Dict[str, Any] = {"attempt": attempt, "step": k} if multi else {"attempt": attempt}
             tr["attempts"].append(att)
             if attempt > 0:
                 if self.robot.budget_exhausted():
@@ -177,7 +186,7 @@ class SparAgent:
                 obs = self._observe_for_planner()
                 att["observation"] = self.rec.save_observation(obs, f"s{k}_retry{attempt}" if k else f"retry{attempt}")
                 if not self._reseed(obs, plan, task_id, instruction, locator, tr, att, last_pick_xyz,
-                                    q[pick_id] if self.cfg.real else None):
+                                    q[pick_id] if multi else None):
                     att["outcome"] = "could_not_relocate_target"
                     failure = "grasp_failure"
                     break

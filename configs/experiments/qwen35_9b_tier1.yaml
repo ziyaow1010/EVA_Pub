@@ -1,0 +1,31 @@
+# Pick-and-place agent with the open Qwen3.5-9B as the planner, served locally by vLLM (scripts/serve_qwen35_9b.sh;
+# thinking is switched off on the server). Tier 1 of docs/qwen35_9b.md: tier 0 (JSON repair and one JSON retry) plus
+# execution of the whole plan and recovery: every call of the plan runs in order, the pick target is confirmed by
+# number on a view with numbered objects, relative placements (left of / right of / in front of / behind) and a
+# grasp-strategy fallback.
+# SPAR_VLM_URL is the server's address, e.g. http://127.0.0.1:8000/v1.
+# Settings not listed here (perception, closed loop, active perception, recovery) are the defaults in
+# src/spar/config.py; `spar check-config --config <this file>` prints the resolved values.
+method_id: spar_pickplace_qwen35_9b_tier1
+agent:
+  planner:
+    kind: openai_compat
+    model: Qwen3.5-9B          # the --served-model-name of the vLLM server
+    base_url: ${SPAR_VLM_URL}
+    coord_space: norm1000      # the Qwen-VL family answers on a 0-1000 grid
+    # vLLM's schema-constrained decoding pads the finished JSON with whitespace until max_tokens (measured: 8192
+    # tokens, 190 s, truncated); unconstrained replies stop by themselves after about 2500 tokens (about 60 s).
+    structured_output: false
+    temperature: 0.0
+    # as in our measured runs (SPAR's defaults): room for a long reply, a 1024 px planner view
+    max_tokens: 8192
+    timeout_s: 600
+    view_px: 1024
+addons:
+  tier: 1
+skills_config: configs/skills/pick_place.yaml
+robot_config: configs/robot/libero_panda.yaml
+benchmark:
+  libero:
+    suite: libero_object
+    max_steps: 280   # standard LIBERO evaluation budget for this suite (control steps after settling)

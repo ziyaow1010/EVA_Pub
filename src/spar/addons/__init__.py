@@ -3,12 +3,13 @@
 They were built while running SPAR with the open Qwen3.5-9B as the planner (docs/qwen35_9b.md) and come in tiers;
 each tier includes the lower ones:
 
-  tier 0  run the 9B reliably      json_repair, json_retry
+  tier 0  run the 9B reliably                     json_repair, json_retry
+  tier 1  execute the whole plan and recover      multi_step, numbered_selection, relative_placement, grasp_fallback
 
 Selection, in an experiment config (top-level key):
 
     addons:
-      tier: 0                              # a tier
+      tier: 1                              # a tier
     addons:
       features: [json_repair, json_retry]  # or an explicit list, e.g. for ablations
 
@@ -17,7 +18,8 @@ use only legal inputs (RGB-D, calibration, robot state, the instruction and the 
 object state or benchmark success.
 
 How they act: most are run-time patches of SPAR classes, installed in a fixed order (several wrap the same method,
-and the order is the one the measured runs used); some are switches read by small hooks in SPAR's own code.
+and the order is the one the measured runs used); some are switches read by small hooks in SPAR's own code
+(multi_step and numbered_selection in SparAgent.run, json_repair and json_retry in OpenAICompatPlanner).
 Installation is process-wide: SparAgent applies the selection of its config when it is constructed (`configure`),
 and a config without add-ons removes every patch again, so the patched classes are restored exactly.
 """
@@ -34,6 +36,12 @@ FEATURES: Dict[str, Tuple[int, str, str]] = {
                     "recover a complete plan that the planner wrote in the wrong JSON nesting"),
     "json_retry": (0, "spar.addons:_install_json_retry",
                    "ask the planner once more when its reply is not one complete JSON object"),
+    "multi_step": (1, "", "execute every call of the plan in order (in simulation SPAR runs only the first)"),
+    "numbered_selection": (1, "", "the planner confirms the pick target by number on a view with numbered objects"),
+    "relative_placement": (1, "spar.addons.relative_placement:install",
+                           "place to the left of / right of / in front of / behind an object, on a free table spot"),
+    "grasp_fallback": (1, "spar.addons.grasp_fallback:install",
+                       "try the other grasp strategy when the planned one finds no collision-free grasp"),
 }
 TIERS = sorted({t for t, _, _ in FEATURES.values()})
 
@@ -147,6 +155,17 @@ def keep(obj: Any) -> Any:
     if not any(o is obj for o, _ in _snapshots):
         _snapshots.append((obj, list(obj) if isinstance(obj, list) else dict(obj)))
     return obj
+
+
+# ------------------------------------------------------------------------------------------------ hooks
+def select_pick_by_number(planner, obs, instruction: str, call, q: Dict, tr: Dict, hint: Optional[str] = None,
+                          key: str = "numbered_selection") -> None:
+    """Hook of SparAgent.run (numbered_selection): before a call is executed, the planner picks its target by
+    number on a view with numbered objects (spar.addons.numbered_marks); records tr[key]."""
+    from spar.addons import numbered_marks
+    from spar.planning.vlm import VLMPlanner
+    if isinstance(planner, VLMPlanner):
+        numbered_marks.choose_pick(planner, obs, instruction, call, q, tr, hint=hint, key=key)
 
 
 # ------------------------------------------------------------------------------------------------ tier 0
