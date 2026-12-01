@@ -78,16 +78,28 @@ class ClaudeCodePlanner(VLMPlanner):
     """Claude through the local Claude Code CLI in headless mode (`claude -p`), for running the agent without an
     API key. Images are written to files the CLI reads with its Read tool; output is constrained by --json-schema.
     Uses the user's Claude Code account quota."""
-    agent_id = "claude_code_cli_agent_v1"
+    agent_id = "claude_code_cli_agent_v2_clean"  # v1: inherited settings, plugins and session env; effort not pinned
+
+    # The CLI is run in a clean, pinned setup so that the planner's context does not depend on the machine's Claude
+    # Code configuration: effort given explicitly, no user/project settings (hooks, plugins, model overrides), no MCP
+    # servers, no skills, and none of the CLAUDE* environment variables of whatever session launched the job.
+    CLEAN_FLAGS = ["--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
 
     def __init__(self, cli_path: str, model: str = "opus", work_dir: str = "/tmp/claude_cli_agent_io",
-                 timeout_s: float = 600):
+                 timeout_s: float = 600, effort: str = "medium"):
         # work_dir must be on a local disk: the CLI hangs when its working directory is on the NFS home
         self.cli = cli_path
         self.model = model
         self.work_dir = work_dir
         self.timeout_s = timeout_s
+        self.effort = effort
         self._n = 0
+
+    @staticmethod
+    def clean_env():
+        import os
+        return {k: v for k, v in os.environ.items()
+                if not (k.startswith("CLAUDE") or k.startswith("MCP_") or k in ("AI_AGENT", "ANTHROPIC_MODEL"))}
 
     def _ask(self, system, images_b64, text, schema):
         import os
@@ -105,14 +117,16 @@ class ClaudeCodePlanner(VLMPlanner):
                   "output only.\n" + "\n".join(f"Image {n + 1}: {pth}" for n, pth in enumerate(paths)) +
                   "\n\n" + text)
         cmd = [self.cli, "-p", prompt, "--output-format", "json", "--json-schema", json.dumps(schema),
-               "--model", self.model, "--tools", "Read", "--allowedTools", "Read", "--add-dir", os.path.abspath(d)]
+               "--model", self.model, "--effort", self.effort, "--tools", "Read", "--allowedTools", "Read",
+               "--add-dir", os.path.abspath(d)] + self.CLEAN_FLAGS
         t0 = time.monotonic()
         try:
             out = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s, cwd=os.path.abspath(d),
-                                 stdin=subprocess.DEVNULL)
+                                 stdin=subprocess.DEVNULL, env=self.clean_env())
         except subprocess.TimeoutExpired:
             return None, {"agent_calls": 1, "latency_s": time.monotonic() - t0, "error": "cli_timeout"}
-        usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "backend": "claude_code_cli", "io_dir": d}
+        usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "backend": "claude_code_cli", "io_dir": d,
+                 "effort": self.effort, "cli": os.path.basename(self.cli), "clean_setup": True}
         try:
             res = json.loads(out.stdout)
         except json.JSONDecodeError:
