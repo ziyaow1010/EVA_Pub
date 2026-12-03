@@ -18,7 +18,6 @@ from spar_real.cell import build_backend, side_view_dir_xy
 from spar_real.planner import FastClaudeCodePlanner
 
 log = logging.getLogger("spar_real")
-APPROVED_LOOK_SHIFT_M = 0.05
 
 
 def operator_gate(mode: str, ask: Callable[[str], bool]) -> Optional[Callable]:
@@ -61,24 +60,42 @@ def prepare(cfg: SparConfig, dry_run: bool):
 def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/real", dry_run: bool = False,
                     gate: str = "first", ask: Optional[Callable[[str], bool]] = None,
                     fast_planner: bool = True, one_pass: bool = False, skill: Optional[str] = None,
-                    plan_gate=None) -> Dict[str, Any]:
+                    record: bool = False, tag: str = "", plan_gate=None) -> Dict[str, Any]:
     """Execute one instruction on the real robot (or, with dry_run, everything except the motion).
 
     Returns the episode record (also written to <out_root>/<timestamp>/episode.json). There is no evaluator:
     `claimed_success` is the agent's own verdict from its cameras.
 
+    record: both cameras as video and a timeline of model calls, captures and arm commands next to the episode
+    (`spar_real.record`), and a row in <out_root>/index.csv under `tag` (default: the instruction).
+
     plan_gate: a `spar_real.approval.PlanGate`. Motion then stays disabled until a plan has been approved (the arm is
     not even enabled before), every program is shown before it runs, and `gate` is not used.
     """
-    backend, cal = prepare(cfg, dry_run)
-    ep_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ("_dry" if dry_run else "")
+    rec_ep = None
+    if record:
+        from spar_real.record import EpisodeRecording
+        ep_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ("_dry" if dry_run else "")
+        rec_ep = EpisodeRecording(os.path.join(out_root, ep_id))
+        with rec_ep.tl.span("setup", "connect_arm_and_cameras"):
+            backend, cal = prepare(cfg, dry_run)
+    else:
+        backend, cal = prepare(cfg, dry_run)
+        ep_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ("_dry" if dry_run else "")
     recorder = EpisodeRecorder(os.path.join(out_root, ep_id))
+    timing = None
     try:
+        if rec_ep is not None:
+            rec_ep.attach_backend(backend)
         if plan_gate is not None:
             backend.plan_gate = plan_gate
         elif not dry_run:
             backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
-            backend.enable_motion()
+            if rec_ep is not None:
+                with rec_ep.tl.span("setup", "enable_motion"):
+                    backend.enable_motion()
+            else:
+                backend.enable_motion()
         planner = real_planner(cfg.agent.planner, fast_planner)
         # the one task-specific skill kept; everything else is the open agent with the real cell's knowledge
         if skill == "parcels":
@@ -93,9 +110,12 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
             agent = RealOpenAgent(cfg, backend, planner, recorder=recorder)
         else:
             agent = SparAgent(cfg, backend, planner=planner, recorder=recorder)
-        if plan_gate is not None:  # a wrist look may not move an approved grasp further than this
-            agent.MAX_LOOK_CORRECTION_M = agent.max_look_correction_m = APPROVED_LOOK_SHIFT_M
-        trace = agent.run(instruction, task_id="real")
+        if rec_ep is not None:
+            rec_ep.attach_agent(agent)
+            with rec_ep.tl.span("agent", "agent_run"):
+                trace = agent.run(instruction, task_id="real")
+        else:
+            trace = agent.run(instruction, task_id="real")
     except PlanNotApproved as e:
         trace = {"claimed_success": None, "failure_category": "not_approved", "failure_detail": str(e)}
     except KeyboardInterrupt:
@@ -106,11 +126,24 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
         raise
     finally:
         fault = backend.fault
+        if rec_ep is not None:
+            timing = rec_ep.finish()  # the camera threads stop before the cameras close
         backend.close()
     rec = {"episode_id": ep_id, "method_id": cfg.method_id, "instruction": instruction, "dry_run": dry_run,
            "config_hash": cfg.hash(), "config_path": cfg.source_path, "code": code_version(),
            "calibration_id": cal["calibration_id"], "backend_fault": fault, "one_pass": one_pass, "skill": skill, **trace}
+    if timing is not None:
+        rec["recording"] = timing
     rec["episode_json"] = recorder.finish(rec)
+    if rec_ep is not None:
+        from spar_real.record import append_index, next_trial
+        tag_ = tag or instruction
+        claimed = rec.get("claimed_success")
+        append_index(out_root, dict(timing, episode_id=ep_id, tag=tag_, trial=next_trial(out_root, tag_),
+                                    instruction=instruction, config=cfg.source_path,
+                                    calibration_id=cal["calibration_id"], backend_fault=fault or "",
+                                    agent_claimed="" if claimed is None else int(bool(claimed)),
+                                    dir=os.path.join(out_root, ep_id)))
     return rec
 
 

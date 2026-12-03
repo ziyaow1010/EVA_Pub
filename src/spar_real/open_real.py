@@ -17,12 +17,15 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
 - One pass (`open_agent.one_pass`): the model is told it gets one answer, plans the whole task in it, the
   program runs once as written (grip and blocking checks are logged, never acted on; only a controller fault
   stops it) and the episode ends without another model call (claim: not verified).
+- Look before grasp (`open_agent.look_before_grasp`): before each top-down grasp the arm stops above it and the
+  grasp point is re-aimed with the wrist camera at where the object is now (`spar_real.look`): objects moved by
+  an earlier grasp are still found. Measurement only; the program is otherwise run as written.
 - Measurement. Every measured point also carries `ray_at_table_m` and, for thin parts, `nearest_surface_xyz_m`
-  (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own.
+  (`spar_real.measure`): glass and thin dark parts have no reliable depth of their own. On a thin part the
+  nearest surface is the point's xyz_m; the plain value behind it is kept as background_xyz_m.
 """
 from __future__ import annotations
 
-import logging
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -38,11 +41,11 @@ from spar.geometry import invert_T, make_T
 from spar.open import OpenAgent
 from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
 from spar.skills.base import Execution
+from spar.perception.scene import estimate_table_z
 from spar_real.approval import describe, has_gate, request_approval
+from spar_real.look import MAX_SHIFT_M, relocate_grasp
 from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
-
-log = logging.getLogger("spar_real.open")
 
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
@@ -69,16 +72,21 @@ ROBOT_NOTE = (
     "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts. The fingertips (the tool point) "
     "are 18.2 cm below the flange. Every measured point also carries ray_at_table_m (where the camera ray "
     "through it meets the table) and, on thin parts, nearest_surface_xyz_m: glass and thin dark parts have no "
-    "reliable depth of their own."
+    "reliable depth of their own. When a nearer surface lies in front of the background, xyz_m already is that "
+    "nearer surface and background_xyz_m is the value behind it."
 )
 
 
 STAGE_NOTE = (
     "ONE STAGE PER ROUND\n"
-    "On this robot, write a program for the next stage of the task only, not for everything that remains: one "
-    "part moved (a drawer or door opened or closed, a knob turned) or one object carried, ending with the gripper "
-    "open and clear of what it handled. The arm then returns to its start pose, and in the next round you see and "
-    "measure the result before planning the next stage. Set task_done only when the whole task is done."
+    "On this robot, write a program for the next stage of the task, ending with the gripper open and clear of what "
+    "it handled. The arm then returns to its start pose, and in the next round you see and measure the result "
+    "before planning the next stage. A stage is everything that can be planned from the image you have now: "
+    "several objects carried one after another (each picked, carried and released) are one stage when none of "
+    "them stands on, in or in the way of another's grasp or goal; put them all in one program, in an order where "
+    "the arm never passes low over one still to be moved. A step that depends on the outcome of an earlier one (a "
+    "drawer opened before something is put in it, a lid off before pouring, a stack built up) starts a new stage. "
+    "In the next round, redo only what did not come out right. Set task_done only when the whole task is done."
 )
 
 
@@ -88,6 +96,15 @@ ONE_PASS_NOTE = (
     "complete program for the whole task now: every object and every step the instruction names, in order. Use "
     "the object table, the image and the knowledge; ask for measurements only if a number the program cannot do "
     "without is missing."
+)
+
+
+LOOK_NOTE = (
+    "LOOK BEFORE EACH GRASP\n"
+    "Before every grasp from straight above, the arm stops at the waypoint before it, the wrist camera looks down, "
+    "and the grasp point is moved to where the object is now (at most 8 cm sideways; its height is kept 1-3 cm "
+    "below the surface seen there). So give each top-down grasp a hover waypoint 8-20 cm straight above it, and "
+    "objects that an earlier grasp has pushed are still found. Order, approach and closing axis stay as written."
 )
 
 
@@ -119,6 +136,8 @@ class RealOpenAgent(OpenAgent):
             text += "\n\n" + STAGE_NOTE
         if self.opt.get("one_pass"):  # plan once, run once, end
             text += "\n\n" + ONE_PASS_NOTE
+        if self.opt.get("look_before_grasp"):
+            text += "\n\n" + LOOK_NOTE
         return text
 
     def _plan_round(self, instruction, obs, view, prev, rnd, tr):
@@ -133,6 +152,43 @@ class RealOpenAgent(OpenAgent):
         return step, program
 
     # ----------------------------------------------------------------------------------------------- execution
+    def _look_before_grasp(self, b, w: Waypoint, prev: Optional[Waypoint]) -> Optional[Dict[str, Any]]:
+        """A top-down grasp whose previous waypoint is a hover above it: wait until the arm is at rest there, look
+        with the wrist camera, move w.position_m (in place) to where the object is now (`spar_real.look`).
+        None when it does not apply."""
+        if w.R is None or float(w.R[:3, 2] @ np.array([0.0, 0.0, -1.0])) < 0.85 or "wrist" not in b.mounts:
+            return None
+        hover = np.asarray(prev.position_m, float) if prev is not None else None
+        if hover is None or not (0.04 <= hover[2] - w.position_m[2] <= 0.40
+                                 and np.linalg.norm(hover[:2] - np.asarray(w.position_m[:2])) <= 0.08):
+            return {"applied": False, "note": "no hover waypoint above the grasp: not looked"}
+        # a blended hover move may not have started yet: wait for arrival, not for "not moving"
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline and not b.fault:
+            if np.linalg.norm(b.tcp_T_base()[:3, 3] - hover) <= 0.005 and not b.arm.get_is_moving():
+                break
+            time.sleep(0.02)
+        else:
+            return {"applied": False, "note": "the arm did not come to rest at the hover point: not looked"}
+        b._moved_at = time.monotonic()
+        if getattr(self, "_look_table_z", None) is None:  # once per run: the table from a full observation
+            self._look_table_z = float(estimate_table_z(b.observe()))
+        wait = b._moved_at + b.P.settle_s - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)  # the wrist camera on the arm comes to rest
+        try:
+            cam = b._camera_frame("wrist", b.flange_T_base())
+        except Exception as e:  # a camera that fails: the grasp runs as planned
+            return {"applied": False, "note": f"wrist camera unavailable ({e!r})"}
+        K, z = cam.depth_intrinsics, np.where(cam.validity_mask, cam.depth_m, np.nan)
+        vv, uu = np.mgrid[0:K.height, 0:K.width]
+        pc = np.stack([(uu - K.cx) / K.fx * z, (vv - K.cy) / K.fy * z, z], -1).reshape(-1, 3)
+        pb = pc @ cam.T_base_camera[:3, :3].T + cam.T_base_camera[:3, 3]
+        new, info = relocate_grasp(pb, w.position_m, self._look_table_z)
+        info.update(applied=True, planned_m=[round(float(v), 3) for v in w.position_m])
+        w.position_m = [float(v) for v in new]
+        return info
+
     def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,
                     params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
         """`spar.open.program.run_program` for the xArm. Returns (log, execution, closed), same log entries."""
@@ -141,24 +197,32 @@ class RealOpenAgent(OpenAgent):
         b, P = robot, dict(EXEC_PARAMS, empty_grasp_width_m=REAL_EMPTY_GRASP_WIDTH_M, **(params or {}))
         ex = Execution(b, P)
         closed, log, aborted = start_closed, [], ""
-        holding = False
-        looks = self._grasp_columns(wps, start_closed) if "wrist" in b.mounts else {}
         if has_gate(b):
-            request_approval(b, self._plan_to_approve(b, wps, looks, start_closed))
+            request_approval(b, self._plan_to_approve(b, wps, start_closed))
+        if not closed and wps and not b.fault:
+            # the program assumes open fingers; a gripper left closed on nothing (an empty grasp, an interrupted
+            # run: 2026-11-12 the fingers came down closed beside a cup) is opened before the first move
+            w0 = b.gripper_width_m()
+            if w0 <= REAL_EMPTY_GRASP_WIDTH_M:
+                w1 = grip(b, False)
+                ex.event("start", "gripper", close=False, width_m=w1)
+                log.append({"name": "open gripper before the program", "note": f"it was closed on nothing "
+                            f"({1000 * w0:.1f} mm); now {1000 * w1:.0f} mm open"})
+        holding = False
         for i, w in enumerate(wps):
-            if i in looks and not aborted and not b.fault and b._motion_enabled:
-                entry = self._wrist_look(b, wps, *looks[i], ex)
-                log.append(entry)
-                if b.fault:
-                    aborted = f"aborted: {b.fault}"
             if aborted or b.budget_exhausted():
                 log.append({"name": w.name, "skipped": aborted or b.fault or "step budget exhausted"})
                 continue
-            T = make_T(w.R, w.position_m)
             want = w.gripper_after_arrival == "closed"
+            looked = None
+            if want and not closed and getattr(self, "opt", {}).get("look_before_grasp") and not b.fault:
+                looked = self._look_before_grasp(b, w, wps[i - 1] if i else None)
+            T = make_T(w.R, w.position_m)
             last = i == len(wps) - 1
             stop = last or want != closed or w.precision == "fine" or w.until_blocked
             entry: Dict[str, Any] = {"name": w.name}
+            if looked is not None:
+                entry["looked_before_grasp"] = looked
             if w.until_blocked:
                 entry.update(until_blocked=True, stopped_by_resistance=False,
                              note="this robot cannot feel a stop: the move went to position_m")
@@ -230,18 +294,12 @@ class RealOpenAgent(OpenAgent):
                                                             HOME_JOINT_ACC_RAD_S2) == 0)
         return log, ex, closed
 
-    def _plan_to_approve(self, b, wps: List[Waypoint], looks, start_closed: bool) -> Dict[str, Any]:
-        """The program as `spar_real.approval` shows it: the looks, the waypoints, the gripper changes, home."""
-        from spar_real.onepass import wrist_look_pose
+    def _plan_to_approve(self, b, wps: List[Waypoint], start_closed: bool) -> Dict[str, Any]:
+        """The program as `spar_real.approval` shows it: the waypoints, the gripper changes, home."""
         items, closed = [], start_closed
-        for i, w in enumerate(wps):
-            T = make_T(w.R, w.position_m)
-            if i in looks:
-                g = wps[looks[i][0]]
-                Tg = make_T(g.R, g.position_m)
-                items.append((f"腕部相机看 {g.name}", wrist_look_pose(b, Tg, Tg[2, 3] + self.LOOK_ABOVE_GRASP_M), None))
+        for w in wps:
             want = w.gripper_after_arrival == "closed"
-            items.append((w.name, T, None if want == closed else "close" if want else "open"))
+            items.append((w.name, make_T(w.R, w.position_m), None if want == closed else "close" if want else "open"))
             closed = want
         items.append(("home（关节运动回起点）", getattr(self, "T_home", None), None))
         obs, step, rnd = getattr(self, "_planned", (None, None, None))
@@ -250,73 +308,11 @@ class RealOpenAgent(OpenAgent):
             extra["says"] = step.get("strategy") or step.get("assessment")
         if obs is not None:
             cam = obs.cameras["side"]
-            marks = {w.name: _px(cam, w.position_m) for w in wps}
-            name = self.rec.save_overlay(cam.rgb, {}, marks, f"plan_r{rnd['round']}")
+            name = self.rec.save_overlay(cam.rgb, {}, {w.name: _px(cam, w.position_m) for w in wps},
+                                         f"plan_r{rnd['round']}")
             extra["overlay"] = str(self.rec.dir / name) if name else None
         plan = describe(b, "open", items, **extra)
-        if looks:
-            plan["warnings"].append(f"抓取前腕部相机会再看一次，抓取点最多水平移动 "
-                                    f"{100 * self.MAX_LOOK_CORRECTION_M:.0f} cm")
+        if getattr(self, "opt", {}).get("look_before_grasp"):
+            plan["warnings"].append(f"从正上方抓之前，腕部相机会再看一次：抓取点最多水平移动 {100 * MAX_SHIFT_M:.0f} cm，"
+                                    "高度按看到的表面调整")
         return plan
-
-    # ------------------------------------------------------------------------------- wrist look before a grasp
-    LOOK_ABOVE_GRASP_M = 0.20    # TCP height of the look above the grasp waypoint
-    MAX_LOOK_CORRECTION_M = 0.15
-
-    @staticmethod
-    def _grasp_columns(wps: List[Waypoint], start_closed: bool) -> Dict[int, Tuple[int, List[int]]]:
-        """{index where the descent to a grasp starts: (index of the grasp, indices moved with it)}. The grasp is
-        the waypoint that closes the gripper; moved with it are the waypoints straight above it (within 3 cm
-        horizontally) just before it and after it, up to the next gripper change."""
-        out, closed = {}, start_closed
-        for g, w in enumerate(wps):
-            want = w.gripper_after_arrival == "closed"
-            if want and not closed:
-                xy = np.asarray(w.position_m[:2])
-                col, i = [g], g - 1
-                while i >= 0 and np.linalg.norm(np.asarray(wps[i].position_m[:2]) - xy) < 0.03 \
-                        and wps[i].gripper_after_arrival != "closed":
-                    col.insert(0, i)
-                    i -= 1
-                j = g + 1
-                while j < len(wps) and np.linalg.norm(np.asarray(wps[j].position_m[:2]) - xy) < 0.03 \
-                        and wps[j].gripper_after_arrival == "closed":
-                    col.append(j)
-                    j += 1
-                out[col[0]] = (g, col)
-            closed = want
-        return out
-
-    def _wrist_look(self, b, wps: List[Waypoint], g: int, col: List[int], ex) -> Dict[str, Any]:
-        """Look at the grasp of wps[g] with the wrist camera from above it and move the waypoints `col` by the
-        correction (horizontally: the program's heights stay)."""
-        from spar_real.onepass import wrist_correction, wrist_look_pose
-        Tg = make_T(wps[g].R, wps[g].position_m)
-        T = wrist_look_pose(b, Tg, Tg[2, 3] + self.LOOK_ABOVE_GRASP_M)
-        entry: Dict[str, Any] = {"name": f"wrist look before {wps[g].name}"}
-        if not b._in_workspace(T) or not b._allowed("move", T):
-            entry.update(corrected=False, why="look pose refused (workspace)")
-            return entry
-        x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
-        ex.event(entry["name"], "phase_start", target=T[:3, 3].tolist(), blended=False)
-        code = b.arm.set_position(x, y, z, roll, pitch, yaw, speed=b.P.linear_speed_mm_s, mvacc=b.P.linear_acc_mm_s2,
-                                  is_radian=True, wait=True, timeout=60.0, motion_type=b.P.motion_type)
-        if code != 0:
-            b._moved_at = time.monotonic()
-            b._after_failed_command(entry["name"], code)
-            entry.update(corrected=False, why=f"look pose not reached (code {code})")
-            return entry
-        settle(b, T)
-        b._moved_at = time.monotonic()
-        Tn, rec = wrist_correction(b, Tg, None, self.MAX_LOOK_CORRECTION_M)
-        entry.update(rec)
-        if Tn is not None:
-            d = Tn[:3, 3] - Tg[:3, 3]
-            d[2] = 0.0
-            for i in col:
-                wps[i].position_m = (np.asarray(wps[i].position_m, float) + d).tolist()
-            entry["moved_waypoints"] = [wps[i].name for i in col]
-        ex.event(entry["name"], "phase_end", reached=True, corrected=bool(Tn is not None))
-        log.info("wrist look before %s: %s", wps[g].name, rec)
-        return entry
-

@@ -6,13 +6,15 @@ construction of the method-facing backend from both.
         ip: 192.168.1.230
         tcp_in_flange_m: [0, 0, 0.172]        # plus any other field of spar.backends.xarm.XArmParams
       cameras:
-        side:  {serial: "215222078407", mount: base}
+        side:  {serial: "215222079781", mount: base}
         wrist: {serial: "845112070404", mount: flange,
                 prior_xyz_m: [...], prior_rpy_rad: [...]}   # nominal pose on the flange; starts the calibration
       calibration_file: calibration/uf850.yaml
       home: {joints_rad: [...], ...}           # optional: the start pose of a round of experiments
       x5: {...}                                # optional: a Topstar X5 arm instead of a UFACTORY one
                                                # (spar.backends.x5_xarm.X5Settings; docs/setup/real_topstar_x5.md)
+      parcels: {...}                           # optional: this cell's values of spar_real.parcels.PARAMS
+      wrist_look: true                         # optional: one-pass pick-and-place looks with the wrist camera first
 """
 from __future__ import annotations
 
@@ -41,7 +43,7 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
     r = cfg.real
     if not r:
         raise ConfigError("this config has no `real:` section (arm, cameras, calibration_file)")
-    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home", "x5"})
+    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home", "x5", "parcels", "wrist_look"})
     if unknown:
         raise ConfigError(f"real: unknown keys {unknown}")
     arm = dict(r.get("arm") or {})

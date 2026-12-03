@@ -1,0 +1,55 @@
+"""Look before a grasp (one pass): re-aim a top-down grasp at where the object is now.
+
+A one-pass program grounds every grasp in the first image. Soft or touching objects move when a neighbour is
+taken: a grasp then closes on nothing, or presses into a bag that has slid up and trips the collision protection.
+Before each top-down grasp the arm stops above it, the wrist camera looks down, and the grasp point is moved to
+the object found there now. Only measurement; the program's order, approach and closing axis are kept.
+
+    xy : kept while the object is still under the planned point; otherwise moved to the nearest object found
+         within SEARCH_R_M, at most MAX_SHIFT_M
+    z  : kept within [surface - DEPTH_MAX_M, surface - DEPTH_MIN_M] of the surface seen there now, never closer
+         than TABLE_CLEAR_M to the table
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, Tuple
+
+import numpy as np
+
+MIN_H_M, MAX_H_M = 0.012, 0.25   # what stands on the table (same cut as the markerless calibration)
+SEARCH_R_M = 0.10                # look for the object this far around the planned point
+KEEP_R_M = 0.015                 # object points this close to the planned point: the object is still there
+CLUSTER_R_M = 0.03               # a moved object's centre: points this close to its nearest point
+MAX_SHIFT_M = 0.08
+DEPTH_MIN_M, DEPTH_MAX_M = 0.01, 0.03
+TABLE_CLEAR_M = 0.008
+MIN_POINTS = 40
+
+
+def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """New grasp point from base-frame points seen now around a planned top-down grasp. Returns (xyz, info)."""
+    p = np.asarray(planned_xyz, float)
+    pts = points_base.reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(1)]
+    h = pts[:, 2] - table_z
+    obj = pts[(h > MIN_H_M) & (h < MAX_H_M)]
+    d = np.linalg.norm(obj[:, :2] - p[:2], axis=1)
+    if (d < SEARCH_R_M).sum() < MIN_POINTS:
+        return p, {"found": False, "note": "nothing standing on the table near the planned point: kept"}
+    xy = p[:2].copy()
+    moved = (d < KEEP_R_M).sum() < MIN_POINTS // 4
+    if moved:
+        p0 = obj[np.argmin(d), :2]
+        c = obj[np.linalg.norm(obj[:, :2] - p0, axis=1) < CLUSTER_R_M, :2].mean(0)
+        shift = c - p[:2]
+        n = float(np.linalg.norm(shift))
+        xy = p[:2] + (shift * min(1.0, MAX_SHIFT_M / n) if n > 0 else 0)
+    local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < KEEP_R_M, 2]
+    if len(local) < 5:
+        local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < CLUSTER_R_M, 2]
+    surface = float(np.percentile(local, 80))
+    z = float(np.clip(p[2], surface - DEPTH_MAX_M, surface - DEPTH_MIN_M))
+    z = max(z, table_z + TABLE_CLEAR_M)
+    new = np.array([xy[0], xy[1], z])
+    return new, {"found": True, "moved_xy": bool(moved), "surface_z_m": round(surface, 3),
+                 "shift_m": (new - p).round(3).tolist()}

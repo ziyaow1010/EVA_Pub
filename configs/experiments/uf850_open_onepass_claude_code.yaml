@@ -16,6 +16,9 @@ open_agent:
   stage_by_stage: false
   # plan once, run once, end: no review call and no further rounds (spar_real.open_real.ONE_PASS_NOTE)
   one_pass: true
+  # before each top-down grasp: stop above it, look with the wrist camera, re-aim at where the object is now
+  # (spar_real.look); objects that a neighbour's grasp moved are still found
+  look_before_grasp: false
   max_rounds: 1
   # one program for everything: several objects at five or six waypoints each (the simulator's default is 24)
   max_waypoints: 60

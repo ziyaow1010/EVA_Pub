@@ -33,7 +33,7 @@ from spar_real.approval import describe_moves, has_gate, request_approval
 BLEND_RADIUS_M = 0.02
 SETTLE_TIMEOUT_S = 5.0
 # 45 deg/s at 450 deg/s^2 preceded a joint 1 'voltage insufficient' fault (servo code 40, 2026-10-30)
-HOME_JOINT_SPEED_RAD_S = np.radians(30)  # the reduced mode allows 90 deg/s
+HOME_JOINT_SPEED_RAD_S = np.radians(120)  # 2026-11-06: 180 -> 60 -> 120 (the joint maximum is 180)
 HOME_JOINT_ACC_RAD_S2 = np.radians(100)
 
 
@@ -348,8 +348,9 @@ class OnePassAgent(SparAgent):
     # ------------------------------------------------------------------------------- wrist look before a grasp
     def _execute_looking(self, moves, table_z: float, tr) -> Tuple[List[Dict], Dict[int, bool], Optional[str]]:
         """Execute the moves one by one; before each grasp, look with the wrist camera and correct the grasp point
-        (`_look_and_correct`). Without a wrist camera: the whole program at once, as planned."""
-        if "wrist" not in self.robot.mounts:
+        (`_look_and_correct`). Unless the cell asks for it (`real.wrist_look`) and has a wrist camera: the whole
+        program at once, as planned."""
+        if not (self.cfg.real or {}).get("wrist_look") or "wrist" not in self.robot.mounts:
             return self._execute(build_program(moves, self.T_home), moves)
         events: List[Dict] = []
         held: Dict[int, bool] = {}

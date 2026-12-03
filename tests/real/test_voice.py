@@ -97,7 +97,8 @@ def test_go_runs_the_approved_plan_once(cell):
     code, out = c.run("go", pid)
     assert code == 0, out
     names = commands(c)
-    assert names[0] == "enable 1" and names.count("move") == 4 and "gripper" in names and names[-1] == "enable 0"
+    assert names[:2] == ["enable 1", "gripper"]  # no feedback: opened first, whatever an earlier run left
+    assert names.count("move") == 4 and names.count("gripper") >= 2 and names[-1] == "enable 0"
     assert any("speed cap" in n and "'speed_percent': 20" in n for n in c.names())
     n = len(names)
     code, out = c.run("go", pid)

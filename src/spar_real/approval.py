@@ -74,6 +74,11 @@ def arm_alarms(b) -> List[str]:
     return [f"controller error {err}"] if err else []
 
 
+def no_gripper_feedback(b) -> bool:
+    """The X5's gripper is send-only: its driver reports what was last commanded, 'open' for a new process."""
+    return hasattr(getattr(b.arm, "S", None), "gripper_held_pulse")
+
+
 def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
     """The plan of a waypoint program. Joint turns are between the controller's inverse-kinematics solutions of
     consecutive waypoints, all solved from the current posture: an estimate (nothing moves for it)."""
@@ -180,6 +185,12 @@ class PlanGate:
         pid = f"{self.run_id}-{self.n}"
         q0 = joints_deg(b)
         warnings = list(plan.get("warnings", []))
+        open_first = not self.approved_any and no_gripper_feedback(b)
+        steps = list(plan["steps"])
+        if open_first:
+            if not (steps and steps[0].get("gripper") == "open" and "xyz_cm" not in steps[0]):
+                steps.insert(0, {"name": "打开夹爪", "gripper": "open"})
+            warnings.append("夹爪没有开度反馈，开始时一定先张开：如果现在夹着东西，会掉下来")
         alarms = arm_alarms(b)
         if alarms:
             warnings.append(f"控制器有报警 {alarms}：批准了也不会动，先在示教器上处理")
@@ -188,7 +199,7 @@ class PlanGate:
             off = float(np.abs(q0[:k] - self.home_deg[:k]).max())
             if off > AWAY_FROM_HOME_DEG:
                 warnings.append(f"机械臂不在配置里的 HOME（最大差 {off:.0f}°）：结束时会回到现在这个姿态")
-        plan = {"id": pid, "valid_s": self.timeout_s, **self.info, **plan, "warnings": warnings,
+        plan = {"id": pid, "valid_s": self.timeout_s, **self.info, **plan, "steps": steps, "warnings": warnings,
                 "joints_deg": np.round(q0, 2).tolist()}
         write_json(self.dir / f"plan_{pid}.json", plan)
         (self.dir / f"plan_{pid}.txt").write_text(plan_text(plan) + "\n")
@@ -208,6 +219,8 @@ class PlanGate:
         else:
             self.approved_any = True
             b.enable_motion()
+            if open_first:  # its state is assumed, not read: an interrupted run may have left it closed
+                b.arm.set_gripper_position(b.P.gripper_open_pulse, wait=True)
         log.info("plan %s approved", pid)
 
     def _wait(self, pid: str) -> None:

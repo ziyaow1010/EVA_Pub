@@ -11,10 +11,13 @@ agent:
     local_work_dir: /tmp/spar_agent_io
 open_agent:
   enabled: true
-  # one stage per round (open / carry one object / close), observed and measured before the next stage
-  # (spar_real.open_real.STAGE_NOTE); false = one program for everything that remains, as in simulation
+  # one stage per round, observed and measured before the next stage; independent carries (cups into bowls)
+  # are one stage, planned and run together (spar_real.open_real.STAGE_NOTE); false = one program for
+  # everything that remains, as in simulation
   stage_by_stage: true
   max_rounds: 15                # a structure of several pieces takes a round per piece
+  max_waypoints: 40             # four carries of ~7 waypoints in one program
+  max_points: 12                # four objects and four containers, measured in one round
 perception:
   max_observation_age_s: 300
   mask_erosion_px: 2

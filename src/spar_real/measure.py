@@ -8,7 +8,9 @@ background behind them. With each measurement the agent also gets:
     nearest_surface_xyz_m : the nearest surface in a small window around the pixel, when it lies clearly in front
                             of the plain value (a thin part in front of its background)
 
-Knowledge entry `thin_or_transparent` says when to use them. Nothing is decided here.
+When that nearer surface exists it is also the point's xyz_m (and height_above_table_m): a point marked on a thin
+part (peg, handle, rod) measures the part, not the background seen past its edge. The plain value is kept as
+background_xyz_m. Knowledge entry `thin_or_transparent` says how to read them.
 """
 from __future__ import annotations
 
@@ -52,4 +54,9 @@ def real_measure_point(obs, uv, table_z: float, camera: str = "side", patch_radi
         plain = out.get("xyz_m")
         if plain is None or np.linalg.norm(np.asarray(plain) - o) - np.linalg.norm(near - o) > NEARER_BY_M:
             out["nearest_surface_xyz_m"] = [round(float(c), 3) for c in near]
+            if plain is not None:
+                out["background_xyz_m"] = plain
+            out["xyz_m"] = out["nearest_surface_xyz_m"]
+            out["height_above_table_m"] = round(float(near[2] - table_z), 3)
+            out.pop("error", None)
     return out

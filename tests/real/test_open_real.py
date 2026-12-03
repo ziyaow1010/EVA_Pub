@@ -134,6 +134,8 @@ def test_measurement_extras_locate_glass_on_the_table_and_thin_parts_in_front():
         import importlib
         importlib.reload(M)
     assert np.allclose(out["nearest_surface_xyz_m"], [0.43, 0.0, 0.0])
+    assert np.allclose(out["xyz_m"], [0.43, 0.0, 0.0])  # the thin part, not the wall behind it
+    assert np.allclose(out["background_xyz_m"], [0.40, 0.0, 0.0])
     assert "ray_at_table_m" not in out  # this ray runs level with the camera: it never meets the table below
 
 
@@ -180,3 +182,26 @@ def test_a_squeezed_rim_still_counts_as_held():
     a = agent(arm)
     log, _, _ = a.run_program(a.robot, program())
     assert log[2]["something_between_fingers"] is True and not any("skipped" in e for e in log)
+
+
+def test_a_gripper_left_closed_on_nothing_is_opened_before_the_program():
+    arm = FakeArm()
+    arm.gripper = 0  # an earlier empty grasp or an interrupted run left the fingers closed
+    arm.holding_pulse = 300
+    a = agent(arm)
+    log, _, _ = a.run_program(a.robot, program())
+    first_move = next(i for i, c in enumerate(arm.calls) if c[0] == "set_position")
+    opens = [i for i, c in enumerate(arm.calls) if c[0] == "set_gripper_position" and c[1] > 0]
+    assert opens and opens[0] < first_move
+    assert log[0]["name"] == "open gripper before the program"
+    assert log[3]["something_between_fingers"] is True
+
+
+def test_an_open_gripper_is_not_touched_before_the_program():
+    arm = FakeArm()
+    arm.holding_pulse = 300
+    a = agent(arm)
+    log, _, _ = a.run_program(a.robot, program())
+    first_move = next(i for i, c in enumerate(arm.calls) if c[0] == "set_position")
+    assert not [c for c in arm.calls[:first_move] if c[0] == "set_gripper_position"]
+    assert log[0]["name"] == "above"

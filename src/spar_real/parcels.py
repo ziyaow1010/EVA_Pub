@@ -18,46 +18,46 @@ instruction wants it, after `max_rounds`, or on a controller fault.
 """
 from __future__ import annotations
 
+import copy
 import json
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from spar.config import ConfigError
 from spar.geometry import grasp_frame, make_T, quat_xyzw_to_R
 from spar.open.measure import _base_points_image
 from spar.perception.scene import estimate_table_z
 from spar.planning.vlm import encode_png_b64
 from spar.types import to_jsonable
 from spar_real.approval import describe_moves, has_gate, request_approval
-from spar_real.onepass import OnePassAgent, _at_z, build_program
+from spar_real.onepass import OnePassAgent, build_program
 
 PARAMS = {"max_rounds": 6, "max_per_round": 4,
           # how far below the measured surface in the parcel's middle the fingertips go
-          "grasp_depth_m": 0.02,
+          "grasp_depth_m": 0.015,         # was 0.02 (2026-11-06: too low; closing pushes the fingertips ~1 cm down)
           "max_idle_rounds": 2,           # rounds in a row without a grasp attempt end the run
           "approach_clearance_m": 0.10,
-          "carry_z_m": -0.09,             # TCP height for carrying: clears the box walls with a parcel hanging below
+          "carry_z_m": 0.30,              # TCP height for carrying: clears the box walls with a parcel hanging below
           "release_above_table_m": 0.07,  # TCP height above the table when a parcel is let go on the table
           "release_into_box_m": 0.20,     # TCP height above the table when a parcel is dropped into the box (over
                                           # the rim with the bag hanging below the fingers)
           "box_spot_spacing_m": 0.04,     # drops into the box are spread this much around the model's point
-          # before each grasp the wrist camera looks from above the planned grasp point; the point is moved to the
-          # middle of the parcel along the fingers' closing axis and its depth set from the parcel's top seen there
-          "look_height_m": 0.22,          # TCP height above the table for that look
-          "max_look_correction_m": 0.15,  # a larger shift means the wrong parcel was seen: keep the plan
           "spot_spacing_m": 0.12, "spot_free_radius_m": 0.05, "spot_free_height_m": 0.015,
           # a pinched bag edge leaves 0.5-2 mm between the fingers (2026-10-30); only a fully closed gripper is empty
           "empty_grasp_width_m": 0.0002,
-          # False: no wrist-camera look before each grasp; the whole program runs at once, blended (2026-11-26)
-          "look_before_grasp": False,   # the operator: no look, one pass (2026-11-26)
-          # destination 'right_floor': let go this far out in y (base frame), past the table's right edge (+0.295
-          # in the room of 2026-11-26), at the parcel's own x: it falls to the floor
-          "right_drop_y_m": 0.37,
-          # 2026-11-26: the box stands at x 0.22-0.55, y 0.10-0.32 (12 cm high): floor drops go behind it, at this
-          # fixed point, let go and carried high (above the table) so the hanging parcel clears the box
-          "right_drop_xy_m": [0.12, 0.42], "right_drop_above_table_m": 0.35, "right_carry_above_table_m": 0.35,
-          # moving the box itself (2026-11-26): pinch one wall's top edge, pads this far below the rim
+          # --- a cell sets these under `real.parcels:` (and may override any of the above there)
+          # before each grasp the wrist camera looks from above the planned grasp point; the point is moved to the
+          # middle of the parcel along the fingers' closing axis and its depth set from the parcel's top seen there
+          "look_before_grasp": False,     # False: the whole program runs at once, blended, as planned
+          "look_height_m": 0.22,          # TCP height above the table for that look
+          "max_look_correction_m": 0.15,  # a larger shift means the wrong parcel was seen: keep the plan
+          "raise_to_workspace_floor": False,  # a grasp below the workspace's floor is raised to it, not refused
+          # destination 'right_floor' and moving the box exist only where this is set: where a parcel is let go past
+          # the table's edge (base frame), and how high it is carried and let go (the hanging parcel clears the edge)
+          "right_drop_xy_m": None, "right_drop_above_table_m": 0.35, "right_carry_above_table_m": 0.35,
+          # moving the box itself: pinch one wall's top edge, pads this far below the rim
           "box_rim_depth_m": 0.03, "box_set_above_table_m": 0.01, "box_carry_above_rim_m": 0.10}
 
 SYSTEM = (
@@ -75,16 +75,10 @@ SYSTEM = (
     "own visible surface. The robot grasps exactly halfway between them, straight down, with the fingers lined "
     "up along the length and pinching the bag there. So mark the true ends of that parcel's long side, such "
     "that their midpoint lies on the same parcel and is not covered by another one.\n"
-    "4. destination: 'box', 'table' or 'right_floor' (off the table's right edge, image right, onto the floor; "
-    "place_point is then ignored: give any point). Each parcel in parcels_to_pick has its own destination (the top-level destination is the main one); the instruction may send different parcels to different places. place_point: for the box, a point in the middle of the box's inside (on "
+    "4. destination: 'box' or 'table'. place_point: for the box, a point in the middle of the box's inside (on "
     "its floor or on parcels already in it), away from its walls: parcels are dropped in there from above the "
     "rim; for the table, a point on the free table with nothing within 15 cm: parcels are set down next to each "
     "other around it.\n"
-    "6. move_box: true only if the instruction says to move the box itself (after the parcels). Then box_wall_ends: "
-    "two points on the TOP EDGE of one box wall (the wall nearest the table's middle, not a wall at the table "
-    "edge), at its two ends; the gripper pinches that wall's top edge in its middle, one finger inside, one "
-    "outside. box_place_point: the free table point where that wall's middle goes. Otherwise move_box false and "
-    "both lists empty.\n"
     "5. done: true only when every parcel the instruction names is at its destination (then parcels_to_pick is "
     "empty).\n"
     "Be brief."
@@ -103,23 +97,41 @@ SCHEMA = {
         "observation": {"type": "string"},
         "parcels_left": {"type": "integer"},
         "done": {"type": "boolean"},
-        "destination": {"type": "string", "enum": ["box", "table", "right_floor"]},
+        "destination": {"type": "string", "enum": ["box", "table"]},
         "parcels_to_pick": {"type": "array", "items": {
             "type": "object",
             "properties": {"id": {"type": "string"}, "description": {"type": "string"},
-                           "ends": {"type": "array", "items": _PT}, "reason": {"type": "string"},
-                           "destination": {"type": "string", "enum": ["box", "table", "right_floor"]}},
-            "required": ["id", "description", "ends", "reason", "destination"],
+                           "ends": {"type": "array", "items": _PT}, "reason": {"type": "string"}},
+            "required": ["id", "description", "ends", "reason"],
             "additionalProperties": False}},
         "place_point": _PT,
-        "move_box": {"type": "boolean"},
-        "box_wall_ends": {"type": "array", "items": _PT},
-        "box_place_point": _PT,
     },
-    "required": ["observation", "parcels_left", "done", "destination", "parcels_to_pick", "place_point",
-                 "move_box", "box_wall_ends", "box_place_point"],
+    "required": ["observation", "parcels_left", "done", "destination", "parcels_to_pick", "place_point"],
     "additionalProperties": False,
 }
+
+# a cell with a floor drop (`right_drop_xy_m`): one more destination, one per parcel, and moving the box
+SYSTEM_FLOOR = SYSTEM.replace(
+    "4. destination: 'box' or 'table'. place_point:",
+    "4. destination: 'box', 'table' or 'right_floor' (off the table's right edge, image right, onto the floor; "
+    "place_point is then ignored: give any point). Each parcel in parcels_to_pick has its own destination (the "
+    "top-level destination is the main one); the instruction may send different parcels to different places. "
+    "place_point:").replace(
+    "5. done:",
+    "6. move_box: true only if the instruction says to move the box itself (after the parcels). Then box_wall_ends: "
+    "two points on the TOP EDGE of one box wall (the wall nearest the table's middle, not a wall at the table "
+    "edge), at its two ends; the gripper pinches that wall's top edge in its middle, one finger inside, one "
+    "outside. box_place_point: the free table point where that wall's middle goes. Otherwise move_box false and "
+    "both lists empty.\n"
+    "5. done:")
+SCHEMA_FLOOR = copy.deepcopy(SCHEMA)
+_DEST = {"type": "string", "enum": ["box", "table", "right_floor"]}
+SCHEMA_FLOOR["properties"].update(destination=_DEST, move_box={"type": "boolean"},
+                                  box_wall_ends={"type": "array", "items": _PT}, box_place_point=_PT)
+SCHEMA_FLOOR["required"] += ["move_box", "box_wall_ends", "box_place_point"]
+_ITEM = SCHEMA_FLOOR["properties"]["parcels_to_pick"]["items"]
+_ITEM["properties"]["destination"] = _DEST
+_ITEM["required"].append("destination")
 
 
 def closing_axis(align_xy: np.ndarray) -> np.ndarray:
@@ -181,6 +193,15 @@ def free_spots(centre_xy, spacing: float) -> List[np.ndarray]:
     return out
 
 
+def cell_params(real: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """PARAMS with this cell's values (`real.parcels`)."""
+    own = (real or {}).get("parcels") or {}
+    unknown = sorted(set(own) - set(PARAMS))
+    if unknown:
+        raise ConfigError(f"real.parcels: unknown keys {unknown}")
+    return {**PARAMS, **own}
+
+
 class ParcelAgent(OnePassAgent):
     """The parcel skill; execution, home and gripper handling are OnePassAgent's."""
 
@@ -189,7 +210,8 @@ class ParcelAgent(OnePassAgent):
                       # no empty-grasp skipping); the claim is then 'not verified'
 
     def run(self, instruction: str, task_id: str = "", prompts=None) -> Dict[str, Any]:
-        P = self.params
+        P = self.params = cell_params(self.cfg.real)
+        floor = P["right_drop_xy_m"] is not None
         t0 = time.monotonic()
         tr: Dict[str, Any] = {"instruction": instruction, "task_id": task_id, "agent": "parcel_skill", "usage": {},
                               "timing_s": {}, "rounds": [], "steps": [], "attempts": [], "claimed_success": None,
@@ -217,10 +239,11 @@ class ParcelAgent(OnePassAgent):
             if last:
                 text += f"\n\nLast round: {last}"
             t = time.monotonic()
-            system = SYSTEM.format(w=img.shape[1], h=img.shape[0], max_per_round=per_round)
+            system = (SYSTEM_FLOOR if floor else SYSTEM).format(w=img.shape[1], h=img.shape[0], max_per_round=per_round)
             if self.one_pass:
                 system += "\n\n" + ONE_PASS_NOTE
-            data, usage = self.planner._ask(system, [encode_png_b64(img)], text, SCHEMA)
+            data, usage = self.planner._ask(system, [encode_png_b64(img)], text,
+                                            SCHEMA_FLOOR if floor else SCHEMA)
             tr["timing_s"][f"plan_r{n}"] = time.monotonic() - t
             self._add_usage(tr, usage)
             rnd["answer"] = data
@@ -244,7 +267,7 @@ class ParcelAgent(OnePassAgent):
                         "failure_category": None}
                 tr["steps"].append(step)
                 T_pick, why = self._grasp(pb, p, k, table_z, R_nom)
-                if T_pick is not None and self.robot.workspace:  # a flat parcel: grip at the TCP's floor (2026-11-26)
+                if T_pick is not None and self.robot.workspace and P["raise_to_workspace_floor"]:
                     T_pick[2, 3] = max(T_pick[2, 3], self.robot.workspace["z"][0])
                 spot = (np.array(P["right_drop_xy_m"]) if dest == "right_floor" and T_pick is not None
                         else self._spot(pb, place_xy, table_z, used, into_box=dest == "box"))
