@@ -17,7 +17,13 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import signal
 import sys
+import threading
+
+
+def _stop_on_signal(signum, frame):
+    raise KeyboardInterrupt(f"signal {signum}")
 
 
 def _ask(question: str) -> bool:
@@ -180,6 +186,12 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     from spar.config import ConfigError
+    if threading.current_thread() is threading.main_thread():
+        # A parent that ends this process sends SIGTERM (Claude Code on Esc or a command timeout, then SIGKILL 5 s
+        # later) or SIGHUP (terminal closed), not SIGINT. Treat them like Ctrl-C so the KeyboardInterrupt paths
+        # stop the arm (runner: backend.stop("interrupted")) instead of the process dying mid-motion.
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, _stop_on_signal)
     try:
         return a.fn(a)
     except (RuntimeError, ConfigError, FileNotFoundError) as e:  # an operator-facing condition, not a bug
