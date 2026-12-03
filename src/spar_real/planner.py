@@ -4,7 +4,8 @@
 under Claude Code's full default system prompt and settings: a CLI start-up with every user setting and MCP
 server, a tool turn to read the image, and a long system prompt on every request. Here the image travels in the
 message itself (`--input-format stream-json`), the planner's prompt is the system prompt, and no tools, MCP
-servers, slash commands or session files are loaded. `effort` (agent.planner.effort) is passed to the CLI.
+servers, slash commands or session files are loaded (the pinned clean setup of `ClaudeCodePlanner`: no user settings,
+no CLAUDE* variables of the session that launched the run, e.g. a voice demo's). `effort` (agent.planner.effort) is passed to the CLI.
 """
 from __future__ import annotations
 
@@ -28,8 +29,7 @@ class FastClaudeCodePlanner(ClaudeCodePlanner):
     def command(self, system: str, schema) -> list:
         return [self.cli, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--json-schema", json.dumps(schema), "--model", self.model, "--effort", self.effort,
-                "--system-prompt", system, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-                "--disable-slash-commands"]
+                "--system-prompt", system, "--tools", ""] + self.CLEAN_FLAGS
 
     def _ask(self, system, images_b64, text, schema):
         os.makedirs(self.work_dir, exist_ok=True)
@@ -40,7 +40,7 @@ class FastClaudeCodePlanner(ClaudeCodePlanner):
         t0 = time.monotonic()
         try:
             out = subprocess.run(self.command(system, schema), input=message, capture_output=True, text=True,
-                                 timeout=self.timeout_s, cwd=d)
+                                 timeout=self.timeout_s, cwd=d, env=self.clean_env())
         except subprocess.TimeoutExpired:
             return None, {"agent_calls": 1, "latency_s": time.monotonic() - t0, "error": "cli_timeout"}
         usage = {"agent_calls": 1, "latency_s": time.monotonic() - t0, "backend": "claude_code_cli_fast",
