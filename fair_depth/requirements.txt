@@ -1,0 +1,17 @@
+# Stereo model side (FoundationStereo). Versions we ran: torch 2.5.1 + CUDA 12.4, timm 1.0.15, Python 3.11.
+# FoundationStereo's own environment.yml pins torch 2.4.1 / xformers 0.0.28.post1; either works.
+torch>=2.1
+torchvision
+timm
+omegaconf
+einops
+numpy
+scipy
+opencv-python-headless
+scikit-image
+trimesh
+imageio
+joblib
+pyyaml
+huggingface_hub
+# optional, faster attention: xformers (match your torch version)

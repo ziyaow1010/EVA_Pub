@@ -40,7 +40,7 @@ def make_planner(cfg: PlannerConfig, client=None) -> Planner:
     if cfg.kind == "claude_api":
         return ClaudeAPIPlanner(model=cfg.model, effort=cfg.effort, client=client)
     return ClaudeCodePlanner(cli_path=cfg.cli_path, model=cfg.model, work_dir=cfg.local_work_dir,
-                             timeout_s=cfg.timeout_s)
+                             timeout_s=cfg.timeout_s, effort=cfg.effort)
 
 
 __all__ = ["Planner", "make_planner", "plan_from_json", "RulePlanner", "VLMPlanner", "ClaudeAPIPlanner",
