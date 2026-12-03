@@ -73,11 +73,14 @@ class RealSenseCamera:
         downsample: integer factor between the colour stream and the geometry grid.
         frames: depth frames fused per capture.
         min_depth_m, max_depth_m: depth outside this range is invalid (too close for stereo; background).
+        depth_exposure_us: fixed exposure of the depth (IR) sensor; None: auto exposure. Over a dark table the auto
+            exposure saturates bright parcels in the IR image and they get no depth (Topstar cell 2026-11-25:
+            8500 us auto, 3-13 % of a mailer with depth; 3000 us fixed, 78-96 %).
     """
 
     def __init__(self, serial: str, width: int = 1280, height: int = 720, fps: int = 15, depth_width: int = 848,
                  depth_height: int = 480, downsample: int = 2, frames: int = 5, min_depth_m: float = 0.2,
-                 max_depth_m: float = 2.0, warmup_frames: int = 20):
+                 max_depth_m: float = 2.0, warmup_frames: int = 20, depth_exposure_us: Optional[float] = None):
         if width % downsample or height % downsample:
             raise ValueError(f"colour size {width}x{height} is not divisible by downsample={downsample}")
         self.serial = str(serial)
@@ -86,6 +89,7 @@ class RealSenseCamera:
         self.downsample, self.frames = int(downsample), int(frames)
         self.min_depth_m, self.max_depth_m = float(min_depth_m), float(max_depth_m)
         self.warmup_frames = warmup_frames
+        self.depth_exposure_us = depth_exposure_us
         self._pipeline = None
         self._align = None
         self._depth_scale = 1e-3
@@ -102,7 +106,13 @@ class RealSenseCamera:
         cfg.enable_stream(rs.stream.depth, self.depth_size[0], self.depth_size[1], rs.format.z16, self.fps)
         pipeline = rs.pipeline()
         profile = pipeline.start(cfg)
-        self._depth_scale = float(profile.get_device().first_depth_sensor().get_depth_scale())
+        ds = profile.get_device().first_depth_sensor()
+        self._depth_scale = float(ds.get_depth_scale())
+        if self.depth_exposure_us is not None:
+            ds.set_option(rs.option.enable_auto_exposure, 0)
+            ds.set_option(rs.option.exposure, float(self.depth_exposure_us))
+        elif ds.supports(rs.option.enable_auto_exposure):
+            ds.set_option(rs.option.enable_auto_exposure, 1)
         i = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
         if any(abs(c) > 1e-9 for c in i.coeffs):
             pipeline.stop()

@@ -23,6 +23,7 @@ from spar.agent import SparAgent
 from spar.agent.core import _px
 from spar.backends.xarm import T_to_pose_mm
 from spar.geometry import invert_T, pose_to_T
+from spar.perception.scene import estimate_table_z
 from spar.skills import ContractError
 from spar.types import (ErrorCode, ExecutionResult, ExecutionStatus, GeometryType, GroundingRequest,
                         GroundingStatus, SkillRequirements, to_jsonable)
@@ -128,6 +129,12 @@ def joint_home(b, q_home, speed_rad_s: float, acc_rad_s2: float) -> int:
 
 
 class OnePassAgent(SparAgent):
+    # before each grasp the wrist camera (when the cell has one) looks from above the planned grasp point, which is
+    # moved to the middle of the object along the fingers' closing axis (the side camera's error, 2026-11-25)
+    look_height_m = 0.22            # TCP height above the table for that look
+    max_look_correction_m = 0.15    # a larger shift means another object was seen: keep the plan
+    look_grasp_depth_m: Optional[float] = None  # set: the grasp's depth below the top seen there; None: as planned
+
     """`run()` as described in the module docstring; everything else (planner set-up, grounding) as SparAgent."""
 
     blend_radius_m = BLEND_RADIUS_M
@@ -183,7 +190,7 @@ class OnePassAgent(SparAgent):
                           **({"xyz": p[3][:3, 3].round(4).tolist(), "stop": p[4]} if p[0] == "move" else
                              {"close": p[3]})} for p in prog]
         t = time.monotonic()
-        events, held, aborted = self._execute(prog, moves)
+        events, held, aborted = self._execute_looking(moves, estimate_table_z(obs), tr)
         tr["timing_s"]["execution"] = time.monotonic() - t
         tr["events"] = self.rec.write_events(events, "program")
 
@@ -332,3 +339,114 @@ class OnePassAgent(SparAgent):
 
     def _grip(self, close: bool) -> float:
         return grip(self.robot, close)
+
+    # ------------------------------------------------------------------------------- wrist look before a grasp
+    def _execute_looking(self, moves, table_z: float, tr) -> Tuple[List[Dict], Dict[int, bool], Optional[str]]:
+        """Execute the moves one by one; before each grasp, look with the wrist camera and correct the grasp point
+        (`_look_and_correct`). Without a wrist camera: the whole program at once, as planned."""
+        if "wrist" not in self.robot.mounts:
+            return self._execute(build_program(moves, self.T_home), moves)
+        events: List[Dict] = []
+        held: Dict[int, bool] = {}
+        for i, m in enumerate(moves):
+            look = self._look_pose(m["pick"], table_z)
+            ev, _, aborted = self._execute([("move", "look", 0, look, True)], [m])
+            events += ev
+            if aborted:
+                return events, held, aborted
+            corr = self._look_and_correct(m, table_z)
+            tr["steps"][m["step"]]["wrist_look"] = corr
+            events.append({"kind": "look", "name": "wrist", "step": m["step"], **corr})
+            prog = build_program([m], self.T_home)
+            if i < len(moves) - 1:
+                prog = prog[:-1]  # home only after the last parcel
+            prog = [x for x in prog if not (x[0] == "move" and x[1] == "above")]  # already above it
+            ev, h, aborted = self._execute(prog, [m])
+            events += ev
+            held.update(h)
+            if aborted:
+                return events, held, aborted
+        return events, held, None
+
+    def _look_pose(self, T_pick: np.ndarray, table_z: float) -> np.ndarray:
+        return wrist_look_pose(self.robot, T_pick, table_z + self.look_height_m)
+
+    def _look_and_correct(self, m: Dict[str, Any], table_z: float) -> Dict[str, Any]:
+        """Move m["pick"] as `wrist_correction` says; the carry height stays. Returns what was done."""
+        T = m["pick"]
+        Tn, rec = wrist_correction(self.robot, T, table_z, self.max_look_correction_m, self.look_grasp_depth_m,
+                                   self.cfg.perception.finger_table_clearance_m)
+        if Tn is not None:
+            m["pick"] = Tn
+            z_carry = max(T[2, 3], m["place"][2, 3]) + m["transport_clearance_m"]
+            m["transport_clearance_m"] = z_carry - max(Tn[2, 3], m["place"][2, 3])
+        return rec
+
+
+# ------------------------------------------------------------------------------------ wrist look before a grasp
+def wrist_look_pose(b, T_grasp: np.ndarray, z: float) -> np.ndarray:
+    """The grasp's orientation at TCP height z, with the wrist camera's lens straight above the grasp point (or the
+    TCP above it when that pose is outside the workspace)."""
+    Xc = b.mounts["wrist"].T_parent_camera
+    T = T_grasp.copy()
+    off = T_grasp[:3, :3] @ (b.T_flange_tcp[:3, :3].T @ (Xc[:3, 3] - b.T_flange_tcp[:3, 3]))
+    T[:2, 3] = T_grasp[:2, 3] - off[:2]
+    T[2, 3] = z
+    return T if b._in_workspace(T) else _at_z(T_grasp, z)
+
+
+def wrist_correction(b, T: np.ndarray, table_z: Optional[float], max_shift_m: float,
+                     grasp_depth_m: Optional[float] = None, finger_clearance_m: float = 0.015):
+    """With the arm at rest above a grasp: the wrist camera's points of the object under the grasp point (connected
+    within 1.2 cm, above the table), and the grasp moved to the object's middle along the fingers' closing axis;
+    with grasp_depth_m also to that depth below the object's top seen there. Returns (corrected 4x4 or None, record)."""
+    from scipy.spatial import cKDTree
+    from spar.perception.scene import _base_points_image
+    g = T[:3, 3].copy()
+    c = T[:3, 1].copy()  # tool y: the fingers' closing axis
+    c[2] = 0.0
+    c /= np.linalg.norm(c) + 1e-12
+    try:
+        obs = b.observe()
+        cam = obs.cameras["wrist"]
+        if table_z is None:
+            table_z = estimate_table_z(obs)
+    except Exception as e:  # noqa: BLE001
+        return None, {"corrected": False, "why": f"no wrist image: {e}"}
+    pts = _base_points_image(cam).reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(1)]
+    pts = pts[(pts[:, 2] > table_z + 0.015) & (pts[:, 2] < table_z + 0.20)
+              & (np.linalg.norm(pts[:, :2] - g[:2], axis=1) < 0.25)]
+    if len(pts) < 50:
+        return None, {"corrected": False, "why": f"{len(pts)} object points under the wrist camera"}
+    pts = pts[:: max(1, len(pts) // 6000)]
+    tree = cKDTree(pts[:, :2])
+    seed = int(np.argmin(np.linalg.norm(pts[:, :2] - g[:2], axis=1)))
+    if np.linalg.norm(pts[seed, :2] - g[:2]) > 0.06:
+        return None, {"corrected": False, "why": "no object within 6 cm of the planned grasp point"}
+    mask = np.zeros(len(pts), bool)
+    mask[seed] = True
+    front = [seed]
+    while front:
+        nb = {j for i in front for j in tree.query_ball_point(pts[i, :2], 0.012)}
+        front = [j for j in nb if not mask[j]]
+        mask[front] = True
+    par = pts[mask]
+    s = (par[:, :2] - g[:2]) @ c[:2]
+    lo, hi = np.percentile(s, [2, 98])
+    shift = 0.5 * (lo + hi)
+    new = g.copy()
+    new[:2] = g[:2] + shift * c[:2]
+    near = par[np.abs((par[:, :2] - new[:2]) @ c[:2]) < 0.03]
+    top = float(np.percentile(near[:, 2], 90)) if len(near) >= 20 else float(np.percentile(par[:, 2], 90))
+    if grasp_depth_m is not None:
+        new[2] = max(top - grasp_depth_m, table_z + finger_clearance_m)
+    rec = {"planned_xyz": g.round(4).tolist(), "width_along_closing_m": round(float(hi - lo), 3),
+           "shift_along_closing_m": round(float(shift), 3), "top_z": round(top, 4), "n_points": int(len(par))}
+    if np.linalg.norm(new - g) > max_shift_m:
+        return None, {"corrected": False, "why": f"correction {np.linalg.norm(new - g):.3f} m is too large", **rec}
+    Tn = T.copy()
+    Tn[:3, 3] = new
+    if not b._in_workspace(Tn):
+        return None, {"corrected": False, "why": "corrected grasp outside the workspace", **rec}
+    return Tn, {"corrected": True, "corrected_xyz": new.round(4).tolist(), **rec}

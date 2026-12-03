@@ -1,0 +1,41 @@
+# Topstar TM004-850-X5 cell: a copy of the UFACTORY 850 experiment of the same name (uf850_*) with only the
+# robot, cell and skill-budget configs changed (agent and planner settings untouched).
+# Real robot: the pick-and-place agent (SparAgent) on the UFACTORY 850 with CaPtain-4B (arXiv 2610.40799, a Qwen3.5-4B
+# trained to write robot code) in place of the Qwen3.5-9B: the "SPAR, model swapped" protocol of the coevo baselines
+# (11-02). Everything else as tm004_x5_pickplace_qwen35_9b.yaml. CaPtain answers coordinates in 0-1 fractions of the
+# image (its own harness's convention); coord01_rescale maps such a reply to SPAR's 0-1000 grid, as in the simulation
+# runs (without it none of its plans could be used there).
+# Checked 2026-11-05 on one simulation image (no robot): with this cell's prompt no reply was a usable plan (prose
+# before a JSON object without the required keys; with a note in front, prose until max_tokens). In simulation, with
+# the simulation prompt, 42.9% of episodes succeeded. Dry-run it on the real scenes before counting on it.
+#   MODEL=/path/to/CaPtain-4B NAME=captain-4b PORT=8302 bash scripts/rsi/serve_vlm.sh
+#   export CAPTAIN_URL=http://127.0.0.1:8302/v1
+#   spar-real run --config configs/experiments/tm004_x5_pickplace_captain4b.yaml "put the carrot in the bowl" --dry-run
+method_id: spar_tm004_x5_pickplace_captain4b
+agent:
+  planner:
+    kind: openai_compat
+    model: captain-4b
+    base_url: ${CAPTAIN_URL}
+    api_key_env: SPAR_VLM_KEY
+    coord_space: norm1000
+    coord01_rescale: true
+    structured_output: false
+    thinking: false
+    json_retry: 1
+    schema_unwrap: true
+    max_tokens: 8192            # as in the coevo simulation runs: it writes a long preamble before the JSON
+    timeout_s: 300
+  active_perception:
+    mode: "off"
+perception:
+  max_observation_age_s: 300
+  mask_erosion_px: 2
+  ring_px: 9
+  obstacle_exclusion_px: 4
+  min_points: 40
+  grasp_depth_m: 0.025
+  finger_table_clearance_m: 0.016
+skills_config: configs/skills/pick_place_tm004_x5.yaml
+robot_config: configs/robot/tm004_850_x5_dh_gripper.yaml
+real_config: configs/real/tm004_x5_lab.yaml

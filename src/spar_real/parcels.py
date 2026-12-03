@@ -29,21 +29,35 @@ from spar.open.measure import _base_points_image
 from spar.perception.scene import estimate_table_z
 from spar.planning.vlm import encode_png_b64
 from spar.types import to_jsonable
-from spar_real.onepass import OnePassAgent, build_program
+from spar_real.onepass import OnePassAgent, _at_z, build_program
 
 PARAMS = {"max_rounds": 6, "max_per_round": 4,
           # how far below the measured surface in the parcel's middle the fingertips go
           "grasp_depth_m": 0.02,
           "max_idle_rounds": 2,           # rounds in a row without a grasp attempt end the run
           "approach_clearance_m": 0.10,
-          "carry_z_m": 0.30,              # TCP height for carrying: clears the box walls with a parcel hanging below
+          "carry_z_m": -0.09,             # TCP height for carrying: clears the box walls with a parcel hanging below
           "release_above_table_m": 0.07,  # TCP height above the table when a parcel is let go on the table
           "release_into_box_m": 0.20,     # TCP height above the table when a parcel is dropped into the box (over
                                           # the rim with the bag hanging below the fingers)
           "box_spot_spacing_m": 0.04,     # drops into the box are spread this much around the model's point
+          # before each grasp the wrist camera looks from above the planned grasp point; the point is moved to the
+          # middle of the parcel along the fingers' closing axis and its depth set from the parcel's top seen there
+          "look_height_m": 0.22,          # TCP height above the table for that look
+          "max_look_correction_m": 0.15,  # a larger shift means the wrong parcel was seen: keep the plan
           "spot_spacing_m": 0.12, "spot_free_radius_m": 0.05, "spot_free_height_m": 0.015,
           # a pinched bag edge leaves 0.5-2 mm between the fingers (2026-10-30); only a fully closed gripper is empty
-          "empty_grasp_width_m": 0.0002}
+          "empty_grasp_width_m": 0.0002,
+          # False: no wrist-camera look before each grasp; the whole program runs at once, blended (2026-11-26)
+          "look_before_grasp": False,   # the operator: no look, one pass (2026-11-26)
+          # destination 'right_floor': let go this far out in y (base frame), past the table's right edge (+0.295
+          # in the room of 2026-11-26), at the parcel's own x: it falls to the floor
+          "right_drop_y_m": 0.37,
+          # 2026-11-26: the box stands at x 0.22-0.55, y 0.10-0.32 (12 cm high): floor drops go behind it, at this
+          # fixed point, let go and carried high (above the table) so the hanging parcel clears the box
+          "right_drop_xy_m": [0.12, 0.42], "right_drop_above_table_m": 0.35, "right_carry_above_table_m": 0.35,
+          # moving the box itself (2026-11-26): pinch one wall's top edge, pads this far below the rim
+          "box_rim_depth_m": 0.03, "box_set_above_table_m": 0.01, "box_carry_above_rim_m": 0.10}
 
 SYSTEM = (
     "You move soft parcels (plastic mailer bags) between the table and a box with a robot arm, as the instruction "
@@ -60,10 +74,16 @@ SYSTEM = (
     "own visible surface. The robot grasps exactly halfway between them, straight down, with the fingers lined "
     "up along the length and pinching the bag there. So mark the true ends of that parcel's long side, such "
     "that their midpoint lies on the same parcel and is not covered by another one.\n"
-    "4. destination: 'box' or 'table'. place_point: for the box, a point in the middle of the box's inside (on "
+    "4. destination: 'box', 'table' or 'right_floor' (off the table's right edge, image right, onto the floor; "
+    "place_point is then ignored: give any point). Each parcel in parcels_to_pick has its own destination (the top-level destination is the main one); the instruction may send different parcels to different places. place_point: for the box, a point in the middle of the box's inside (on "
     "its floor or on parcels already in it), away from its walls: parcels are dropped in there from above the "
     "rim; for the table, a point on the free table with nothing within 15 cm: parcels are set down next to each "
     "other around it.\n"
+    "6. move_box: true only if the instruction says to move the box itself (after the parcels). Then box_wall_ends: "
+    "two points on the TOP EDGE of one box wall (the wall nearest the table's middle, not a wall at the table "
+    "edge), at its two ends; the gripper pinches that wall's top edge in its middle, one finger inside, one "
+    "outside. box_place_point: the free table point where that wall's middle goes. Otherwise move_box false and "
+    "both lists empty.\n"
     "5. done: true only when every parcel the instruction names is at its destination (then parcels_to_pick is "
     "empty).\n"
     "Be brief."
@@ -82,16 +102,21 @@ SCHEMA = {
         "observation": {"type": "string"},
         "parcels_left": {"type": "integer"},
         "done": {"type": "boolean"},
-        "destination": {"type": "string", "enum": ["box", "table"]},
+        "destination": {"type": "string", "enum": ["box", "table", "right_floor"]},
         "parcels_to_pick": {"type": "array", "items": {
             "type": "object",
             "properties": {"id": {"type": "string"}, "description": {"type": "string"},
-                           "ends": {"type": "array", "items": _PT}, "reason": {"type": "string"}},
-            "required": ["id", "description", "ends", "reason"],
+                           "ends": {"type": "array", "items": _PT}, "reason": {"type": "string"},
+                           "destination": {"type": "string", "enum": ["box", "table", "right_floor"]}},
+            "required": ["id", "description", "ends", "reason", "destination"],
             "additionalProperties": False}},
         "place_point": _PT,
+        "move_box": {"type": "boolean"},
+        "box_wall_ends": {"type": "array", "items": _PT},
+        "box_place_point": _PT,
     },
-    "required": ["observation", "parcels_left", "done", "destination", "parcels_to_pick", "place_point"],
+    "required": ["observation", "parcels_left", "done", "destination", "parcels_to_pick", "place_point",
+                 "move_box", "box_wall_ends", "box_place_point"],
     "additionalProperties": False,
 }
 
@@ -203,39 +228,54 @@ class ParcelAgent(OnePassAgent):
                 return self._done(tr, t0, bool(data["done"]), None if data["done"] else
                                   "relation_or_planning_error", "" if data["done"] else "nothing chosen to pick")
             pb = _base_points_image(cam)
-            dest = data["destination"]
+            dest0 = data["destination"]
             uv_place = (data["place_point"][0] / k, data["place_point"][1] / k)
             place = local_surface(pb, uv_place)
             place_xy = place["xyz_m"][:2] if place is not None else pixel_on_table(cam, uv_place, table_z)
-            if place_xy is None:  # the box is clear plastic: its floor may give no depth; the table plane does
+            if place_xy is None and any(p.get("destination", dest0) == "box" for p in data["parcels_to_pick"]):  # the box is clear plastic: its floor may give no depth; the table plane does
                 return self._done(tr, t0, False, "depth_or_transform_error", "place_point is not on the table")
             moves, marks, refused = [], {}, []
             for p in data["parcels_to_pick"][:per_round]:
+                dest = p.get("destination", dest0)
                 step = {"step": len(tr["steps"]), "round": n, "pick": p["id"], "place": dest,
                         "attempts": [], "claimed_success": None,
                         "failure_category": None}
                 tr["steps"].append(step)
                 T_pick, why = self._grasp(pb, p, k, table_z, R_nom)
-                spot = self._spot(pb, place_xy, table_z, used, into_box=dest == "box")
+                if T_pick is not None and self.robot.workspace:  # a flat parcel: grip at the TCP's floor (2026-11-26)
+                    T_pick[2, 3] = max(T_pick[2, 3], self.robot.workspace["z"][0])
+                spot = (np.array(P["right_drop_xy_m"]) if dest == "right_floor" and T_pick is not None
+                        else self._spot(pb, place_xy, table_z, used, into_box=dest == "box"))
                 if T_pick is None or spot is None:
                     step.update(claimed_success=False, failure_category="segmentation_error",
                                 detail=why or f"no free place on the {dest}")
                     refused.append(step["detail"])
                     continue
                 used.append(spot)
-                rel = P["release_into_box_m"] if dest == "box" else P["release_above_table_m"]
+                rel = {"box": P["release_into_box_m"], "right_floor": P["right_drop_above_table_m"]}.get(
+                    dest, P["release_above_table_m"])
                 T_place = make_T(T_pick[:3, :3], [spot[0], spot[1], table_z + rel])
                 if not (self.robot._in_workspace(T_pick) and self.robot._in_workspace(T_place)):
                     step.update(claimed_success=False, failure_category="manipulation_pose_error",
-                                detail="grasp or set-down place outside the workspace")
+                                detail=f"outside the workspace: grasp {T_pick[:3, 3].round(3).tolist()} "
+                                       f"{self.robot._in_workspace(T_pick)}, place {T_place[:3, 3].round(3).tolist()} "
+                                       f"{self.robot._in_workspace(T_place)}")
                     continue
                 step["grasp_xyz"] = T_pick[:3, 3].round(3).tolist()
                 step["place_xyz"] = T_place[:3, 3].round(3).tolist()
                 marks[p["id"]] = list(np.mean([[c / k for c in e] for e in p["ends"][:2]], axis=0))
                 moves.append({"step": step["step"], "pick": T_pick, "place": T_place,
                               "approach_clearance_m": P["approach_clearance_m"],
-                              "transport_clearance_m": P["carry_z_m"] - max(T_pick[2, 3], T_place[2, 3]),
+                              "transport_clearance_m": max(
+                                  (table_z + P["right_carry_above_table_m"]) if dest == "right_floor" else P["carry_z_m"],
+                                  T_place[2, 3]) - max(T_pick[2, 3], T_place[2, 3]),
                               "empty_grasp_width_m": P["empty_grasp_width_m"]})
+            if data.get("move_box") and len(data.get("box_wall_ends") or []) == 2 and len(data.get("box_place_point") or []) == 2:
+                self._cam = cam
+                bm = self._box_move(pb, data, k, table_z, R_nom, tr, n)
+                if isinstance(bm, dict):
+                    moves.append(bm)
+                    marks["box_wall"] = list(np.mean([[c / k for c in e] for e in data["box_wall_ends"][:2]], axis=0))
             rnd["overlay"] = self.rec.save_overlay(cam.rgb, {}, marks, f"grasps_r{n}")
             if not moves:
                 idle += 1
@@ -247,7 +287,12 @@ class ParcelAgent(OnePassAgent):
                 continue
             idle = 0
             t = time.monotonic()
-            events, held, aborted = self._execute(build_program(moves, self.T_home), moves)
+            self.look_height_m, self.max_look_correction_m = P["look_height_m"], P["max_look_correction_m"]
+            self.look_grasp_depth_m = P["grasp_depth_m"]  # a parcel's top seen from above sets the grasp depth
+            if P["look_before_grasp"]:
+                events, held, aborted = self._execute_looking(moves, table_z, tr)
+            else:  # one blended program, as planned from the side camera
+                events, held, aborted = self._execute(build_program(moves, self.T_home), moves)
             tr["timing_s"][f"execution_r{n}"] = time.monotonic() - t
             rnd["events"] = self.rec.write_events(events, f"round{n}")
             for m in moves:
@@ -258,7 +303,7 @@ class ParcelAgent(OnePassAgent):
                     st["failure_category"] = "grasp_failure" if m["step"] in held else "unreachable_or_collision"
             got = [tr["steps"][m["step"]]["pick"] for m in moves if held.get(m["step"])]
             missed = [tr["steps"][m["step"]]["pick"] for m in moves if not held.get(m["step"])]
-            last = (f"carried to the {dest}: {got or 'none'}; the gripper closed on nothing for: {missed or 'none'}"
+            last = (f"carried to {dest0}/per-parcel: {got or 'none'}; the gripper closed on nothing for: {missed or 'none'}"
                     + (f"; not attempted: {'; '.join(refused)}" if refused else "")
                     + (f"; stopped: {aborted}" if aborted else "") + ". Parcels may have shifted.")
             if self.robot.fault:
@@ -276,6 +321,11 @@ class ParcelAgent(OnePassAgent):
             return None, f"{p['id']}: needs two ends"
         uv = [(e[0] / k, e[1] / k) for e in ends]
         a, b = (local_surface(pb, x, radius_m=0.01) for x in uv)
+        for f in (0.1, 0.2, 0.3):  # an end at the image edge / on a dark fold has no depth: pull both ends inwards
+            if a is not None and b is not None:
+                break
+            m = np.mean(uv, axis=0)
+            a, b = (local_surface(pb, tuple(np.asarray(x) + f * (m - np.asarray(x))), radius_m=0.01) for x in uv)
         if a is None or b is None:
             return None, f"{p['id']}: no valid depth at an end"
         align = b["xyz_m"][:2] - a["xyz_m"][:2]
@@ -287,6 +337,50 @@ class ParcelAgent(OnePassAgent):
             surface = (a["xyz_m"] + b["xyz_m"]) / 2  # the middle pixel shows something far away: use the ends
         return grasp_pose(surface, align, table_z, R_nom, self.params["grasp_depth_m"],
                           self.cfg.perception.finger_table_clearance_m), ""
+
+    def _box_move(self, pb, data, k, table_z, R_nom, tr, n):
+        """Pick the box by one wall's top edge (marked by the model) and set it down at box_place_point."""
+        P = self.params
+        step = {"step": len(tr["steps"]), "round": n, "pick": "box", "place": "table_right", "attempts": [],
+                "claimed_success": None, "failure_category": None}
+        tr["steps"].append(step)
+        T_pick, why = self._grasp(pb, {"id": "box_wall", "ends": data["box_wall_ends"]}, k, table_z, R_nom)
+        if T_pick is None:
+            step.update(claimed_success=False, failure_category="segmentation_error", detail=why)
+            return None
+        pts = pb.reshape(-1, 3)
+        pts = pts[np.isfinite(pts).all(1)]
+        near = pts[np.linalg.norm(pts[:, :2] - T_pick[:2, 3], axis=1) < 0.03]
+        if len(near) < 20:
+            step.update(claimed_success=False, failure_category="segmentation_error", detail="no depth at the wall")
+            return None
+        rim_z = float(np.percentile(near[:, 2], 97))
+        T_pick[2, 3] = rim_z - P["box_rim_depth_m"]
+        uvp = (data["box_place_point"][0] / k, data["box_place_point"][1] / k)
+        xy = None
+        loc = local_surface(pb, uvp)
+        if loc is not None:
+            xy = loc["xyz_m"][:2]
+        else:
+            xy = pixel_on_table(self._cam, uvp, table_z)
+        if xy is None:
+            step.update(claimed_success=False, failure_category="segmentation_error", detail="box_place_point: no depth")
+            return None
+        hang = T_pick[2, 3] - table_z  # the box's bottom is this far below the TCP's grip height above the table
+        T_place = make_T(T_pick[:3, :3], [xy[0], xy[1], table_z + hang + P["box_set_above_table_m"]])
+        if not (self.robot._in_workspace(T_pick) and self.robot._in_workspace(T_place)):
+            step.update(claimed_success=False, failure_category="manipulation_pose_error",
+                        detail=f"box outside the workspace: grasp {T_pick[:3, 3].round(3).tolist()}, "
+                               f"place {T_place[:3, 3].round(3).tolist()}")
+            return None
+        step["grasp_xyz"] = T_pick[:3, 3].round(3).tolist()
+        step["place_xyz"] = T_place[:3, 3].round(3).tolist()
+        step["rim_z"] = round(rim_z, 3)
+        carry = rim_z + P["box_carry_above_rim_m"] + (rim_z - table_z)
+        return {"step": step["step"], "pick": T_pick, "place": T_place,
+                "approach_clearance_m": P["approach_clearance_m"],
+                "transport_clearance_m": max(carry - max(T_pick[2, 3], T_place[2, 3]), 0.0),
+                "empty_grasp_width_m": P["empty_grasp_width_m"]}
 
     def _spot(self, pb, centre_xy, table_z, used, into_box: bool = False) -> Optional[np.ndarray]:
         P = self.params

@@ -1,0 +1,37 @@
+# Topstar (拓斯达) TM004-850-X5 (seven joints, X5 controller / TRI100 cabinet) with a DH-Robotics two-finger gripper
+# on the controller's RS-485 port. The method-facing backend is the same XArmBackend as on the UFACTORY 850: the
+# X5 is driven through spar.backends.x5_xarm (selected by `real.x5:` in the cell config), hence `backend: xarm`.
+# Geometry from the controller's own forward kinematics (2026-10-08): world origin on the J2 (shoulder) axis,
+# shoulder -> elbow 385 mm, elbow -> J6 axis 375 mm, J6 axis -> flange 90 mm. The table under the base is at
+# z = -0.245 (the arm stands on a ~1 cm plate).
+name: tm004_850_x5_dh_gripper
+backend: xarm
+base_frame: base
+tcp_definition: fingertip ends of the DH gripper, 170 mm from the flange along the tool axis (measured 2026-11-25); the fingers close along the flange's y axis; controller TCP offset is zero (commanded in the flange frame)
+gripper_max_width_m: 0.11       # between the pads, open (read from the camera image)
+workspace_bounds_m:             # TCP in the base frame (origin on the shoulder axis)
+  x: [0.12, 0.65]               # in front of the base; the table goes on beyond 0.7 (camera, 2026-11-25 19:48); reach.max_wrist_distance_m limits the far corners
+  y: [-0.30, 0.42]               # table edges at -0.325 and +0.29 (camera, 2026-11-25 19:48); up to 0.42 to drop parcels off the right one
+  z: [-0.240, 0.50]             # the TCP stays 1.7 cm above the table (z -0.245; the agent keeps 1.6 cm finger clearance)
+gripper_occupancy:              # from the gripper's measured boxes (flange frame, 2026-11-25), a cm rough
+  hand_half_length_along_closing_m: 0.085   # linkages, along flange y
+  hand_half_width_m: 0.045                  # body, along flange x
+  hand_bottom_above_tcp_m: 0.035            # linkages start 3.5 cm above the pad ends
+  hand_top_above_tcp_m: 0.200               # flange (17 cm) + the wrist
+  hand_top_clearance_margin_m: 0.008
+  finger_half_width_m: 0.0175               # pads 3.5 cm wide (flange x)
+  finger_thickness_m: 0.025                 # pads 2.5 cm thick (along closing)
+  finger_bottom_below_tcp_m: 0.002
+  occlusion_margin_m: 0.01
+  collision_point_threshold: 8
+# Standard downward tool orientation: tool z down, finger closing axis = flange y, yaw 180 deg: at J7 = 0 the X5's
+# flange yaw is J1 + 180 (home: abc (-179, -5, -180)), so this keeps J7 near 0 and J3 at 0. With the UF850's
+# [1, 0, 0, 0] every grasp came out turned 180 deg about the tool axis, and the controller's inverse kinematics only
+# reached it with a twisted upper arm (J3 75-175 deg, 2026-11-25).
+nominal_tool_quat_xyzw: [0.0, 1.0, 0.0, 0.0]
+# Wrist centre (J6 axis) to TCP = 90 mm + 170 mm. Stretched: 385 + 375 = 760 mm from the shoulder; 0.68 m keeps the
+# elbow bent (same ratio as the UF850 setup).
+reach:
+  shoulder_xyz_m: [0.0, 0.0, 0.0]
+  tool_length_m: 0.260
+  max_wrist_distance_m: 0.68

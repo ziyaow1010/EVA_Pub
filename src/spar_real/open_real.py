@@ -22,6 +22,7 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
 """
 from __future__ import annotations
 
+import logging
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -38,6 +39,8 @@ from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
 from spar.skills.base import Execution
 from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
+
+log = logging.getLogger("spar_real.open")
 
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
@@ -135,7 +138,13 @@ class RealOpenAgent(OpenAgent):
         ex = Execution(b, P)
         closed, log, aborted = start_closed, [], ""
         holding = False
+        looks = self._grasp_columns(wps, start_closed) if "wrist" in b.mounts else {}
         for i, w in enumerate(wps):
+            if i in looks and not aborted and not b.fault and b._motion_enabled:
+                entry = self._wrist_look(b, wps, *looks[i], ex)
+                log.append(entry)
+                if b.fault:
+                    aborted = f"aborted: {b.fault}"
             if aborted or b.budget_exhausted():
                 log.append({"name": w.name, "skipped": aborted or b.fault or "step budget exhausted"})
                 continue
@@ -214,3 +223,65 @@ class RealOpenAgent(OpenAgent):
             ex.event("home", "phase_end", reached=joint_home(b, self.q_home, HOME_JOINT_SPEED_RAD_S,
                                                             HOME_JOINT_ACC_RAD_S2) == 0)
         return log, ex, closed
+
+    # ------------------------------------------------------------------------------- wrist look before a grasp
+    LOOK_ABOVE_GRASP_M = 0.20    # TCP height of the look above the grasp waypoint
+    MAX_LOOK_CORRECTION_M = 0.15
+
+    @staticmethod
+    def _grasp_columns(wps: List[Waypoint], start_closed: bool) -> Dict[int, Tuple[int, List[int]]]:
+        """{index where the descent to a grasp starts: (index of the grasp, indices moved with it)}. The grasp is
+        the waypoint that closes the gripper; moved with it are the waypoints straight above it (within 3 cm
+        horizontally) just before it and after it, up to the next gripper change."""
+        out, closed = {}, start_closed
+        for g, w in enumerate(wps):
+            want = w.gripper_after_arrival == "closed"
+            if want and not closed:
+                xy = np.asarray(w.position_m[:2])
+                col, i = [g], g - 1
+                while i >= 0 and np.linalg.norm(np.asarray(wps[i].position_m[:2]) - xy) < 0.03 \
+                        and wps[i].gripper_after_arrival != "closed":
+                    col.insert(0, i)
+                    i -= 1
+                j = g + 1
+                while j < len(wps) and np.linalg.norm(np.asarray(wps[j].position_m[:2]) - xy) < 0.03 \
+                        and wps[j].gripper_after_arrival == "closed":
+                    col.append(j)
+                    j += 1
+                out[col[0]] = (g, col)
+            closed = want
+        return out
+
+    def _wrist_look(self, b, wps: List[Waypoint], g: int, col: List[int], ex) -> Dict[str, Any]:
+        """Look at the grasp of wps[g] with the wrist camera from above it and move the waypoints `col` by the
+        correction (horizontally: the program's heights stay)."""
+        from spar_real.onepass import wrist_correction, wrist_look_pose
+        Tg = make_T(wps[g].R, wps[g].position_m)
+        T = wrist_look_pose(b, Tg, Tg[2, 3] + self.LOOK_ABOVE_GRASP_M)
+        entry: Dict[str, Any] = {"name": f"wrist look before {wps[g].name}"}
+        if not b._in_workspace(T) or not b._allowed("move", T):
+            entry.update(corrected=False, why="look pose refused (workspace)")
+            return entry
+        x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
+        ex.event(entry["name"], "phase_start", target=T[:3, 3].tolist(), blended=False)
+        code = b.arm.set_position(x, y, z, roll, pitch, yaw, speed=b.P.linear_speed_mm_s, mvacc=b.P.linear_acc_mm_s2,
+                                  is_radian=True, wait=True, timeout=60.0, motion_type=b.P.motion_type)
+        if code != 0:
+            b._moved_at = time.monotonic()
+            b._after_failed_command(entry["name"], code)
+            entry.update(corrected=False, why=f"look pose not reached (code {code})")
+            return entry
+        settle(b, T)
+        b._moved_at = time.monotonic()
+        Tn, rec = wrist_correction(b, Tg, None, self.MAX_LOOK_CORRECTION_M)
+        entry.update(rec)
+        if Tn is not None:
+            d = Tn[:3, 3] - Tg[:3, 3]
+            d[2] = 0.0
+            for i in col:
+                wps[i].position_m = (np.asarray(wps[i].position_m, float) + d).tolist()
+            entry["moved_waypoints"] = [wps[i].name for i in col]
+        ex.event(entry["name"], "phase_end", reached=True, corrected=bool(Tn is not None))
+        log.info("wrist look before %s: %s", wps[g].name, rec)
+        return entry
+

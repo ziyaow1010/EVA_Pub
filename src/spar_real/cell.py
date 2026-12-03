@@ -11,6 +11,8 @@ construction of the method-facing backend from both.
                 prior_xyz_m: [...], prior_rpy_rad: [...]}   # nominal pose on the flange; starts the calibration
       calibration_file: calibration/uf850.yaml
       home: {joints_rad: [...], ...}           # optional: the start pose of a round of experiments
+      x5: {...}                                # optional: a Topstar X5 arm instead of a UFACTORY one
+                                               # (spar.backends.x5_xarm.X5Settings; docs/setup/real_topstar_x5.md)
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from spar.config import ConfigError, SparConfig, resolve_path
 from spar.geometry import make_T
 
 _CAMERA_KEYS = {"serial", "mount", "width", "height", "fps", "depth_width", "depth_height", "downsample", "frames",
-                "min_depth_m", "max_depth_m", "prior_xyz_m", "prior_rpy_rad"}
+                "min_depth_m", "max_depth_m", "prior_xyz_m", "prior_rpy_rad", "depth_exposure_us"}
 _DRIVER_KEYS = _CAMERA_KEYS - {"serial", "mount", "prior_xyz_m", "prior_rpy_rad"}
 MAX_DEPTH_BIAS_M = 0.02  # a larger measured bias means a bad calibration, not a sensor offset
 
@@ -39,7 +41,7 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
     r = cfg.real
     if not r:
         raise ConfigError("this config has no `real:` section (arm, cameras, calibration_file)")
-    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home"})
+    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home", "x5"})
     if unknown:
         raise ConfigError(f"real: unknown keys {unknown}")
     arm = dict(r.get("arm") or {})
@@ -56,7 +58,15 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
         unknown = sorted(set(c) - _CAMERA_KEYS)
         if unknown or "serial" not in c or c.get("mount") not in ("base", "flange"):
             raise ConfigError(f"real.cameras.{name}: needs serial and mount (base|flange); unknown keys {unknown}")
-    return {"arm": arm, "cameras": cams, "calibration_file": r.get("calibration_file"), "home": r.get("home")}
+    x5 = r.get("x5")
+    if x5 is not None:
+        from spar.backends.x5_xarm import X5Settings
+        fields = {f.name for f in dataclasses.fields(X5Settings)}
+        unknown = sorted(set(x5) - fields)
+        if unknown:
+            raise ConfigError(f"real.x5: unknown keys {unknown}; allowed: {sorted(fields)}")
+    return {"arm": arm, "cameras": cams, "calibration_file": r.get("calibration_file"), "home": r.get("home"),
+            "x5": x5}
 
 
 def arm_params(cfg: SparConfig) -> XArmParams:
@@ -65,6 +75,16 @@ def arm_params(cfg: SparConfig) -> XArmParams:
 
 
 def connect_arm(cfg: SparConfig):
+    """The arm's SDK handle: UFACTORY's XArmAPI, or the Topstar X5 behind the same interface when the cell config
+    has a `real.x5:` section (spar.backends.x5_xarm)."""
+    real = real_section(cfg)
+    if real["x5"] is not None:
+        from spar.backends.x5_xarm import X5Settings, X5XArmAPI
+        try:
+            return X5XArmAPI.connect(real["arm"]["ip"], X5Settings(**real["x5"]))
+        except ImportError as e:
+            raise RuntimeError("the Topstar SDK (xapi) is not installed; install its wheel "
+                               "(xapi-3.3.8-cp310-cp310-linux_aarch64.whl, Python 3.10)") from e
     from xarm.wrapper import XArmAPI
     arm = XArmAPI(real_section(cfg)["arm"]["ip"], is_radian=True)
     if not arm.connected:

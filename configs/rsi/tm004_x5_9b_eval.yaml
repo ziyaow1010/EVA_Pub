@@ -1,0 +1,48 @@
+# Topstar TM004-850-X5 cell: a copy of the UFACTORY 850 RSI experiment of the same name with the tm004_x5_* configs.
+# A plain test of the local Qwen3.5-9B in the cell's pick-and-place agent (RealSense depth grounding), nothing
+# learned: every task a few times, in one round, on the same web page as the RSI runs. docs/setup/thor.md
+#   export SPAR_VLM_URL=http://127.0.0.1:8301/v1       # the 9B server (on the Jetson itself, or an SSH tunnel)
+#   spar-rsi web --exp configs/rsi/tm004_x5_9b_eval.yaml --fake      # try the page: no robot, no model
+#   spar-rsi web --exp configs/rsi/tm004_x5_9b_eval.yaml --dry-run   # plans only, nothing moves (separate results)
+#   spar-rsi web --exp configs/rsi/tm004_x5_9b_eval.yaml             # open http://127.0.0.1:8765/, start round 0
+#   spar-rsi report --exp configs/rsi/tm004_x5_9b_eval.yaml
+name: tm004_x5_9b_eval_v1
+out_dir: outputs/rsi/tm004_x5_9b_eval_v1
+rounds: 1
+trials_per_task: 2     # 8 tasks x 2 = 16 episodes, about 40-60 min; raise for a tighter success rate
+review_before_update: true   # the round check page at the end: correct the judge's verdicts there
+# The judge (Opus through the Claude Code CLI) decides each episode from the cameras; the person corrects it on the
+# page. Without Claude Code on this host: label: human (the person decides every episode) and delete `judge`.
+label: judge
+seed: 0
+judge:
+  config: configs/experiments/tm004_x5_claude_code.yaml
+  planner: {cli_path: claude, effort: medium}
+record: {fps: 5, width: 640}
+
+# Replace with the objects on the table (same list as configs/rsi/tm004_x5_rsi.yaml; the split does not matter here).
+tasks:
+  - {id: carrot_bowl,   split: evolve, instruction: "put the carrot in the blue bowl",
+     setup: "carrot and blue bowl apart on the table, a second bowl as a distractor"}
+  - {id: corn_bowl,     split: evolve, instruction: "put the corn in the bowl",
+     setup: "corn and one bowl"}
+  - {id: green_cube,    split: evolve, instruction: "put the green cube into the plastic cup",
+     setup: "red, green and blue cubes, the plastic cup"}
+  - {id: chili_plate,   split: evolve, instruction: "put the chili on the plate",
+     setup: "chili and a plate, the carrot as a distractor"}
+  - {id: cups_bowls,    split: evolve, instruction: "put each cup into the bowl of the matching color",
+     setup: "three cups and three bowls of matching colors, mixed"}
+  - {id: two_veg,       split: evolve, instruction: "put the carrot and the corn in the bowl",
+     setup: "carrot, corn and one bowl"}
+  - {id: red_cube,      split: evolve, instruction: "put the red cube into the plastic cup",
+     setup: "red, green and blue cubes, the plastic cup"}
+  - {id: cabbage_bowl,  split: evolve, instruction: "put the cabbage in the bowl that is closest to it",
+     setup: "cabbage and two bowls at different distances"}
+
+arms:
+  - {id: 9b, method: none, config: configs/experiments/tm004_x5_pickplace_qwen35_9b.yaml}
+  # For comparison on the same set-ups (each adds one episode per task per trial):
+  # - {id: 4b, method: none, config: configs/experiments/tm004_x5_pickplace_qwen35_4b.yaml,
+  #    planner: {base_url: "${QWEN4B_URL}"}}     # the 4B served next to the 9B, e.g. on port 8303
+  # - {id: opus, method: none, config: configs/experiments/tm004_x5_claude_code.yaml, planner: {cli_path: claude}}
+  # - {id: 9b_open, method: none, config: configs/experiments/tm004_x5_open_qwen35_9b.yaml}   # the stage-by-stage agent
