@@ -157,7 +157,7 @@ def serve(run: Path) -> int:
         gate.info = {"instruction": req["instruction"], "mode": mode, "speed": speed,
                      "calibration": f"{cal['calibration_id']}（{str(cal.get('created', ''))[:10]}）"}
         rec = run_instruction(cfg, req["instruction"], out_root=str(run), plan_gate=gate, one_pass=req["one_pass"],
-                              skill=req["skill"])
+                              skill=req["skill"], fast_planner=req["planner"] == "fast")
         text = summarize(rec)
         code = (REFUSED if rec.get("failure_category") == "not_approved" else
                 FAILED if rec.get("claimed_success") is False or rec.get("backend_fault") else OK)
@@ -246,7 +246,8 @@ def cmd_plan(a) -> int:
     run.mkdir(parents=True)
     write_json(run / "request.json", {
         "config": str(Path(a.config).resolve()), "instruction": a.instruction, "skill": a.skill,
-        "one_pass": a.one_pass, "speed": a.speed, "calibration": a.calibration, "timeout_s": a.timeout})
+        "one_pass": a.one_pass, "speed": a.speed, "calibration": a.calibration, "timeout_s": a.timeout,
+        "planner": a.planner})
     write_json(out / "current.json", {"run": run.name})
     with open(run / "log.txt", "w") as f:  # its own session: it must outlive this command, and end in its own time
         proc = subprocess.Popen([*SERVE, str(run)], stdin=subprocess.DEVNULL,
@@ -400,6 +401,10 @@ def main(argv=None) -> int:
     p.add_argument("--one-pass", action="store_true", help="only with --skill parcels")
     p.add_argument("--speed", type=int, default=None, help="cap the X5's speed and acceleration, percent")
     p.add_argument("--calibration", default=None, help="calibration file instead of the cell config's")
+    p.add_argument("--planner", choices=["clean", "fast"], default="clean",
+                   help="clean: SPAR main's CLI planner (the model reads the image with a tool); fast: the real cell's "
+                        "inline one, quicker. On the same 60 LIBERO-PRO scenes the inline transport scored lower "
+                        "(39 and 44 against 51: main c95f273); not compared on a real cell")
     p.add_argument("--max-calibration-days", type=float, default=None, help="refuse an older calibration file")
     p.add_argument("--timeout", type=float, default=180.0, help="how long the plan waits for approval, s")
     p.add_argument("instruction")

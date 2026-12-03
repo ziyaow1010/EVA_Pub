@@ -195,3 +195,19 @@ def test_an_old_calibration_is_refused(cell):
     code, out = c.plan("--max-calibration-days", "3")
     assert code == 2 and "重新标定" in out and not (c.out / "current.json").exists()
     assert c.plan("--max-calibration-days", "8")[0] == 0
+
+
+def test_the_text_of_a_parcel_plan_is_one_line_per_parcel():
+    import numpy as np
+    from fakes import FakeArm, FakeCamera
+
+    from spar.backends.xarm import CameraMount, XArmBackend, XArmParams
+    from spar_real.approval import describe_moves, plan_text
+    from spar_real.onepass import build_program
+    from test_onepass import T, moves
+    b = XArmBackend(FakeArm(), {"side": CameraMount(FakeCamera(), "base", np.eye(4))},
+                    XArmParams(tcp_in_flange_m=[0, 0, 0.172]), {"x": [0, 1], "y": [-1, 1], "z": [-0.1, 1]})
+    p = describe_moves(b, build_program(moves(3), T(0.33, 0.1, 0.37)), "parcels", targets=["p1 -> box"])
+    text = plan_text({"id": "r-1", **p})
+    assert text.count("抓 (") == 3 and "抓 (40.0, 10.0, 1.0)" in text and "放 (30.0, 40.0, 9.0)" in text
+    assert p["grasps"] == 3 and len(text.splitlines()) < 12

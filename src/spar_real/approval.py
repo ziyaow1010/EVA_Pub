@@ -83,7 +83,7 @@ def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
     """The plan of a waypoint program. Joint turns are between the controller's inverse-kinematics solutions of
     consecutive waypoints, all solved from the current posture: an estimate (nothing moves for it)."""
     q_prev: Optional[np.ndarray] = joints_deg(b)
-    steps, warnings = [], []
+    steps, warnings, no_ik = [], [], []
     for name, T, gripper in items:
         s: Dict[str, Any] = {"name": name}
         if T is not None:
@@ -94,7 +94,7 @@ def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
                                                    return_is_radian=True)
             if code != 0 or q is None:
                 s["no_ik"] = True
-                warnings.append(f"{name}: 从当前姿态求不出逆解，可能到不了")
+                no_ik.append(name)
                 q_prev = None
             else:
                 q = np.degrees(np.asarray(q, float))
@@ -105,6 +105,8 @@ def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
         if gripper:
             s["gripper"] = gripper
         steps.append(s)
+    if no_ik:
+        warnings.append(f"{len(no_ik)} 个路径点从当前姿态求不出逆解，可能到不了：{'、'.join(no_ik)}")
     zs = [s["xyz_cm"][2] for s in steps if "xyz_cm" in s]
     turns = [s["max_joint_turn_deg"] for s in steps if "max_joint_turn_deg" in s]
     return {"kind": kind, "steps": steps, "warnings": warnings, "lowest_z_cm": min(zs) if zs else None,
@@ -136,16 +138,39 @@ def plan_text(p: Dict[str, Any]) -> str:
     if p.get("targets"):
         out += ["目标："] + [f"  - {t}" for t in p["targets"]]
     out.append("步骤（TCP，基座坐标 cm）：")
+    if p["kind"] != "open":
+        return "\n".join(out + _moves_text(p) + _tail_text(p))
     for i, s in enumerate(p["steps"], 1):
         xyz = "" if "xyz_cm" not in s else "({:6.1f}, {:6.1f}, {:6.1f})".format(*s["xyz_cm"])
         turn = f"关节最多转 {s['max_joint_turn_deg']:.0f}°" if "max_joint_turn_deg" in s else ""
         out.append(f"  {i:2d} {s['name']:<24} {xyz} {_GRIP.get(s.get('gripper'), '')} {turn}".rstrip())
+    return "\n".join(out + _tail_text(p))
+
+
+def _moves_text(p: Dict[str, Any]) -> List[str]:
+    """One line per pick-and-place of a `build_program` program (its nine steps are named "<k>. above" ...)."""
+    moves: Dict[str, Dict[str, Any]] = {}
+    for s in p["steps"]:
+        k, dot, name = s["name"].partition(". ")
+        if dot:
+            moves.setdefault(k, {})[name] = s
+    xyz = lambda m, n: "({:.1f}, {:.1f}, {:.1f})".format(*m[n]["xyz_cm"])  # noqa: E731
+    out = ["   先张开夹爪"]
+    for k, m in moves.items():
+        turns = [s["max_joint_turn_deg"] for s in m.values() if "max_joint_turn_deg" in s]
+        out.append(f"  {k}. 抓 {xyz(m, 'grasp')} → 抬到 z {m['carry']['xyz_cm'][2]:.1f} → 放 {xyz(m, 'lower')}"
+                   + (f"  关节最多转 {max(turns):.0f}°" if turns else ""))
+    return out + ["   最后关节运动回起点"]
+
+
+def _tail_text(p: Dict[str, Any]) -> List[str]:
+    out = []
     out.append(f"合计：{len(p['steps'])} 步，抓取 {p['grasps']} 次，最低点 z = {p['lowest_z_cm']} cm，"
                f"单步关节转角最大约 {p['largest_joint_turn_deg']}°（从当前姿态估算）")
     out += [f"注意：{w}" for w in p["warnings"]]
     if p.get("overlay"):
         out.append(f"标注图：{p['overlay']}")
-    return "\n".join(out)
+    return out
 
 
 class PlanGate:
