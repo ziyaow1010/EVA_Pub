@@ -32,11 +32,13 @@ import numpy as np
 
 import spar.open.agent as open_agent
 import spar.open.knowledge as open_knowledge
+from spar.agent.core import _px
 from spar.backends.xarm import T_to_pose_mm
 from spar.geometry import invert_T, make_T
 from spar.open import OpenAgent
 from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
 from spar.skills.base import Execution
+from spar_real.approval import describe, has_gate, request_approval
 from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
 
@@ -126,7 +128,9 @@ class RealOpenAgent(OpenAgent):
             tr["one_pass_ended"] = True
             return {"task_done": True, "status": "ok", "assessment": "one pass: ran once, not checked",
                     "measure": [], "waypoints": []}, None
-        return super()._plan_round(instruction, obs, view, prev, rnd, tr)
+        step, program = super()._plan_round(instruction, obs, view, prev, rnd, tr)
+        self._planned = (obs, step, rnd)  # what the approval of this program shows (spar_real.approval)
+        return step, program
 
     # ----------------------------------------------------------------------------------------------- execution
     def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,
@@ -139,6 +143,8 @@ class RealOpenAgent(OpenAgent):
         closed, log, aborted = start_closed, [], ""
         holding = False
         looks = self._grasp_columns(wps, start_closed) if "wrist" in b.mounts else {}
+        if has_gate(b):
+            request_approval(b, self._plan_to_approve(b, wps, looks, start_closed))
         for i, w in enumerate(wps):
             if i in looks and not aborted and not b.fault and b._motion_enabled:
                 entry = self._wrist_look(b, wps, *looks[i], ex)
@@ -223,6 +229,35 @@ class RealOpenAgent(OpenAgent):
             ex.event("home", "phase_end", reached=joint_home(b, self.q_home, HOME_JOINT_SPEED_RAD_S,
                                                             HOME_JOINT_ACC_RAD_S2) == 0)
         return log, ex, closed
+
+    def _plan_to_approve(self, b, wps: List[Waypoint], looks, start_closed: bool) -> Dict[str, Any]:
+        """The program as `spar_real.approval` shows it: the looks, the waypoints, the gripper changes, home."""
+        from spar_real.onepass import wrist_look_pose
+        items, closed = [], start_closed
+        for i, w in enumerate(wps):
+            T = make_T(w.R, w.position_m)
+            if i in looks:
+                g = wps[looks[i][0]]
+                Tg = make_T(g.R, g.position_m)
+                items.append((f"腕部相机看 {g.name}", wrist_look_pose(b, Tg, Tg[2, 3] + self.LOOK_ABOVE_GRASP_M), None))
+            want = w.gripper_after_arrival == "closed"
+            items.append((w.name, T, None if want == closed else "close" if want else "open"))
+            closed = want
+        items.append(("home（关节运动回起点）", getattr(self, "T_home", None), None))
+        obs, step, rnd = getattr(self, "_planned", (None, None, None))
+        extra: Dict[str, Any] = {}
+        if step is not None:
+            extra["says"] = step.get("strategy") or step.get("assessment")
+        if obs is not None:
+            cam = obs.cameras["side"]
+            marks = {w.name: _px(cam, w.position_m) for w in wps}
+            name = self.rec.save_overlay(cam.rgb, {}, marks, f"plan_r{rnd['round']}")
+            extra["overlay"] = str(self.rec.dir / name) if name else None
+        plan = describe(b, "open", items, **extra)
+        if looks:
+            plan["warnings"].append(f"抓取前腕部相机会再看一次，抓取点最多水平移动 "
+                                    f"{100 * self.MAX_LOOK_CORRECTION_M:.0f} cm")
+        return plan
 
     # ------------------------------------------------------------------------------- wrist look before a grasp
     LOOK_ABOVE_GRASP_M = 0.20    # TCP height of the look above the grasp waypoint

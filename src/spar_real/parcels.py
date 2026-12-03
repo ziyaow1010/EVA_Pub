@@ -29,6 +29,7 @@ from spar.open.measure import _base_points_image
 from spar.perception.scene import estimate_table_z
 from spar.planning.vlm import encode_png_b64
 from spar.types import to_jsonable
+from spar_real.approval import describe_moves, has_gate, request_approval
 from spar_real.onepass import OnePassAgent, _at_z, build_program
 
 PARAMS = {"max_rounds": 6, "max_per_round": 4,
@@ -199,7 +200,8 @@ class ParcelAgent(OnePassAgent):
         used: List[np.ndarray] = []  # set-down places taken so far
         idle = 0
         last: Optional[str] = None
-        rounds = P["max_rounds"] if self.robot._motion_enabled and not self.one_pass else 1  # a dry run plans one
+        may_move = self.robot._motion_enabled or has_gate(self.robot)  # with a plan gate: enabled once approved
+        rounds = P["max_rounds"] if may_move and not self.one_pass else 1  # a dry run plans one
         per_round = 99 if self.one_pass else P["max_per_round"]
         self.act_on_checks = not self.one_pass
         for n in range(rounds):
@@ -286,6 +288,19 @@ class ParcelAgent(OnePassAgent):
                                       f"{idle} rounds without a graspable parcel: {last}")
                 continue
             idle = 0
+            if has_gate(self.robot):
+                what = {p["id"]: p["description"] for p in data["parcels_to_pick"]}
+                names = [tr["steps"][m["step"]] for m in moves]
+                plan = describe_moves(
+                    self.robot, build_program(moves, self.T_home), "parcels", says=data["observation"],
+                    targets=[f"{s['pick']} {what.get(s['pick'], '')} -> {s['place']}" for s in names],
+                    overlay=str(self.rec.dir / rnd["overlay"]) if rnd["overlay"] else None)
+                plan["warnings"] += [f"不抓：{s['pick']}（{s['detail']}）" for s in tr["steps"]
+                                     if s["round"] == n and s.get("detail")]
+                if P["look_before_grasp"]:
+                    plan["warnings"].append(f"抓取前腕部相机会再看一次，抓取点最多移动 "
+                                            f"{100 * P['max_look_correction_m']:.0f} cm")
+                request_approval(self.robot, plan)
             t = time.monotonic()
             self.look_height_m, self.max_look_correction_m = P["look_height_m"], P["max_look_correction_m"]
             self.look_grasp_depth_m = P["grasp_depth_m"]  # a parcel's top seen from above sets the grasp depth

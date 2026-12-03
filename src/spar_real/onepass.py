@@ -28,6 +28,7 @@ from spar.skills import ContractError
 from spar.types import (ErrorCode, ExecutionResult, ExecutionStatus, GeometryType, GroundingRequest,
                         GroundingStatus, SkillRequirements, to_jsonable)
 from spar.verification import verify_pick_place
+from spar_real.approval import describe_moves, has_gate, request_approval
 
 BLEND_RADIUS_M = 0.02
 SETTLE_TIMEOUT_S = 5.0
@@ -189,6 +190,10 @@ class OnePassAgent(SparAgent):
         tr["program"] = [{"kind": p[0], "name": p[1], "step": moves[p[2]]["step"] if p[2] < len(moves) else None,
                           **({"xyz": p[3][:3, 3].round(4).tolist(), "stop": p[4]} if p[0] == "move" else
                              {"close": p[3]})} for p in prog]
+        if has_gate(self.robot):
+            request_approval(self.robot, describe_moves(
+                self.robot, prog, "one_pass", targets=[f"{steps[m['step']]['pick']} -> {steps[m['step']]['place']}"
+                                                       for m in moves]))
         t = time.monotonic()
         events, held, aborted = self._execute_looking(moves, estimate_table_z(obs), tr)
         tr["timing_s"]["execution"] = time.monotonic() - t

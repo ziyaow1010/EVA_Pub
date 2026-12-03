@@ -13,10 +13,12 @@ from spar.geometry import apply_T, invert_T, project
 from spar.perception.scene import estimate_table_z
 from spar.planning import make_planner
 from spar.trace import EpisodeRecorder, code_version
+from spar_real.approval import PlanNotApproved
 from spar_real.cell import build_backend, side_view_dir_xy
 from spar_real.planner import FastClaudeCodePlanner
 
 log = logging.getLogger("spar_real")
+APPROVED_LOOK_SHIFT_M = 0.05
 
 
 def operator_gate(mode: str, ask: Callable[[str], bool]) -> Optional[Callable]:
@@ -58,17 +60,23 @@ def prepare(cfg: SparConfig, dry_run: bool):
 
 def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/real", dry_run: bool = False,
                     gate: str = "first", ask: Optional[Callable[[str], bool]] = None,
-                    fast_planner: bool = True, one_pass: bool = False, skill: Optional[str] = None) -> Dict[str, Any]:
+                    fast_planner: bool = True, one_pass: bool = False, skill: Optional[str] = None,
+                    plan_gate=None) -> Dict[str, Any]:
     """Execute one instruction on the real robot (or, with dry_run, everything except the motion).
 
     Returns the episode record (also written to <out_root>/<timestamp>/episode.json). There is no evaluator:
     `claimed_success` is the agent's own verdict from its cameras.
+
+    plan_gate: a `spar_real.approval.PlanGate`. Motion then stays disabled until a plan has been approved (the arm is
+    not even enabled before), every program is shown before it runs, and `gate` is not used.
     """
     backend, cal = prepare(cfg, dry_run)
     ep_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + ("_dry" if dry_run else "")
     recorder = EpisodeRecorder(os.path.join(out_root, ep_id))
     try:
-        if not dry_run:
+        if plan_gate is not None:
+            backend.plan_gate = plan_gate
+        elif not dry_run:
             backend.motion_gate = operator_gate(gate, ask or (lambda q: True))
             backend.enable_motion()
         planner = real_planner(cfg.agent.planner, fast_planner)
@@ -85,9 +93,16 @@ def run_instruction(cfg: SparConfig, instruction: str, out_root: str = "outputs/
             agent = RealOpenAgent(cfg, backend, planner, recorder=recorder)
         else:
             agent = SparAgent(cfg, backend, planner=planner, recorder=recorder)
+        if plan_gate is not None:  # a wrist look may not move an approved grasp further than this
+            agent.MAX_LOOK_CORRECTION_M = agent.max_look_correction_m = APPROVED_LOOK_SHIFT_M
         trace = agent.run(instruction, task_id="real")
+    except PlanNotApproved as e:
+        trace = {"claimed_success": None, "failure_category": "not_approved", "failure_detail": str(e)}
     except KeyboardInterrupt:
-        backend.stop("interrupted")
+        if plan_gate is not None:
+            plan_gate.stopping = True
+        if plan_gate is None or plan_gate.approved_any:  # else nothing was enabled: no command to a shared arm
+            backend.stop("interrupted")
         raise
     finally:
         fault = backend.fault
