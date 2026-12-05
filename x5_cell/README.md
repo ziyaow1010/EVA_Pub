@@ -15,10 +15,9 @@ The code is in `src/spar_real/` and the configs are in `configs/real/tm004_x5_la
 | `calibration/site_log.md` | comparing this site with earlier ones; add a row after every calibration |
 | `calibration/board_reference.yaml` | not by hand: `calibrate --side-only` compares the board with it (its `placement:` words say where the sheet goes) |
 | `calibration/board_Letter_75mm.pdf`, `board_A4_80mm.pdf` | printing a board: Letter in the US. Bring the sheet the reference was recorded with |
-
-| `skills/*.md` | the open agent's knowledge for the booth tasks, in the knowledge-entry format (`title`, `use_when`, object-relative bullets; never a scene's coordinates). The X5 config loads the folder (`real.knowledge_dirs`) and triage picks entries by `use_when`. Now: `stacking_bowls.md` |
+| `skills/*.md` | the open agent's knowledge for the booth tasks, in the knowledge-entry format (`title`, `use_when`, object-relative bullets; never a scene's coordinates). The X5 config loads the folder (`real.knowledge_dirs`) and triage picks entries by `use_when`. Now: `stacking_bowls.md`, `pen_from_holder.md`, `drawing_on_a_board.md` |
 
 Planned for this folder:
 
-- more `skills/`: stacking blocks, taking a pen from a holder, drawing on a board with a pen.
+- more `skills/`: stacking blocks.
 - `booth/`: the props list and the demo runbook.
