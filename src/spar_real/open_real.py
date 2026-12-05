@@ -188,6 +188,8 @@ class RealOpenAgent(OpenAgent):
         None when it does not apply."""
         if w.R is None or float(w.R[:3, 2] @ np.array([0.0, 0.0, -1.0])) < 0.85 or "wrist" not in b.mounts:
             return None
+        if not _real(getattr(self, "cfg", None)).get("wrist_look", True):
+            return {"applied": False, "note": "the cell does not use its wrist camera for looks (real.wrist_look: false)"}
         hover = np.asarray(prev.position_m, float) if prev is not None else None
         if hover is None or not (0.04 <= hover[2] - w.position_m[2] <= 0.40
                                  and np.linalg.norm(hover[:2] - np.asarray(w.position_m[:2])) <= 0.08):
@@ -364,7 +366,7 @@ class RealOpenAgent(OpenAgent):
                                          f"plan_r{rnd['round']}")
             extra["overlay"] = str(self.rec.dir / name) if name else None
         plan = describe(b, "open", items, **extra)
-        if getattr(self, "opt", {}).get("look_before_grasp"):
+        if getattr(self, "opt", {}).get("look_before_grasp") and _real(getattr(self, "cfg", None)).get("wrist_look", True):
             plan["warnings"].append(f"从正上方抓之前，腕部相机会再看一次：抓取点最多水平移动 {100 * MAX_SHIFT_M:.0f} cm，"
                                     "高度按看到的表面调整")
         return plan
