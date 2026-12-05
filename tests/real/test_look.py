@@ -76,3 +76,38 @@ def test_a_few_stray_points_above_the_top_do_not_lift_the_grasp():
     new, info = relocate_grasp(np.concatenate([_scene([(0.3, 0.0, 0.05, 0.03, 0.04)]), stray]), [0.3, 0.0, 0.02],
                                TABLE)
     assert abs(info["surface_z_m"] - 0.04) < 0.002 and abs(new[2] - 0.02) < 1e-9, info
+
+
+def _bowl(cx, cy, rim_z, r=0.071, floor_h=0.018, seed=4):
+    """A bowl seen from above: its rim (3 mm wide), its inside wall sloping down to a floor floor_h above the table."""
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(0, 2 * np.pi, 3000)
+    rr = rng.uniform(r - 0.003, r, 3000)
+    rim = np.c_[cx + rr * np.cos(a), cy + rr * np.sin(a), np.full(3000, rim_z)]
+    t = rng.uniform(0, 1, 6000)
+    b = rng.uniform(0, 2 * np.pi, 6000)
+    rad = 0.035 + t * (r - 0.006 - 0.035)
+    wall = np.c_[cx + rad * np.cos(b), cy + rad * np.sin(b), TABLE + floor_h + t * (rim_z - TABLE - floor_h)]
+    fl = rng.uniform(0, 0.035, 2000)
+    c = rng.uniform(0, 2 * np.pi, 2000)
+    floor = np.c_[cx + fl * np.cos(c), cy + fl * np.sin(c), np.full(2000, TABLE + floor_h)]
+    return np.concatenate([rim, wall, floor])
+
+
+def test_a_rim_grasp_planned_inside_the_bowl_goes_to_the_rim_not_the_floor():
+    """2026-12-05, X5: a rim grasp planned 4 cm inside the rim (y from the fixed camera's depth) was taken down to the
+    bowl's floor and the fingers met the table. The look finds the rim beside the hollow."""
+    rim_z = TABLE + 0.065
+    cx, cy = 0.46, -0.095
+    planned = [0.47, -0.122, rim_z + 0.002]
+    new, info = relocate_grasp(np.concatenate([_scene([]), _bowl(cx, cy, rim_z)]), planned, TABLE)
+    assert info["to_edge"], info
+    assert 0.058 < np.linalg.norm(new[:2] - [cx, cy]) < 0.075, (new, info)   # at the rim (within 1 cm)
+    assert rim_z - 0.03 - 1e-9 <= new[2] <= rim_z - 0.01 + 1e-9, (new, info)
+    assert new[2] > TABLE + 0.03
+
+
+def test_a_collapsed_object_still_lowers_the_grasp():
+    """No edge at the planned height nearby: the object is lower now, the grasp follows it down."""
+    down, info = relocate_grasp(_scene([(0.3, 0.0, 0.05, 0.03, 0.03)]), [0.3, 0.0, 0.07], TABLE)
+    assert not info["to_edge"] and down[2] <= 0.03 - 0.01 + 1e-9

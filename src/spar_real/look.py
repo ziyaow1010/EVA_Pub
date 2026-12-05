@@ -12,6 +12,11 @@ the object found there now. Only measurement; the program's order, approach and 
          TOP_FRACTION of the points around it (at least TOP_MIN_POINTS) reach. At a thin rim most points around the
          point are the walls inside and outside it; their 80th percentile put a bowl's rim 3.4 cm low and moved
          its grasp 2.6 cm deeper (2026-12-04)
+    edge: when what is under the point is well below the planned grasp (a bowl's inside next to its rim), the
+         program meant the edge beside it, not the hollow: the grasp moves to the nearest top of what stands at
+         about the planned height within EDGE_R_M (the rim), and its depth is taken below that top. 2026-12-05,
+         X5: a rim grasp planned 4 cm inside a bowl's rim (the fixed camera's depth direction) was taken down to
+         the bowl's floor, 8 mm above the table, and the fingers met the table
 """
 from __future__ import annotations
 
@@ -25,7 +30,8 @@ KEEP_R_M = 0.015                 # object points this close to the planned point
 CLUSTER_R_M = 0.03               # a moved object's centre: points this close to its nearest point
 MAX_SHIFT_M = 0.08
 DEPTH_MIN_M, DEPTH_MAX_M = 0.01, 0.03
-TABLE_CLEAR_M = 0.008
+TABLE_CLEAR_M = 0.015            # 2026-12-05 (was 0.008): the X5's fingertip height is known to about 8 mm
+EDGE_R_M = 0.06                  # an edge (a rim) beside a hollow is looked for this far around the planned point
 TOP_FRACTION, TOP_MIN_POINTS = 0.03, 5   # a few stray points above the top are ignored
 MIN_POINTS = 40
 
@@ -51,10 +57,30 @@ def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tupl
     local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < KEEP_R_M, 2]
     if len(local) < 5:
         local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < CLUSTER_R_M, 2]
-    k = max(TOP_MIN_POINTS, int(np.ceil(TOP_FRACTION * len(local))))
-    surface = float(np.sort(local)[-min(k, len(local))])
+    surface = _top(local)
+    edge = False
+    if surface < p[2] - DEPTH_MAX_M:
+        # under the fingers is a hollow well below the grasp: the edge beside it that stands about as high as planned
+        band = obj[(obj[:, 2] > p[2] - DEPTH_MAX_M) & (obj[:, 2] < p[2] + DEPTH_MAX_M + 0.02)]
+        band = band[np.linalg.norm(band[:, :2] - p[:2], axis=1) < EDGE_R_M]
+        if len(band) >= MIN_POINTS // 4:
+            q = band[np.argmin(np.linalg.norm(band[:, :2] - p[:2], axis=1)), :2]
+            near = band[np.linalg.norm(band[:, :2] - q, axis=1) < CLUSTER_R_M]
+            surface = _top(near[:, 2])
+            top = near[near[:, 2] > surface - 0.006]
+            xy = top[np.argmin(np.linalg.norm(top[:, :2] - p[:2], axis=1)), :2]
+            n = float(np.linalg.norm(xy - p[:2]))
+            if n > MAX_SHIFT_M:
+                xy = p[:2] + (xy - p[:2]) * MAX_SHIFT_M / n
+            edge = True
     z = float(np.clip(p[2], surface - DEPTH_MAX_M, surface - DEPTH_MIN_M))
     z = max(z, table_z + TABLE_CLEAR_M)
     new = np.array([xy[0], xy[1], z])
-    return new, {"found": True, "moved_xy": bool(moved), "surface_z_m": round(surface, 3),
+    return new, {"found": True, "moved_xy": bool(moved or edge), "to_edge": edge, "surface_z_m": round(surface, 3),
                  "shift_m": (new - p).round(3).tolist()}
+
+
+def _top(z: np.ndarray) -> float:
+    """The height TOP_FRACTION of the points reach (at least TOP_MIN_POINTS): the top, without a few stray points."""
+    k = max(TOP_MIN_POINTS, int(np.ceil(TOP_FRACTION * len(z))))
+    return float(np.sort(z)[-min(k, len(z))])

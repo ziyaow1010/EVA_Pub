@@ -49,6 +49,7 @@ from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_
 
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
+FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
 
 
@@ -189,6 +190,25 @@ class RealOpenAgent(OpenAgent):
         w.position_m = [float(v) for v in new]
         return info
 
+    @staticmethod
+    def _follow_corrected_grasp(wps: List[Waypoint], i: int, planned_xy) -> List[str]:
+        """The waypoints right after grasp i that were planned straight above it (a lift) follow its corrected xy,
+        so that the object leaves vertically (2026-12-05: a grasp moved 4 cm by the look would have been lifted
+        diagonally, dragging a bowl into its neighbour). Later waypoints (the carry, the place) are kept: they say
+        where the object goes. Returns the names moved."""
+        g = np.asarray(wps[i].position_m[:2], float)
+        shift = g - np.asarray(planned_xy, float)
+        moved = []
+        if np.linalg.norm(shift) < 1e-4:
+            return moved
+        for w in wps[i + 1:]:
+            if np.linalg.norm(np.asarray(w.position_m[:2], float) - planned_xy) > FOLLOW_GRASP_R_M:
+                break
+            w.position_m = [float(w.position_m[0] + shift[0]), float(w.position_m[1] + shift[1]),
+                            float(w.position_m[2])]
+            moved.append(w.name)
+        return moved
+
     def run_program(self, robot, wps: List[Waypoint], start_closed: bool = False,
                     params: Optional[Dict[str, Any]] = None) -> Tuple[List[Dict[str, Any]], Execution, bool]:
         """`spar.open.program.run_program` for the xArm. Returns (log, execution, closed), same log entries."""
@@ -216,7 +236,10 @@ class RealOpenAgent(OpenAgent):
             want = w.gripper_after_arrival == "closed"
             looked = None
             if want and not closed and getattr(self, "opt", {}).get("look_before_grasp") and not b.fault:
+                planned_xy = np.asarray(w.position_m[:2], float)
                 looked = self._look_before_grasp(b, w, wps[i - 1] if i else None)
+                if looked and looked.get("applied"):
+                    looked["lift_followed"] = self._follow_corrected_grasp(wps, i, planned_xy)
             T = make_T(w.R, w.position_m)
             last = i == len(wps) - 1
             stop = last or want != closed or w.precision == "fine" or w.until_blocked
