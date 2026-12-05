@@ -8,18 +8,21 @@ it looks down at the sheet from roughly 35-45 cm. The rest is automatic and take
 from __future__ import annotations
 
 import logging
+import shutil
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
+import yaml
 from scipy.spatial.transform import Rotation
 
 from spar.backends.xarm import T_to_pose_mm, XArmBackend
-from spar.config import SparConfig
+from spar.config import SparConfig, resolve_path
 from spar.geometry import apply_T, backproject, invert_T, make_T
 from spar.types import CameraIntrinsics
 from spar_real import handeye
 from spar_real.board import MarkerBoard, average_detections
-from spar_real.cell import build_backend, default_calibration_path, prior_T, real_section, save_calibration
+from spar_real.cell import (build_backend, default_calibration_path, load_calibration, prior_T, real_section,
+                            save_calibration)
 
 log = logging.getLogger("spar_real.calibrate")
 
@@ -245,6 +248,108 @@ def _calibrate(cfg, backend: XArmBackend, board, X, confirm, out_path, speed_mm_
              "flange_poses": [T.round(6).tolist() for T in flange]}
     doc = save_calibration(out_path or default_calibration_path(cfg), cams, extra)
     report(doc, say)
+    return doc
+
+
+def wrist_entry_to_keep(cfg: SparConfig, cal_path) -> Dict[str, Any]:
+    """The wrist camera's calibration entry to keep when only the fixed camera is calibrated: the one in the
+    calibration file if it is for the same camera, otherwise the pose in the cell config (`prior_xyz_m` /
+    `prior_rpy_rad`, which holds the last measured pose, not only a drawing)."""
+    spec = real_section(cfg)["cameras"]["wrist"]
+    try:
+        old = load_calibration(cal_path)["cameras"].get("wrist")
+    except FileNotFoundError:
+        old = None
+    if old is not None and str(old["serial"]) == str(spec["serial"]) and old["parent"] == "flange":
+        return dict(old, stats=dict(old.get("stats") or {}, kept_by="calibrate --side-only"))
+    X = prior_T(spec)
+    if X is None:
+        raise ValueError("no wrist camera pose to keep: no calibration file for it and no prior_xyz_m / "
+                         "prior_rpy_rad in real.cameras.wrist; run the full board calibration")
+    return {"serial": str(spec["serial"]), "parent": "flange", "T_parent_camera": X, "depth_bias_m": 0.0,
+            "stats": {"method": "pose from the cell config (prior_xyz_m / prior_rpy_rad)"}}
+
+
+def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Callable[[str], None] = print
+                     ) -> Dict[str, Any]:
+    """Only the fixed camera, after it was moved (a new site, a knocked tripod): the wrist camera's pose on the
+    flange is kept, so one view of the board by both cameras, at the arm's current pose, places the fixed camera.
+    Nothing moves. The board lies flat on the table where both cameras see it (at least two markers each)."""
+    real = real_section(cfg)
+    if "wrist" not in real["cameras"] or "side" not in real["cameras"]:
+        raise ValueError("needs a wrist camera (mount: flange) and a fixed camera named side")
+    path = resolve_path(out_path or default_calibration_path(cfg))
+    keep = wrist_entry_to_keep(cfg, path)
+    X = np.asarray(keep["T_parent_camera"], float)
+    backend, _ = build_backend(cfg, calibrated=False)
+    try:
+        wrist, side = backend.mounts["wrist"].camera.start(), backend.mounts["side"].camera.start()
+        F = backend.flange_T_base()
+        det_w, cap_w = _detect(board, wrist)
+        if len(det_w) < MIN_MARKERS:
+            raise RuntimeError(f"the wrist camera sees {len(det_w)} board markers; lay the board flat on the table "
+                               f"under it (in view of the fixed camera too) and try again")
+        det_s, cap_s = _detect(board, side, n=5)
+        if len(det_s) < MIN_MARKERS:
+            raise RuntimeError(f"the fixed camera sees {len(det_s)} board markers; move the board into its view "
+                               f"(still under the wrist camera) and try again")
+        scale = measured_marker_side(board, det_w, cap_w)
+        if scale is not None and abs(scale / board.marker_m - 1) > 0.03:
+            raise RuntimeError(f"the printed markers measure about {1000 * scale:.0f} mm, not "
+                               f"{1000 * board.marker_m:.0f} mm; measure one with a ruler and pass --marker-mm")
+        C, rms_w = handeye.board_pose(*board.correspondences(det_w), wrist.intrinsics_native)
+        W = F @ X @ C  # the board in the base frame, through the kept wrist pose
+        tilt = float(np.degrees(np.arccos(min(abs(W[2, 2]), 1.0))))
+        if tilt > 5.0:
+            raise RuntimeError(f"through the kept wrist camera pose the board is tilted {tilt:.1f} deg: either it "
+                               f"is not flat on the table or the wrist camera moved on the gripper (then run the "
+                               f"full board calibration)")
+        o, p = board.correspondences(det_s)
+        T_side, st = handeye.fixed_camera_pose(W, o, p, side.intrinsics_native)
+        b = handeye.depth_bias(invert_T(T_side) @ W, o, p, cap_s.depth_m, cap_s.valid)
+        bias = b["bias_m"] if b else 0.0
+        centre = apply_T(W, board.centre[None])[0]
+        table = table_plane(cap_s, T_side, centre, bias)
+        table_w = table_plane(cap_w, F @ X, centre, float(keep.get("depth_bias_m") or 0.0), radius_m=0.25)
+        from spar_real.markerless import gripper_check
+        grip = gripper_check(cap_s, T_side, F @ backend.T_flange_tcp)
+        cams = {"wrist": keep,
+                "side": {"serial": side.serial, "parent": "base", "T_parent_camera": T_side, "depth_bias_m": bias,
+                         "depth_bias_distance_m": b["distance_m"] if b else None,
+                         "stats": {**st, "method": "one board view by both cameras, wrist camera pose kept",
+                                   "markers": len(det_s), "wrist_markers": len(det_w), "wrist_rms_px": rms_w,
+                                   "depth_bias_spread_m": b["spread_m"] if b else None, "gripper_check": grip}}}
+        extra = {"method": "calibrate --side-only (nothing moved)",
+                 "board": {"marker_m": board.marker_m, "gap_m": board.gap_m, "cols": board.cols, "rows": board.rows,
+                           "dictionary": board.dictionary, "centre_base_m": centre.round(5).tolist(),
+                           "tilt_deg": tilt},
+                 "table": table, "table_wrist": table_w, "arm_ip": real["arm"]["ip"],
+                 "flange_pose": F.round(6).tolist()}
+    finally:
+        backend.close()
+    if path.exists():  # the previous file stays next to the new one
+        old_id = yaml.safe_load(path.read_text()).get("calibration_id", "previous")
+        shutil.copy(path, path.with_name(f"{path.stem}_{old_id}{path.suffix}"))
+    doc = save_calibration(path, cams, extra)
+    say(f"board: {len(det_w)} markers in the wrist camera, {len(det_s)} in the fixed camera "
+        f"({st['board_distance_m']:.2f} m away, rms {st['rms_px']:.2f} px); centre at "
+        f"{np.round(centre, 3).tolist()} m, tilt {tilt:.2f} deg")
+    say(f"fixed camera at {np.round(T_side[:3, 3], 4).tolist()} m, looking along "
+        f"{np.round(T_side[:3, 2], 3).tolist()}; depth bias {1000 * bias:+.1f} mm")
+    if "z_m" in table and "z_m" in table_w:
+        say(f"table: z {1000 * table['z_m']:+.1f} mm by the fixed camera, {1000 * table_w['z_m']:+.1f} mm by the "
+            f"wrist camera (tilt {table['tilt_deg']:.2f} deg)")
+        if abs(table["z_m"] - table_w["z_m"]) > 0.006:
+            say("WARNING: the two cameras disagree on the table height by more than 6 mm")
+    if grip:
+        say(f"check against the robot: the fixed camera sees the fingertips {grip['distance_mm']:.0f} mm from where "
+            f"the arm puts them (offset {grip['offset_mm']} mm)")
+        if grip["distance_mm"] > 15:
+            say("WARNING: more than 15 mm; look at `spar-real snapshot` before moving the arm")
+    else:
+        say("check against the robot: the gripper is not in the fixed camera's view")
+    say(f"calibration {doc['calibration_id']} written to {path} (wrist camera kept: "
+        f"{keep['stats'].get('method', 'from the previous calibration')})")
     return doc
 
 

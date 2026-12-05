@@ -8,7 +8,10 @@ the object found there now. Only measurement; the program's order, approach and 
     xy : kept while the object is still under the planned point; otherwise moved to the nearest object found
          within SEARCH_R_M, at most MAX_SHIFT_M
     z  : kept within [surface - DEPTH_MAX_M, surface - DEPTH_MIN_M] of the surface seen there now, never closer
-         than TABLE_CLEAR_M to the table
+         than TABLE_CLEAR_M to the table. The surface is the top of what is under the fingers: the height that
+         TOP_FRACTION of the points around it (at least TOP_MIN_POINTS) reach. At a thin rim most points around the
+         point are the walls inside and outside it; their 80th percentile put a bowl's rim 3.4 cm low and moved
+         its grasp 2.6 cm deeper (2026-12-04)
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ CLUSTER_R_M = 0.03               # a moved object's centre: points this close to
 MAX_SHIFT_M = 0.08
 DEPTH_MIN_M, DEPTH_MAX_M = 0.01, 0.03
 TABLE_CLEAR_M = 0.008
+TOP_FRACTION, TOP_MIN_POINTS = 0.03, 5   # a few stray points above the top are ignored
 MIN_POINTS = 40
 
 
@@ -47,7 +51,8 @@ def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tupl
     local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < KEEP_R_M, 2]
     if len(local) < 5:
         local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < CLUSTER_R_M, 2]
-    surface = float(np.percentile(local, 80))
+    k = max(TOP_MIN_POINTS, int(np.ceil(TOP_FRACTION * len(local))))
+    surface = float(np.sort(local)[-min(k, len(local))])
     z = float(np.clip(p[2], surface - DEPTH_MAX_M, surface - DEPTH_MIN_M))
     z = max(z, table_z + TABLE_CLEAR_M)
     new = np.array([xy[0], xy[1], z])

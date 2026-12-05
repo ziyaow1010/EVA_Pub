@@ -5,6 +5,8 @@
     spar-real status    --config configs/experiments/uf850_claude_code.yaml
     spar-real calibrate --config configs/experiments/uf850_claude_code.yaml --markerless   # no board, no motion
     spar-real calibrate --config configs/experiments/uf850_claude_code.yaml                # printed board (moves)
+    spar-real calibrate --config ... --side-only --force   # only the fixed camera moved: board seen by both cameras,
+                                                            # the wrist camera's pose is kept (nothing moves)
                                                             # either one is skipped while nothing moved; --force
     spar-real check-calibration --config ... [--hover]
     spar-real snapshot  --config ... --out outputs/real/snapshot
@@ -104,6 +106,9 @@ def _cmd_calibrate(a):
     if a.robot:
         from spar_real.robot_target import run_robot_target
         run_robot_target(cfg, (lambda q: True) if a.yes else _ask, out_path=a.out)
+    elif a.side_only:
+        from spar_real.calibrate import run_fixed_camera
+        run_fixed_camera(cfg, _board(a), out_path=a.out)
     elif a.markerless:
         from spar_real.markerless import run_markerless
         run_markerless(cfg, out_path=a.out)
@@ -170,6 +175,9 @@ def main(argv=None) -> int:
                         "fixed camera is located from them (spar_real.robot_target)")
     c.add_argument("--markerless", action="store_true",
                    help="no board, no motion: bracket's nominal pose + objects on the table seen by both cameras")
+    c.add_argument("--side-only", action="store_true",
+                   help="only the fixed camera (it was moved): the printed board flat on the table, seen by both "
+                        "cameras at the current pose; the wrist camera's pose is kept. Nothing moves")
     c.add_argument("--marker-mm", type=float, default=None, help="measured marker side if the print is not 80 mm")
     c.add_argument("--speed", type=float, default=60.0, help="mm/s")
     c.add_argument("--out", default=None, help="calibration file (default: real.calibration_file)")

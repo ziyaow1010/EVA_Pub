@@ -143,3 +143,60 @@ def test_a_wrongly_scaled_print_is_caught_before_moving(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="--marker-mm"):  # the sheet on the table is 80 mm; the model says 72
         calibrate.run_calibration(cfg, BOARD.scaled(0.072), lambda q: True, say=lambda m: None)
     assert not [c for c in arm.calls if c[0] == "set_position"]
+
+
+def make_side_only_cfg(tmp_path, prior=X_TRUE):
+    rpy = Rotation.from_matrix(prior[:3, :3]).as_euler("xyz").tolist()
+    return SparConfig.from_dict({"real": {
+        "arm": {"ip": "0.0.0.0", "settle_s": 0.0},
+        "cameras": {"side": {"serial": "fake-side", "mount": "base"},
+                    "wrist": {"serial": "fake-wrist", "mount": "flange", "prior_xyz_m": prior[:3, 3].tolist(),
+                              "prior_rpy_rad": rpy}},
+        "calibration_file": str(tmp_path / "cal.yaml")}})
+
+
+def test_side_only_places_the_fixed_camera_from_one_board_view_without_moving(tmp_path, monkeypatch):
+    cfg = make_side_only_cfg(tmp_path)  # the config holds the measured wrist camera pose; no calibration file yet
+    backend, arm = simulated_cell(cfg, (350.0, 80.0, 420.0, np.pi, 0.0, 0.1))
+    monkeypatch.setattr(calibrate, "build_backend", lambda cfg, calibrated=False: (backend, None))
+    said = []
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=said.append)
+
+    side, wrist = doc["cameras"]["side"], doc["cameras"]["wrist"]
+    ds, rs = err(np.asarray(side["T_parent_camera"]), SIDE_TRUE)
+    assert ds < 6.0 and rs < 0.4, (ds, rs)
+    assert side["depth_bias_m"] == pytest.approx(BIAS["side"], abs=1.5e-3)
+    assert np.allclose(wrist["T_parent_camera"], X_TRUE, atol=1e-6) and "cell config" in wrist["stats"]["method"]
+    assert abs(doc["table"]["z_m"] - W_TRUE[2, 3]) < 0.003 and doc["board"]["tilt_deg"] < 0.5
+    assert not [c for c in arm.calls if c[0] in ("set_position", "set_servo_angle", "motion_enable")]
+    assert not [m for m in said if m.startswith("WARNING")], said
+    cal = cell.load_calibration(cfg.real["calibration_file"])
+    assert np.allclose(cal["cameras"]["side"]["T_parent_camera"], side["T_parent_camera"], atol=1e-6)
+
+
+def test_side_only_keeps_the_wrist_camera_of_the_calibration_file_and_the_old_file(tmp_path, monkeypatch):
+    cfg = make_side_only_cfg(tmp_path, prior=make_T(np.eye(3), [0.0, 0.0, 0.05]))  # a stale prior in the config
+    old = cell.save_calibration(cfg.real["calibration_file"], {
+        "wrist": {"serial": "fake-wrist", "parent": "flange", "T_parent_camera": X_TRUE, "depth_bias_m": 0.0,
+                  "stats": {"method": "board, 15 views"}},
+        "side": {"serial": "fake-side", "parent": "base", "T_parent_camera": np.eye(4), "depth_bias_m": 0.0}})
+    backend, arm = simulated_cell(cfg, (350.0, 80.0, 420.0, np.pi, 0.0, 0.1))
+    monkeypatch.setattr(calibrate, "build_backend", lambda cfg, calibrated=False: (backend, None))
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=lambda m: None)
+
+    assert np.allclose(doc["cameras"]["wrist"]["T_parent_camera"], X_TRUE, atol=1e-6)
+    assert doc["cameras"]["wrist"]["stats"]["method"] == "board, 15 views"
+    ds, rs = err(np.asarray(doc["cameras"]["side"]["T_parent_camera"]), SIDE_TRUE)
+    assert ds < 6.0 and rs < 0.4, (ds, rs)
+    backup = tmp_path / f"cal_{old['calibration_id']}.yaml"
+    assert backup.exists() and cell.load_calibration(backup)["calibration_id"] == old["calibration_id"]
+
+
+def test_side_only_refuses_when_the_kept_wrist_pose_does_not_fit(tmp_path, monkeypatch):
+    bent = X_TRUE @ make_T(Rotation.from_euler("x", np.radians(9)).as_matrix(), [0, 0, 0])  # bracket knocked
+    cfg = make_side_only_cfg(tmp_path, prior=bent)
+    backend, arm = simulated_cell(cfg, (350.0, 80.0, 420.0, np.pi, 0.0, 0.1))
+    monkeypatch.setattr(calibrate, "build_backend", lambda cfg, calibrated=False: (backend, None))
+    with pytest.raises(RuntimeError, match="tilted"):
+        calibrate.run_fixed_camera(cfg, BOARD, say=lambda m: None)
+    assert not (tmp_path / "cal.yaml").exists()
