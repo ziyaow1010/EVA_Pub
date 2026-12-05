@@ -4,17 +4,9 @@ use_when: a pen, marker, pencil, brush or other stick standing upright in a hold
 ---
 - Pick the pen whose top stands highest above its neighbours and the holder's rim.
 - Hold the pen along the tool axis, never at an angle to it. Flat parallel fingers fix the pen's angle when they close; a pen only turns within the plane across the closing line, and friction holds it there. A top-down grasp of a pen leaning in its holder keeps the lean. On 2026-12-05 a marker leaning 30° against the rim was gripped top-down, closing along the rim, and came out leaning 30°: useless for drawing.
-- So measure the pen's axis first:
-  - Take two points on the same pen: its top, and a point as low as it can be seen (at the rim, or through a clear holder).
-  - u is the unit vector from the low point to the top. The lean is the angle between u and straight up.
-- Lean under about 5°: grasp it top-down.
-- Lean of 5° or more: grasp it along its axis.
-  - Approach along -u, so the tool axis lies along the pen.
-  - Put the tool point on the pen's axis.
-  - Make the closing line horizontal and across the lean (the direction of u × up).
-  - Put the hover point about 8 cm back from the grasp along u.
-  - Pull the pen out along u, not straight up, so it slides out of the holder without dragging it.
-  - Once its bottom is at least 5 cm above the rim and everything else, turn the hand to point straight down. The pen is then vertical, tip down, along the tool axis.
+- Grasp it top-down with the closing line along the pen's lean: the horizontal direction from its low end toward its top. Between the two flat pads, the pen's axis has to turn parallel to them, so the pads squeeze the lean out. The pen comes out upright, along the tool axis, once its bottom is free of the holder. At the open width, the finger on the low side is above the pen's own body, which lies lower there.
+- The lean across the fixed camera's view is seen in the image. A lean toward or away from the camera is not reliable from its depth, least of all through a clear holder. On 2026-12-05 a marker measured leaning 35° toward the camera actually leaned away. The fingers came in tilted from the wrong side, pushed it upright and closed on nothing. When the lean along the view is unknown, close along the camera's viewing direction (horizontal): that squeezes out a lean either way along it.
+- Do not tilt the hand to follow a measured lean unless both points on the pen were seen clearly on opaque parts, across the view.
 - The finger pads must hold at least 2.5 cm of the pen: put the tool point 2.5-3 cm below its top (along the pen), and keep the closed fingertips at least 1 cm above the rim. On 2026-12-05 a grasp 1 cm below a marker's top closed on nothing: the pads only reached the rounded cap end, and the arm's fingertip height is known to only about 8 mm. If a pen does not stand out enough for both, take another one or say so. Every other pen's top and the holder's rim must be below where the closed fingertips will be, and also below the open fingertips (they sink about 1.3 cm as they close). Otherwise the fingers come down on the neighbours.
 - With the fingers open, half the opening is on each side of the closing line. Orient the closing line so that neither open finger comes down on another pen's top. If all the tops are at about the same height, aim the line between the neighbours.
 - A capped marker held by its cap lifts out with its cap on. A loose holder may come up with it: measure the holder (a transparent one has little depth of its own; use its rim and its footprint on the table).
