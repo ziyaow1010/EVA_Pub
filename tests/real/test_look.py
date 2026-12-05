@@ -111,3 +111,29 @@ def test_a_collapsed_object_still_lowers_the_grasp():
     """No edge at the planned height nearby: the object is lower now, the grasp follows it down."""
     down, info = relocate_grasp(_scene([(0.3, 0.0, 0.05, 0.03, 0.03)]), [0.3, 0.0, 0.07], TABLE)
     assert not info["to_edge"] and down[2] <= 0.03 - 0.01 + 1e-9
+
+
+def _cup_with_pen(cx, cy, pen_xy, rim_h=0.09, pen_top_h=0.135, seed=5):
+    """A cup (rim radius 3.5 cm, rim_h tall) seen from above, a marker (radius 8 mm) standing in it."""
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(0, 2 * np.pi, 2500)
+    rr = rng.uniform(0.032, 0.035, 2500)
+    rim = np.c_[cx + rr * np.cos(a), cy + rr * np.sin(a), np.full(2500, TABLE + rim_h)]
+    b = rng.uniform(0, 2 * np.pi, 600)
+    r2 = 0.008 * np.sqrt(rng.uniform(0, 1, 600))
+    top = np.c_[pen_xy[0] + r2 * np.cos(b), pen_xy[1] + r2 * np.sin(b), np.full(600, TABLE + pen_top_h)]
+    side = np.c_[pen_xy[0] + 0.008 * np.cos(b[:300]), pen_xy[1] + 0.008 * np.sin(b[:300]),
+                 TABLE + rng.uniform(rim_h, pen_top_h, 300)]
+    return np.concatenate([rim, top, side])
+
+
+def test_a_pen_in_a_cup_is_centred_on_and_gripped_below_its_top():
+    """2026-12-05, X5: three marker grasps missed by about a centimetre across the closing line, and one look took
+    the cup's rim for the top and lifted the cup. The look centres on the pen's top, below the top."""
+    pen = (0.502, 0.012)
+    planned = [0.495, -0.004, TABLE + 0.135 - 0.025]
+    new, info = relocate_grasp(np.concatenate([_scene([]), _cup_with_pen(0.50, 0.0, pen)]), planned, TABLE)
+    assert info["centred_on_thin_top"], info
+    assert np.linalg.norm(new[:2] - pen) < 0.003, (new, info)
+    assert abs(info["surface_z_m"] - (TABLE + 0.135)) < 0.002
+    assert TABLE + 0.135 - 0.03 - 1e-9 <= new[2] <= TABLE + 0.135 - 0.01 + 1e-9

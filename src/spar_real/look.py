@@ -12,6 +12,9 @@ the object found there now. Only measurement; the program's order, approach and 
          TOP_FRACTION of the points around it (at least TOP_MIN_POINTS) reach. At a thin rim most points around the
          point are the walls inside and outside it; their 80th percentile put a bowl's rim 3.4 cm low and moved
          its grasp 2.6 cm deeper (2026-12-04)
+    thin: when the highest thing within CLUSTER_R_M is narrow (THIN_TOP_M: a pen in a cup), the grasp moves onto
+         the middle of its top and its depth is taken below that top. A pen is missed by about a centimetre across
+         the closing line; the fixed camera's estimate is not that good everywhere (2026-12-05: three misses)
     edge: when what is under the point is well below the planned grasp (a bowl's inside next to its rim), the
          program meant the edge beside it, not the hollow: the grasp moves to the nearest top of what stands at
          about the planned height within EDGE_R_M (the rim), and its depth is taken below that top. 2026-12-05,
@@ -31,6 +34,8 @@ CLUSTER_R_M = 0.03               # a moved object's centre: points this close to
 MAX_SHIFT_M = 0.08
 DEPTH_MIN_M, DEPTH_MAX_M = 0.01, 0.03
 TABLE_CLEAR_M = 0.015            # 2026-12-05 (was 0.008): the X5's fingertip height is known to about 8 mm
+THIN_TOP_M = 0.03                # a top narrower than this (a pen, a stick) is centred on: within ~1 cm it is missed
+THIN_TOP_DROP_M = 0.01           # the top: points within this of the highest
 EDGE_R_M = 0.06                  # an edge (a rim) beside a hollow is looked for this far around the planned point
 TOP_FRACTION, TOP_MIN_POINTS = 0.03, 5   # a few stray points above the top are ignored
 MIN_POINTS = 40
@@ -58,8 +63,17 @@ def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tupl
     if len(local) < 5:
         local = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < CLUSTER_R_M, 2]
     surface = _top(local)
-    edge = False
-    if surface < p[2] - DEPTH_MAX_M:
+    edge = centred = False
+    around = obj[np.linalg.norm(obj[:, :2] - xy, axis=1) < CLUSTER_R_M]
+    if len(around) >= TOP_MIN_POINTS:
+        top_z = _top(around[:, 2])
+        top = around[around[:, 2] > top_z - THIN_TOP_DROP_M]
+        span = np.percentile(top[:, :2], 95, axis=0) - np.percentile(top[:, :2], 5, axis=0)
+        # round or oval, not an arc of a rim: as wide one way as about the other
+        if len(top) >= TOP_MIN_POINTS and span.max() <= THIN_TOP_M and span.min() >= 0.5 * span.max():
+            # a thin top (a pen, a stick) is the highest thing near the point: the grasp goes onto its axis
+            xy, surface, centred = top[:, :2].mean(0), top_z, True
+    if not centred and surface < p[2] - DEPTH_MAX_M:
         # under the fingers is a hollow well below the grasp: the edge beside it that stands about as high as planned
         band = obj[(obj[:, 2] > p[2] - DEPTH_MAX_M) & (obj[:, 2] < p[2] + DEPTH_MAX_M + 0.02)]
         band = band[np.linalg.norm(band[:, :2] - p[:2], axis=1) < EDGE_R_M]
@@ -73,10 +87,14 @@ def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tupl
             if n > MAX_SHIFT_M:
                 xy = p[:2] + (xy - p[:2]) * MAX_SHIFT_M / n
             edge = True
+    n = float(np.linalg.norm(xy - p[:2]))
+    if n > MAX_SHIFT_M:
+        xy = p[:2] + (xy - p[:2]) * MAX_SHIFT_M / n
     z = float(np.clip(p[2], surface - DEPTH_MAX_M, surface - DEPTH_MIN_M))
     z = max(z, table_z + TABLE_CLEAR_M)
     new = np.array([xy[0], xy[1], z])
-    return new, {"found": True, "moved_xy": bool(moved or edge), "to_edge": edge, "surface_z_m": round(surface, 3),
+    return new, {"found": True, "moved_xy": bool(moved or edge or centred), "to_edge": edge, "centred_on_thin_top": centred,
+                 "surface_z_m": round(surface, 3),
                  "shift_m": (new - p).round(3).tolist()}
 
 

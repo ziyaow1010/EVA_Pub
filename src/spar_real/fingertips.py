@@ -78,8 +78,11 @@ def register(cfg: SparConfig, rows: Sequence[Dict[str, Any]], say: Callable[[str
     T_new = T.copy()
     T_new[:3, 3] -= shift
     side["T_parent_camera"] = T_new
+    before = (side.get("stats") or {}).get("registered_to_arm") or {}
+    total = np.asarray(before.get("total_shift_mm", before.get("shift_mm", [0.0, 0.0, 0.0])), float) - 1000 * shift
     side["stats"] = dict(side.get("stats") or {}, registered_to_arm={
-        "shift_mm": (-1000 * shift).round(1).tolist(), "from_calibration": cal["calibration_id"],
+        "shift_mm": (-1000 * shift).round(1).tolist(), "total_shift_mm": total.round(1).tolist(),
+        "from_calibration": cal["calibration_id"],
         "points": [{"point": r.get("point"), "offset_mm": r.get("offset_mm")} for r in rows],
         "method": "fingertips seen by the fixed camera vs the arm's TCP (spar_real.fingertips --apply)"})
     shutil.copy(path, path.with_name(f"{path.stem}_{cal['calibration_id']}{path.suffix}"))

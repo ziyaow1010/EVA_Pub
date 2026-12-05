@@ -187,7 +187,40 @@ def build_backend(cfg: SparConfig, arm=None, calibrated: bool = True) -> Tuple[X
         mounts[name] = CameraMount(make_camera(spec), spec["mount"], T, cal_id, bias)
     arm = arm or connect_arm(cfg)
     backend = XArmBackend(arm, mounts, arm_params(cfg), cfg.robot.workspace_bounds_m)
+    shift = arm_registration_shift_m(cal)
+    if shift is not None:
+        register_flange_cameras(backend, shift)
     return backend, cal
+
+
+def arm_registration_shift_m(cal: Optional[Dict]) -> Optional[np.ndarray]:
+    """How far (base frame, m) the fixed camera was moved when it was registered to the arm's TCP
+    (`spar_real.fingertips --apply`), in total; None when it was not."""
+    side = ((cal or {}).get("cameras") or {}).get("side") or {}
+    reg = (side.get("stats") or {}).get("registered_to_arm")
+    if not reg:
+        return None
+    return np.asarray(reg.get("total_shift_mm", reg["shift_mm"]), float) / 1000.0
+
+
+def register_flange_cameras(backend: XArmBackend, shift_m: np.ndarray) -> None:
+    """Move what the cameras on the arm see by the fixed camera's registration shift (base frame), so that both
+    agree with the arm's TCP. Both cameras were calibrated together against the world; the fixed one was then
+    moved onto the arm's reported frame. The arm's offset is a translation in the base frame (J7-independent,
+    2026-12-05), so the wrist camera gets the same translation. Without it, on 2026-12-05 the wrist camera put tape
+    on the table 2.4-2.6 cm off in x from the fixed camera, and a look before a grasp measured beside the grasp."""
+    shift_m = np.asarray(shift_m, float)
+    orig = backend._camera_frame
+
+    def frame(name: str, T_base_flange: np.ndarray):
+        f = orig(name, T_base_flange)
+        if backend.mounts[name].parent != "base":
+            T = np.array(f.T_base_camera, float)
+            T[:3, 3] += shift_m
+            f = dataclasses.replace(f, T_base_camera=T)
+        return f
+
+    backend._camera_frame = frame
 
 
 def side_view_dir_xy(backend: XArmBackend) -> list:
