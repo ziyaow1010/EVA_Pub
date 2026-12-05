@@ -40,6 +40,7 @@ x5:
   gripper: dh485                # Modbus RTU slave 1, 115200, send-only (a read raises controller alarm 301)
   gripper_485_slave: 1
   gripper_485_baud: 115200
+  gripper_485_force_percent: 100   # 2026-12-05: a marker held by its top 2.5 cm tilted ~30 deg in the fingers at the default force (AG-160-95: 45-160 N per jaw)
   gripper_wait_s: 1.0           # 2026-11-26 (was 1.5)
   gripper_held_pulse: 200.0     # reported while closed (no width feedback): 2.2 cm, "something held" -- not a measurement
 cameras:
