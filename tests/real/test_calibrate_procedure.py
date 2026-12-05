@@ -9,7 +9,7 @@ from spar.backends.realsense import RGBDCapture
 from spar.backends.xarm import CameraMount, XArmBackend, pose_to_T_mm
 from spar.geometry import invert_T, make_T
 from spar.types import CameraIntrinsics
-from spar_real import calibrate, cell
+from spar_real import calibrate, cell, handeye
 from spar_real.board import MarkerBoard
 
 from fakes import FakeArm
@@ -30,8 +30,8 @@ BIAS = {"wrist": 0.003, "side": -0.005}
 class BoardCamera:
     """Renders the board lying at W_TRUE as seen from a camera whose base pose is given by `pose()`."""
 
-    def __init__(self, name, K, pose):
-        self.serial, self.K, self.pose, self.name = f"fake-{name}", K, pose, name
+    def __init__(self, name, K, pose, board=BOARD):
+        self.serial, self.K, self.pose, self.name, self.board = f"fake-{name}", K, pose, name, board
 
     def start(self):
         return self
@@ -47,7 +47,7 @@ class BoardCamera:
         return invert_T(self.pose()) @ W_TRUE
 
     def capture_rgb(self):
-        return render(BOARD, self._T_cam_board(), self.K)
+        return render(self.board, self._T_cam_board(), self.K)
 
     def capture_native(self):
         T = self._T_cam_board()
@@ -71,10 +71,10 @@ def make_cfg(tmp_path):
         "calibration_file": str(tmp_path / "cal.yaml")}})
 
 
-def simulated_cell(cfg, start_pose_mm):
+def simulated_cell(cfg, start_pose_mm, printed=BOARD):
     arm = FakeArm(pose=start_pose_mm)
-    wrist = BoardCamera("wrist", K_W, lambda: pose_to_T_mm(arm.pose) @ X_TRUE)
-    side = BoardCamera("side", K_S, lambda: SIDE_TRUE)
+    wrist = BoardCamera("wrist", K_W, lambda: pose_to_T_mm(arm.pose) @ X_TRUE, printed)
+    side = BoardCamera("side", K_S, lambda: SIDE_TRUE, printed)
     prior = cell.prior_T(cell.real_section(cfg)["cameras"]["wrist"])
     mounts = {"side": CameraMount(side, "base", np.eye(4)), "wrist": CameraMount(wrist, "flange", prior)}
     return XArmBackend(arm, mounts, cell.arm_params(cfg), cfg.robot.workspace_bounds_m), arm
@@ -200,3 +200,58 @@ def test_side_only_refuses_when_the_kept_wrist_pose_does_not_fit(tmp_path, monke
     with pytest.raises(RuntimeError, match="tilted"):
         calibrate.run_fixed_camera(cfg, BOARD, say=lambda m: None)
     assert not (tmp_path / "cal.yaml").exists()
+
+
+
+def _synthetic_view(scale_xy, T_cam_board, K):
+    """Corner pixels of a sheet printed at (x, y) scales and a depth image of its plane, seen by an ideal camera."""
+    det = {}
+    for i in range(BOARD.cols * BOARD.rows):
+        c = BOARD.marker_corners(i) * np.r_[scale_xy, 1.0]
+        det[i] = handeye.project_points(T_cam_board, c, K)
+    n, p0 = T_cam_board[:3, 2], T_cam_board[:3, 3]
+    vv, uu = np.mgrid[0:K.height, 0:K.width]
+    rays = np.stack([(uu - K.cx) / K.fx, (vv - K.cy) / K.fy, np.ones(uu.shape)], -1)
+    depth = ((n @ p0) / (rays @ n)).astype(np.float32)
+    cap = RGBDCapture(rgb_native=None, K_native=K, rgb=None, depth_m=depth, valid=depth > 0.1, K=K)
+    return det, cap
+
+
+def test_the_printed_size_is_measured_without_a_ruler():
+    T = make_T(Rotation.from_euler("xyz", [np.pi + 0.08, -0.05, 0.3]).as_matrix(), [-0.12, -0.09, 0.40])
+    det, cap = _synthetic_view((0.965, 0.965), invert_T(T), K_W)  # "fit to page": 96.5 %
+    m = calibrate.printed_scale(BOARD, det, cap)
+    assert m["scale"] == pytest.approx(0.965, abs=0.002) and m["rms_mm"] < 0.5, m
+    assert m["x_scale"] == pytest.approx(m["y_scale"], abs=0.003)
+    det, cap = _synthetic_view((1.0, 0.97), invert_T(T), K_W)  # a printer that stretched one direction
+    m = calibrate.printed_scale(BOARD, det, cap)
+    assert m["x_scale"] == pytest.approx(1.0, abs=0.003) and m["y_scale"] == pytest.approx(0.97, abs=0.003), m
+
+
+def test_side_only_measures_a_sheet_the_printer_shrank(tmp_path, monkeypatch):
+    printed = BOARD.scaled(0.080 * 0.965)
+    cfg = make_side_only_cfg(tmp_path)
+    backend, arm = simulated_cell(cfg, (350.0, 80.0, 420.0, np.pi, 0.0, 0.1), printed=printed)
+    monkeypatch.setattr(calibrate, "build_backend", lambda cfg, calibrated=False: (backend, None))
+    said = []
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=said.append)  # the 80 mm model, the size not given
+    assert doc["board"]["marker_m"] == pytest.approx(printed.marker_m, rel=0.01)  # the wrist depth reads 3 mm long
+    ds, rs = err(np.asarray(doc["cameras"]["side"]["T_parent_camera"]), SIDE_TRUE)
+    assert ds < 10.0 and rs < 0.4, (ds, rs)
+    assert any("measured by the wrist camera" in m for m in said), said
+    assert not [c for c in arm.calls if c[0] in ("set_position", "set_servo_angle", "motion_enable")]
+
+
+def test_side_only_with_a_wrong_ruler_reading_warns(tmp_path, monkeypatch):
+    cfg = make_side_only_cfg(tmp_path)
+    backend, arm = simulated_cell(cfg, (350.0, 80.0, 420.0, np.pi, 0.0, 0.1), printed=BOARD.scaled(0.080 * 0.965))
+    monkeypatch.setattr(calibrate, "build_backend", lambda cfg, calibrated=False: (backend, None))
+    said = []
+    calibrate.run_fixed_camera(cfg, BOARD, say=said.append, size_given=True)
+    assert any(m.startswith("WARNING: the wrist camera measures the markers") for m in said), said
+
+
+def test_board_width_from_a_ruler_gives_the_marker_size():
+    b = BOARD.scaled(0.075)
+    assert BOARD.with_width(b.size_m[0]).marker_m == pytest.approx(0.075)
+    assert BOARD.with_width(b.size_m[0]).gap_m == pytest.approx(b.gap_m)

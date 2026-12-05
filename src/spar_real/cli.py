@@ -40,7 +40,13 @@ def _ask(question: str) -> bool:
 def _board(a):
     from spar_real.board import MarkerBoard
     b = MarkerBoard()
+    if getattr(a, "board_width_mm", None):
+        return b.with_width(a.board_width_mm / 1000.0)
     return b.scaled(a.marker_mm / 1000.0) if getattr(a, "marker_mm", None) else b
+
+
+def _size_given(a) -> bool:
+    return bool(getattr(a, "marker_mm", None) or getattr(a, "board_width_mm", None))
 
 
 def _cfg(a):
@@ -56,11 +62,15 @@ def _cmd_cameras(a):
 
 
 def _cmd_board(a):
-    b = _board(a)
-    b.save(a.out)
+    from spar_real.board import PAPERS, MarkerBoard
+    page, marker = PAPERS[a.paper]
+    b = MarkerBoard().scaled(a.marker_mm / 1000.0 if a.marker_mm else marker)
+    b.save(a.out, page_mm=page)
     w, h = b.size_m
-    print(f"{a.out}: {b.cols}x{b.rows} markers of {1000 * b.marker_m:.0f} mm ({1000 * w:.0f}x{1000 * h:.0f} mm). "
-          f"Print on A4 at 100% (no 'fit to page') and check the 100 mm line with a ruler.")
+    print(f"{a.out}: {b.cols}x{b.rows} markers of {1000 * b.marker_m:.0f} mm ({1000 * w:.0f}x{1000 * h:.0f} mm) on "
+          f"{a.paper}. Print at actual size if you can. `calibrate --side-only` measures the printed size itself; "
+          f"the full board calibration needs it: --marker-mm (one marker) or --board-width-mm (left edge of the "
+          f"left marker to right edge of the right one) from a ruler.")
     return 0
 
 
@@ -108,7 +118,7 @@ def _cmd_calibrate(a):
         run_robot_target(cfg, (lambda q: True) if a.yes else _ask, out_path=a.out)
     elif a.side_only:
         from spar_real.calibrate import run_fixed_camera
-        run_fixed_camera(cfg, _board(a), out_path=a.out)
+        run_fixed_camera(cfg, _board(a), out_path=a.out, size_given=_size_given(a))
     elif a.markerless:
         from spar_real.markerless import run_markerless
         run_markerless(cfg, out_path=a.out)
@@ -167,7 +177,8 @@ def main(argv=None) -> int:
     add("cameras", _cmd_cameras, "list connected RealSense devices", config=False)
     b = add("board", _cmd_board, "write the calibration board to print", config=False)
     b.add_argument("--out", default="calibration/board.pdf")
-    b.add_argument("--marker-mm", type=float, default=None)
+    b.add_argument("--paper", choices=["letter", "a4"], default="letter")
+    b.add_argument("--marker-mm", type=float, default=None, help="default: 75 on letter, 80 on a4")
     add("status", _cmd_status, "arm, cameras and calibration at a glance (nothing moves)")
     c = add("calibrate", _cmd_calibrate, "camera poses: --markerless (nothing moves) or with the printed board (moves)")
     c.add_argument("--robot", action="store_true",
@@ -179,6 +190,9 @@ def main(argv=None) -> int:
                    help="only the fixed camera (it was moved): the printed board flat on the table, seen by both "
                         "cameras at the current pose; the wrist camera's pose is kept. Nothing moves")
     c.add_argument("--marker-mm", type=float, default=None, help="measured marker side if the print is not 80 mm")
+    c.add_argument("--board-width-mm", type=float, default=None,
+                   help="the printed board measured with a ruler: left edge of the left marker to right edge of the "
+                        "right one (instead of --marker-mm)")
     c.add_argument("--speed", type=float, default=60.0, help="mm/s")
     c.add_argument("--out", default=None, help="calibration file (default: real.calibration_file)")
     c.add_argument("--yes", action="store_true")

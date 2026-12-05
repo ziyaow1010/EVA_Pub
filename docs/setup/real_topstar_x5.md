@@ -75,9 +75,11 @@ near the table are good to about 5 mm.
 2. Put the arm at HOME and set up the fixed camera so that it sees the table in front of the robot and the gripper
    at HOME.
 3. Fixed camera only, nothing moves (about a minute):
-   print the board from `docs/setup/calibration_board/` at 100 % / actual size: `board_A4_80mm.pdf` on A4, or
-   `board_Letter_75mm.pdf` on US Letter (then add `--marker-mm 75`); check the 100 mm line with a ruler, glue the
-   sheet flat on stiff card or foam board (no curl, no gloss), and lay it flat on the
+   print `docs/setup/calibration_board/board_Letter_75mm.pdf` (US Letter; `board_A4_80mm.pdf` for A4), at actual
+   size if the printer allows. A printer that scales the page is fine: the wrist camera measures the printed size
+   (it keeps the nominal size when it measures within 1.5 %, a 100 % print); a ruler is more accurate: measure the
+   left edge of the left marker to the right edge of the right one and add `--board-width-mm <mm>`. Glue the sheet
+   flat on stiff card or foam board (no curl, no gloss), and lay it flat on the
    table under the wrist camera (at HOME it sees about x 0.13-0.39 m, y -0.20..0.29 m in front of the base) where
    the fixed camera sees it too, then
    `spar-real calibrate --config configs/experiments/tm004_x5_open_onepass_claude_code.yaml --side-only --force`.

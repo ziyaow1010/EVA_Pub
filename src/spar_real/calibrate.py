@@ -34,6 +34,7 @@ VIEW_SPECS: List[Tuple[float, float, float, float]] = [
     (22, 45, 12, 1.0), (22, 135, -12, 1.0), (22, 225, 12, 1.0), (22, 315, -12, 1.0),
     (30, 0, 0, 0.9), (30, 90, 0, 0.9), (30, 180, 0, 0.9), (30, 270, 0, 0.9), (0, 0, 0, 1.15),
 ]
+PRINT_AT_SIZE_TOL = 0.015  # a sheet measured this close to its nominal size was printed at 100 %: keep the nominal
 REFINE_AFTER = 6  # views after which the nominal camera pose is replaced by the measured one
 MIN_MARKERS = 2
 FINGER_CLEARANCE_M = 0.12  # fingertips stay at least this far above the board
@@ -251,6 +252,41 @@ def _calibrate(cfg, backend: XArmBackend, board, X, confirm, out_path, speed_mm_
     return doc
 
 
+def printed_scale(board: MarkerBoard, detection: Dict[int, np.ndarray], cap) -> Optional[Dict[str, float]]:
+    """How large the sheet came out of the printer, relative to `board`, from one camera: the sheet's plane from
+    the depth inside the detected markers, the corners' rays intersected with that plane, and the similarity that
+    fits the board model to those points. Needs no ruler and no 100 % print; its error is the depth error at the
+    sheet (about 0.5 % at 40 cm). Also the scales along the sheet's two axes (a printer can stretch one). None
+    when too few corners or too little depth."""
+    import cv2
+    obj, img = board.correspondences(detection)
+    K = cap.K_native
+    if len(obj) < 8 or cap.depth_m.shape != (K.height, K.width):
+        return None
+    hull = np.zeros(cap.depth_m.shape, np.uint8)
+    cv2.fillConvexPoly(hull, cv2.convexHull(np.round(img).astype(np.int32)), 1)
+    vv, uu = np.nonzero((hull > 0) & cap.valid)
+    if len(vv) < 500:
+        return None
+    if len(vv) > 20000:
+        k = np.random.default_rng(0).choice(len(vv), 20000, replace=False)
+        vv, uu = vv[k], uu[k]
+    z = cap.depth_m[vv, uu].astype(float)
+    n, d, _ = handeye.fit_plane(np.c_[(uu - K.cx) / K.fx * z, (vv - K.cy) / K.fy * z, z], tol_m=0.003)
+    rays = np.c_[(img[:, 0] - K.cx) / K.fx, (img[:, 1] - K.cy) / K.fy, np.ones(len(img))]
+    P = rays * (d / (rays @ n))[:, None]
+    A, B = obj - obj.mean(0), P - P.mean(0)
+    U, S, Vt = np.linalg.svd(B.T @ A)
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))])
+    R = U @ D @ Vt
+    scale = float(np.trace(np.diag(S) @ D) / (A ** 2).sum())
+    Q = B @ R  # measured points in the board's axes
+    axis = [float(Q[:, i] @ A[:, i] / (A[:, i] @ A[:, i])) for i in (0, 1)]
+    rms = float(np.sqrt(np.mean(np.sum((B - scale * A @ R.T) ** 2, axis=1))))
+    return {"scale": scale, "x_scale": axis[0], "y_scale": axis[1], "rms_mm": 1000 * rms, "corners": int(len(obj)),
+            "distance_m": float(np.median(P[:, 2]))}
+
+
 def wrist_entry_to_keep(cfg: SparConfig, cal_path) -> Dict[str, Any]:
     """The wrist camera's calibration entry to keep when only the fixed camera is calibrated: the one in the
     calibration file if it is for the same camera, otherwise the pose in the cell config (`prior_xyz_m` /
@@ -270,11 +306,13 @@ def wrist_entry_to_keep(cfg: SparConfig, cal_path) -> Dict[str, Any]:
             "stats": {"method": "pose from the cell config (prior_xyz_m / prior_rpy_rad)"}}
 
 
-def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Callable[[str], None] = print
-                     ) -> Dict[str, Any]:
+def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Callable[[str], None] = print,
+                     size_given: bool = False) -> Dict[str, Any]:
     """Only the fixed camera, after it was moved (a new site, a knocked tripod): the wrist camera's pose on the
     flange is kept, so one view of the board by both cameras, at the arm's current pose, places the fixed camera.
-    Nothing moves. The board lies flat on the table where both cameras see it (at least two markers each)."""
+    Nothing moves. The board lies flat on the table where both cameras see it (at least two markers each).
+    Unless `size_given` (a ruler's --marker-mm / --board-width-mm), the printed size is measured with the wrist
+    camera (`printed_scale`): the printer may have scaled the page."""
     real = real_section(cfg)
     if "wrist" not in real["cameras"] or "side" not in real["cameras"]:
         raise ValueError("needs a wrist camera (mount: flange) and a fixed camera named side")
@@ -293,10 +331,29 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
         if len(det_s) < MIN_MARKERS:
             raise RuntimeError(f"the fixed camera sees {len(det_s)} board markers; move the board into its view "
                                f"(still under the wrist camera) and try again")
-        scale = measured_marker_side(board, det_w, cap_w)
-        if scale is not None and abs(scale / board.marker_m - 1) > 0.03:
-            raise RuntimeError(f"the printed markers measure about {1000 * scale:.0f} mm, not "
-                               f"{1000 * board.marker_m:.0f} mm; measure one with a ruler and pass --marker-mm")
+        meas = printed_scale(board, det_w, cap_w)
+        if not size_given:
+            if meas is None:
+                raise RuntimeError("the wrist camera could not measure the printed board (too few markers or no "
+                                   "depth on the sheet); measure it with a ruler and pass --board-width-mm")
+            if not 0.8 < meas["scale"] < 1.15:
+                raise RuntimeError(f"the sheet measures {100 * meas['scale']:.0f} % of a {1000 * board.marker_m:.0f} "
+                                   f"mm board: another board? measure it with a ruler and pass --board-width-mm")
+            nominal = board.marker_m
+            if abs(meas["scale"] - 1) <= PRINT_AT_SIZE_TOL:  # depth reads ~0.5 % off: trust the 100 % print
+                say(f"printed size: {100 * meas['scale']:.1f} % of {1000 * nominal:.0f} mm markers by the wrist camera, "
+                    f"taken as printed at actual size")
+            else:
+                board = board.scaled(nominal * meas["scale"])
+                say(f"printed size measured by the wrist camera: markers {1000 * board.marker_m:.1f} mm, board "
+                    f"{1000 * board.size_m[0]:.1f} mm wide ({100 * meas['scale']:.1f} % of {1000 * nominal:.0f} mm "
+                    f"markers; corner fit {meas['rms_mm']:.1f} mm). A ruler is more accurate: --board-width-mm")
+        elif meas is not None and abs(meas["scale"] - 1) > 0.02:
+            say(f"WARNING: the wrist camera measures the markers at {1000 * board.marker_m * meas['scale']:.1f} mm, "
+                f"the given size is {1000 * board.marker_m:.1f} mm; check the ruler reading")
+        if meas is not None and abs(meas["x_scale"] / meas["y_scale"] - 1) > 0.015:
+            say(f"WARNING: the print is stretched ({100 * meas['x_scale']:.1f} % across, {100 * meas['y_scale']:.1f} % "
+                f"along the sheet); print again at actual size, or expect a few mm more error")
         C, rms_w = handeye.board_pose(*board.correspondences(det_w), wrist.intrinsics_native)
         W = F @ X @ C  # the board in the base frame, through the kept wrist pose
         tilt = float(np.degrees(np.arccos(min(abs(W[2, 2]), 1.0))))
@@ -322,7 +379,8 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
         extra = {"method": "calibrate --side-only (nothing moved)",
                  "board": {"marker_m": board.marker_m, "gap_m": board.gap_m, "cols": board.cols, "rows": board.rows,
                            "dictionary": board.dictionary, "centre_base_m": centre.round(5).tolist(),
-                           "tilt_deg": tilt},
+                           "tilt_deg": tilt, "size": "given" if size_given else "measured by the wrist camera",
+                           "printed_scale": meas},
                  "table": table, "table_wrist": table_w, "arm_ip": real["arm"]["ip"],
                  "flange_pose": F.round(6).tolist()}
     finally:
