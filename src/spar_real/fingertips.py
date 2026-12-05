@@ -11,6 +11,12 @@ planned from the cameras land where planned:
 The fixed camera sees only the fingers' near face, so the offset along its viewing direction carries about half the
 closed fingers' thickness (2.5 cm on the X5's AG-160-95). Across the view, the offset is exact.
 
+`--apply` registers the fixed camera to the arm's TCP with it (the robot as the calibration target): the fixed
+camera is shifted by the median offset's horizontal part across its view, so that what it sees is where the arm
+reaches. The X5 needs this: its reported pose is off by about 2.5 cm against the cameras in the tool-down poses of
+grasping, and not consistently across tilted poses (the full board calibration's views disagreed by 16.5 px rms on
+2026-12-05), so no hand-eye calibration absorbs it.
+
 2026-12-05, X5 lab: x +23..+28 mm at HOME and at four points (x5_cell/calibration/runbook.md, section 6).
 The gripper closes at HOME, the TCP keeps HOME's orientation through the points, the arm returns to HOME by joints,
 and the gripper opens.
@@ -26,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from spar.config import SparConfig, resolve_path
-from spar_real.cell import build_backend, real_section
+from spar_real.cell import build_backend, default_calibration_path, load_calibration, real_section, save_calibration
 from spar_real.markerless import gripper_check
 
 # TCP positions (base frame, m) above the X5 lab table (z -0.245): in front of the base, nothing lower than 4 cm
@@ -41,7 +47,48 @@ def summarize(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     if len(seen) == 0:
         return {"points": 0}
     return {"points": int(len(seen)), "mean_mm": seen.mean(0).round(1).tolist(),
+            "median_mm": np.median(seen, axis=0).round(1).tolist(),
             "spread_mm": seen.std(0).round(1).tolist(), "max_mm": float(np.linalg.norm(seen, axis=1).max())}
+
+
+MIN_POINTS_TO_APPLY = 3
+
+
+def across_view_shift(rows: Sequence[Dict[str, Any]], T_base_side: np.ndarray) -> np.ndarray:
+    """The median offset's part that is horizontal and across the fixed camera's view (m, base frame): the part
+    the camera measures from where things are in its image, not from their depth."""
+    s = summarize(rows)
+    if s["points"] < MIN_POINTS_TO_APPLY:
+        raise RuntimeError(f"the fingertips were seen at {s['points']} points; at least {MIN_POINTS_TO_APPLY} needed")
+    h = np.asarray(T_base_side, float)[:3, 0].copy()
+    h[2] = 0.0
+    h /= np.linalg.norm(h)
+    return float(np.asarray(s["median_mm"]) / 1000.0 @ h) * h
+
+
+def register(cfg: SparConfig, rows: Sequence[Dict[str, Any]], say: Callable[[str], None] = print) -> Dict[str, Any]:
+    """Shift the fixed camera in the calibration file so that it sees the fingertips where the arm puts its TCP
+    (across its view). The previous file is kept next to it. Nothing moves."""
+    import shutil
+    path = default_calibration_path(cfg)
+    cal = load_calibration(path)
+    side = dict(cal["cameras"]["side"])
+    T = np.asarray(side["T_parent_camera"], float)
+    shift = across_view_shift(rows, T)
+    T_new = T.copy()
+    T_new[:3, 3] -= shift
+    side["T_parent_camera"] = T_new
+    side["stats"] = dict(side.get("stats") or {}, registered_to_arm={
+        "shift_mm": (-1000 * shift).round(1).tolist(), "from_calibration": cal["calibration_id"],
+        "points": [{"point": r.get("point"), "offset_mm": r.get("offset_mm")} for r in rows],
+        "method": "fingertips seen by the fixed camera vs the arm's TCP (spar_real.fingertips --apply)"})
+    shutil.copy(path, path.with_name(f"{path.stem}_{cal['calibration_id']}{path.suffix}"))
+    extra = {k: v for k, v in cal.items() if k not in ("calibration_id", "created", "cameras")}
+    extra["method"] = f"{cal.get('method', '')}; fixed camera registered to the arm's TCP".lstrip("; ")
+    doc = save_calibration(path, {**cal["cameras"], "side": side}, extra)
+    say(f"fixed camera moved by {np.round(-1000 * shift, 1).tolist()} mm (base frame): calibration "
+        f"{doc['calibration_id']} written to {path}; the previous one kept as {cal['calibration_id']}")
+    return doc
 
 
 def run(cfg: SparConfig, confirm: Callable[[str], bool], say: Callable[[str], None] = print,
@@ -111,9 +158,14 @@ def main(argv=None) -> int:
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", default=None, help="keep the captures here")
     ap.add_argument("--yes", action="store_true", help="do not ask before moving")
+    ap.add_argument("--apply", action="store_true",
+                    help="register the fixed camera to the arm's TCP with the result (writes the calibration file)")
     a = ap.parse_args(argv)
     ask = (lambda q: True) if a.yes else (lambda q: input(f"{q} [y/N] ").strip().lower() in ("y", "yes"))
-    run(SparConfig.from_yaml(a.config), ask, out_dir=a.out)
+    cfg = SparConfig.from_yaml(a.config)
+    res = run(cfg, ask, out_dir=a.out)
+    if a.apply:
+        register(cfg, res["rows"])
     return 0
 
 

@@ -1,7 +1,8 @@
 # X5 cell: calibrating at a new site (runbook)
 
 For the operator and for Claude at the cell. When every check passes it takes about 15 minutes: 10 to set up the
-camera and the sheet, 1 for the calibration (nothing moves), a few to read the checks and log the site. Each check
+camera and the sheet, 1 for the calibration (nothing moves), 2 for registering the camera to the arm (moves), a few
+to read the checks and log the site. Each check
 below gives the value that passes and the value measured in the lab on 2026-12-05. When a check fails, the table
 says what to do, so no diagnosis has to start from scratch.
 
@@ -46,6 +47,10 @@ was [0.331, 0.642, 0.129] m in the base frame (in front of the robot to its left
 
 ## 3. Lay the sheet at its place (arm at HOME)
 
+The calibration itself works with the sheet anywhere that both cameras see it: at HOME the wrist camera sees about
+x 0.13-0.39, y -0.20..0.29 m. The place below only adds the comparison with the reference, which checks the wrist
+camera and the plate. Elsewhere, step 4 says `board laid elsewhere` and skips the comparison.
+
 These are the `placement:` words of `x5_cell/calibration/board_reference.yaml`:
 
 - landscape across the robot, flat on the table;
@@ -76,7 +81,33 @@ Read its lines against this table:
 | `tilt from the wrist / fixed camera's depth: corrected by` | below 1.5 deg each | 1.06 / 0.09 deg |
 | `table: z ... by the fixed camera, ... by the wrist camera` | the two within 5 mm | -244.8 / -243.4 mm |
 | `board against its reference` | within 5 mm across, 5 mm in height, 1 deg | (recorded here) |
-| `check against the robot: ... fingertips N mm` | below 15 mm | 34 mm, known: section 6 |
+| `check against the robot: ... fingertips N mm` | about 30 mm on this X5 before step 4b (section 6) | 34 mm |
+
+## 4b. Register the fixed camera to the arm (moves, about 2 minutes)
+
+```bash
+python -m spar_real.fingertips --config $CFG --apply --out calibration/fingertips_<date>        # measure and register
+python -m spar_real.fingertips --config $CFG --out calibration/fingertips_<date>_check           # check
+```
+
+Each command asks before moving. The steps:
+
+1. The gripper closes at HOME.
+2. The TCP (HOME's orientation) visits five points above the table in front of the base, at least 4 cm up, and the
+   fixed camera captures at each. Keep the space around x 0.30-0.42, y -0.15..0.15 m clear.
+3. The arm returns to HOME by joints and the gripper opens.
+
+`--apply` shifts the fixed camera by the median fingertip offset across its view and writes the calibration (the
+previous file is kept).
+
+The check passes when the offset across the view is within 5 mm at the points. In the lab that was x: +1.8, +1.5,
+-3.8 and +1.1 mm. The other components are not errors:
+
+- along the view (y in the lab view), +14..+24 mm is the near-face bias: the camera sees only the fingers' near face;
+- z is within ±8 mm.
+
+A point with a bowl or the board right behind the fingers can read 2-3 cm off. Look at its saved image (the arm's
+fingertip drawn on it) before believing it.
 
 ## 5. When a check fails
 
@@ -86,30 +117,38 @@ Read its lines against this table:
 | printed size not 72.4 mm | Another print. It still works: the wrist camera measures it, or pass `--board-width-mm` measured with the ruler. The reference comparison then carries a few mm of error. |
 | tilt correction above 3 deg (`image only`) | The sheet is not flat (curled, on a cable). Flatten it and repeat. |
 | the two table heights differ by more than 5 mm | The sheet is not flat, or the fixed camera is too far or too oblique. Move the camera nearer and repeat. |
-| board against its reference above 5 mm / 1 deg | First check the sheet against step 3's words and repeat. Still off: the wrist camera moved on the gripper, or the arm's HOME differs. Run the full board calibration: `spar-real calibrate --config $CFG` (moves; plan, then the operator's yes). Then record a new reference (step 7). |
-| fingertips above 15 mm | Look at `spar-real snapshot` first. With the lab's offset, about [+25, -7, 0] mm, see section 6. Anything else: the fixed camera or the arm changed, so investigate before running tasks. |
+| board against its reference above 5 mm / 1 deg | First check the sheet against step 3's words and repeat. Still off: the wrist camera moved on the gripper, or the arm's HOME differs. The wrist camera's pose then has to be measured again. The full board calibration does not work on this X5 (section 6), so stop and decide with the operator. |
+| step 4b's check above 5 mm across the view | Look at the saved images first: a bowl or the board behind the fingers is the usual cause. Clear the area and repeat 4b. |
 
-## 6. Known: the arm's offset against the cameras (2026-12-05)
+## 6. Why step 4b: the arm's offset against the cameras (2026-12-05)
 
-The fixed camera sees the fingertips about 25 mm further along base +x than the arm reports its TCP. Grasps planned
-from the cameras would land about 2.5 cm off along x.
+The cameras agree with the robot's base: the pedestal's Link1 cylinder sections sit within 4 mm of the base origin
+in the fixed camera. The arm's reported TCP does not agree with them: in the tool-down poses of grasping, the
+fingertips sit about 25 mm further along base +x than the arm reports.
 
 | Measurement | Result |
 |---|---|
-| J7 turned 90 deg at HOME | the offset stayed in the base frame: not the gripper's mounting |
-| closed fingertips at HOME and at four points above the table (x 0.30, y -0.15..0.15, z -0.15/-0.20) | x offset +23..+28 mm everywhere |
-| y offset | about -7 mm after removing the near-face bias: the camera sees only the fingers' near face |
-| z offset | the closed fingertips within ±8 mm of the 185 mm TCP |
-| the robot's pedestal (Link1 cylinder sections) in the fixed camera's depth | centre within 4 mm of the base origin |
+| J7 turned 90 deg at HOME | the offset stays in the base frame: not the gripper's mounting |
+| HOME and four points above the table | x +23..+28 mm |
+| y and z | y about -8 mm after the near-face bias; z within ±8 mm of the 185 mm TCP |
 
-So the cameras agree with the robot's base, and the arm's reported TCP is off by about 2.5 cm. The arm-side cause
-(joint offsets or link lengths in the controller's model) is not identified.
+A full board calibration (`spar-real calibrate`, 2026-12-05, `calibration/tm004_x5_lab_cal_20261205_160014_BAD.yaml`)
+does not work on this X5:
 
-- **Fix (pending the operator's yes):** run the full board calibration. It solves the wrist camera and the board in
-  the arm's own reported frame, which is the frame grasps are commanded in.
-- **Then:** repeat the five-point check and record a new board reference. The check moves the arm and asks first:
-  `python -m spar_real.fingertips --config $CFG`.
-- **Until then:** step 4's fingertip check reads about 30 mm in this cell.
+- only 9 of its 15 views were reachable;
+- the arm's reported poses disagreed by 16.5 px rms (12 mm board scatter);
+- it put the wrist camera 1 cm from the flange axis (it is 8 cm) and the table 5 deg tilted.
+
+The arm's reported pose is off in a way that changes with the wrist's tilt, so no rigid camera mount fits it.
+Its return to the start pose also leaves other joints (the seventh axis' redundancy), so bring the arm back to HOME by
+joints afterwards.
+
+Hence step 4b: the fixed camera is registered to the arm's own TCP in the poses that matter, the robot being the
+calibration target. The wrist camera keeps its pose:
+
+- heights through it are right (they match the fixed camera's table within 2 mm);
+- positions across the table through it are about 2.5 cm off against the arm. Grasps are planned from the fixed
+  camera.
 
 Gripper measured on the same day: the closed fingertips reach 13 mm further from the flange than the open ones (a
 linkage gripper). The TCP of 185 mm is the closed fingertips, and the open ones end at about 172 mm.

@@ -15,6 +15,8 @@ move as long as nothing is taken apart.
 | Base plate | the metal plate under the robot's base; travels with the arm. The printed board is laid against its front edge to compare sites (`calibration/board_reference.yaml`) |
 | Table height | -244.8 mm by the fixed camera, -243.4 mm through the wrist camera (base frame, 2026-12-05, lab table). Measured again at every site (runbook step 4) |
 
-Known: the arm's reported TCP is about 25 mm short along base x of where both cameras see the fingertips
-(2026-12-05, the same at HOME, at J7 90 deg and at four points above the table). Grasps planned from the cameras
-land about 2.5 cm off until the cameras are calibrated in the arm's own frame: `calibration/runbook.md`, section 6.
+Known: in the tool-down poses of grasping, the arm's reported TCP is about 25 mm short along base x of where both
+cameras see the fingertips; across tilted poses its reported pose is not even consistent (a full board calibration
+does not fit: 16.5 px rms). The fixed camera is therefore registered to the arm's TCP with the robot as the target
+(`calibration/runbook.md`, step 4b and section 6). Through the wrist camera, heights are right and positions across
+the table are about 2.5 cm off against the arm.

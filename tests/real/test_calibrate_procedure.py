@@ -305,4 +305,13 @@ def test_the_board_reference_is_recorded_and_a_moved_board_is_reported(tmp_path,
     assert not a["same_place"] and a["turn_deg"] == pytest.approx(2.0, abs=0.2), a
     assert any(m.startswith("WARNING: the board is more than") for m in said), said
     assert yaml.safe_load(ref.read_text())["placement"] == "short edge against the plate"
+
+    # laid anywhere else (10 cm off): the calibration is as good, and no false alarm about the wrist camera
+    monkeypatch.setitem(globals(), "W_TRUE", make_T(np.eye(3), [-0.10, 0.0, 0.0]) @ moved)
+    said = []
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=said.append)
+    assert doc["board"]["against_reference"]["elsewhere"]
+    assert any(m.startswith("board laid elsewhere") for m in said) and not [m for m in said if m.startswith("WARNING")]
+    ds, rs = err(np.asarray(doc["cameras"]["side"]["T_parent_camera"]), SIDE_TRUE)
+    assert ds < 6.0 and rs < 0.4, (ds, rs)
     assert not [c for c in arm.calls if c[0] in ("set_position", "set_servo_angle", "motion_enable")]

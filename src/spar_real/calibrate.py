@@ -37,6 +37,7 @@ VIEW_SPECS: List[Tuple[float, float, float, float]] = [
 PRINT_AT_SIZE_TOL = 0.015  # a sheet measured this close to its nominal size was printed at 100 %: keep the nominal
 MAX_LEVEL_DEG = 3.0        # the image pose's tilt is corrected by the depth plane only when they agree this well
 REF_SHIFT_MM, REF_TURN_DEG = 5.0, 1.0  # the board this close to its reference place: the cell is as it was
+ELSEWHERE_MM, ELSEWHERE_DEG = 30.0, 5.0  # farther: the sheet was laid somewhere else, nothing to compare
 REFINE_AFTER = 6  # views after which the nominal camera pose is replaced by the measured one
 MIN_MARKERS = 2
 FINGER_CLEARANCE_M = 0.12  # fingertips stay at least this far above the board
@@ -368,7 +369,8 @@ def compare_board_reference(ref: Dict[str, Any], centre: np.ndarray, T_base_boar
             "shift_mm": shift.round(1).tolist(), "horizontal_mm": horizontal, "turn_deg": float(turn),
             "marker_mm": [1000 * float(ref["board"]["marker_m"]), 1000 * float(marker_m)],
             "same_place": bool(horizontal <= REF_SHIFT_MM and abs(shift[2]) <= REF_SHIFT_MM
-                               and abs(turn) <= REF_TURN_DEG)}
+                               and abs(turn) <= REF_TURN_DEG),
+            "elsewhere": bool(horizontal > ELSEWHERE_MM or abs(turn) > ELSEWHERE_DEG)}
 
 
 def board_reference_doc(doc: Dict[str, Any], placement: str) -> Dict[str, Any]:
@@ -508,7 +510,11 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
             say("WARNING: more than 15 mm; look at `spar-real snapshot` before moving the arm")
     else:
         say("check against the robot: the gripper is not in the fixed camera's view")
-    if against:
+    if against and against["elsewhere"]:
+        say(f"board laid elsewhere than its reference place ({against['horizontal_mm']:.0f} mm away, turned "
+            f"{against['turn_deg']:+.0f} deg): the calibration does not need the place; lay it there to check "
+            f"the wrist camera against the reference")
+    elif against:
         a = against
         say(f"board against its reference ({a['reference']}, {a['recorded']}): {a['horizontal_mm']:.1f} mm across "
             f"{a['shift_mm'][:2]}, {a['shift_mm'][2]:+.1f} mm in height, turned {a['turn_deg']:+.2f} deg; markers "
