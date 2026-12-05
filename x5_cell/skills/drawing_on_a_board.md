@@ -4,8 +4,14 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
 ---
 - What worked on 2026-12-05 (X5, a blue whiteboard marker, a 23 x 30 cm whiteboard on the table):
   - a simple house (8 cm walls, a roof, a door and a window);
-  - then an original cubist-style face, 11 x 10.5 cm, in the middle of the wiped board.
-  Both came out with solid lines and no stray dots.
+  - two original cubist-style faces, about 10 cm, in the middle of the wiped board.
+  All came out with solid lines and no stray dots.
+- The fast path, one command (151 s on 2026-12-05, the pen moved in the fingers just before):
+  `python -m spar_real.draw --config CFG --yes face --style 2 --center X Y --size-mm 105 --touch-first --fresh --max-descent-mm 80`
+  - It touches three spread points on the drawing's own lines, starting from where the pen is, then draws.
+  - `house`, `face --style 1|2` and `lines FILE.json` are the drawings it knows.
+  - Before running it, check the placement against the camera image (below): it is the one step that went wrong.
+  - Most of the time is the first touch's slow descent from about 5 cm. Start lower when the pen's tip height is known.
 - Look before drawing:
   - Find the board's four corners in the fixed camera's image. Intersect each corner pixel's ray with the board's plane. Do not use brightness or depth masks: on 2026-12-05 one leaked onto the table and put an edge 6 cm too far, and a face went off the board.
   - Draw the planned lines over the image. Check that every line is at least 3 cm inside the corners, and that it is what was asked for.
@@ -21,6 +27,7 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
   - One slow straight descent (2 mm/s) watches the joint torques. It stops when the joints a vertical force at the tip turns (J4 the most) change, at about 3 N on a felt tip. Then it backs off 3 mm.
   - The pen draws 0.5 mm above where the touch felt it. That height is steady within about 0.3 mm. The moment of first contact is not: the joints' free-air ripple threw every estimate of it off by up to 3 mm.
   - Start each descent at least 1 cm above the surface. The first 4-5 s learn the torques' noise.
+  - The descent ends at most where the arm still reaches. Near the base, J4 limits how deep it can go.
   - Every touch leaves a dot of ink, and the operator does not want stray dots:
     - touch only on the drawing's own lines (`--touch-first` picks three spread points on them);
     - touch only as few times as needed.
