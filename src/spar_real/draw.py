@@ -3,7 +3,8 @@ table). Moves; asks first unless --yes. Never commands the gripper: the pen stay
 
     python -m spar_real.draw --config CFG touch --at 0.33 0.0 [--at X Y ...]   find the surface by feel
     python -m spar_real.draw --config CFG house --center 0.33 0.0 [--size-mm 80] [--up=-x]
-    python -m spar_real.draw --config CFG lines strokes.json                     [[[x, y], ...], ...] (m, base)
+    python -m spar_real.draw --config CFG face --center 0.32 0.0 [--size-mm 105]       a cubist-style face
+    python -m spar_real.draw --config CFG lines strokes.json [--touch-first]     [[[x, y], ...], ...] (m, base)
 
 The cameras put a board's surface within about 5 mm and a held pen's tip within about 1 cm along the tool axis: not
 enough to put ink on a board without crushing the tip. `touch` finds the height by feel: the tool comes down in one
@@ -12,19 +13,23 @@ they change. Only the joints a vertical force at the pen's tip turns are watched
 X5 in the drawing pose mostly J4, the elbow: about 0.3 N m per N, then J2 and J3). Each is compared with itself
 1-2 s before (means over 0.1 s now and over that second) and with the trend free air gives it over the height
 (see ContactWatch). The noise of that change is learned during 2 s of steady motion after the first 2.3 s, so the
-descent must start at least 10 mm above the surface. The height of first contact is taken back where the change
-began.
+descent must start at least 10 mm above the surface. The touch records where it felt the pen (the joint past its
+limit, about 3 N on a felt tip): a steady force, so a steady height, within about 0.3 mm. Where the pen first met
+the board is not: the joints' free-air ripple (about 7 counts) moved every estimate of it by up to 3 mm. The pen
+draws 0.5 mm above the felt height.
 
 Readings at rest are no use for this: after every stop the joints' friction leaves 20-60 counts of torque that
 differ from stop to stop (2026-12-05: a descent in 1 mm steps "felt" contact 3 cm above the board, three times).
 
 The surface's TCP heights at the touched points are kept in outputs/draw/surface.json (a plane through three or more
-points); `house` and `lines` draw on that plane, pressing the pen 1 mm into it. They hold only while the pen stays
-where it was in the fingers: touch again after it was regripped or pushed.
+points). Touches add up there, each replacing any within 1 cm, and `house` and `lines` draw on the surface they span:
+at each point, a plane fitted to the touches weighted by their nearness. A board touched once at a few spread points
+therefore needs no more touches (each leaves a dot of ink) while the pen stays where it was in the fingers; touch
+again (`touch --fresh`) after it was regripped or pushed, on the next drawing's own lines.
 
-2026-12-05, X5, a whiteboard marker on a thin whiteboard: the touches stopped 1-2 mm past first contact (each left
-a dot of ink), at three points 4 mm apart in the arm's height over 12 cm of a flat board (the arm's own error). A
-house drawn 1 mm into that plane came out with solid lines.
+2026-12-05, X5, a whiteboard marker on a thin whiteboard: touches 10 cm apart on the flat board differed by up to
+3 mm in the arm's height (the arm's own error), smoothly. A house drawn from 0.1 mm below to 1.2 mm above the felt
+heights came out with solid lines.
 
 The Topstar X5's joint torques are read with its library's XGetAllAxisTorque (not wrapped by the Python SDK): seven
 integers in the controller's units, live only while the servo is on. 2026-12-05: noise at rest about 1 count
@@ -61,11 +66,11 @@ HARD_COUNTS = 60.0         # any joint this far from its free-air mean (2026-12-
 PERSIST = 3                # readings in a row past a limit
 MAIN_FRAC = 0.7            # and the joint the force turns most (watched first) past this fraction of its own limit:
                            # 2026-12-05, J2 alone drifted past its limit in free air while J4 stayed still
-ONSET = 0.25
+INK_ABOVE_FELT_M = 0.0005  # the pen draws this far above where the touch felt it (pressing about 3 N there, 1-6 N)
 FORCE_JOINT_FRAC = 0.2     # joints watched: those a vertical tip force turns at least this much of the most
 BACKOFF_M = 0.003          # straight up after the stop
 MAX_TILT_DEG = 5.0         # the tool must point straight down
-PRESS_M = 0.001            # how far the drawing pen is pressed into the touched surface (a felt tip: 1-3 N)
+PRESS_M = 0.0              # how much deeper than the touched drawing height (negative: lighter)
 LIFT_M = 0.010             # above the surface between strokes
 NEXT_START_M = 0.012       # later touches start this far above the previous contact
 NEXT_RANGE_M = 0.020       # and go at most this far down
@@ -183,30 +188,6 @@ class ContactWatch:
             return True
         return False
 
-    def onset_z(self) -> Optional[float]:
-        """TCP z where the force began: the change on the joint that stopped it, from where it was ONSET of its size
-        at the stop up to the stop, fitted with a straight line in time (a force building at a steady rate) and
-        followed back to zero."""
-        if self.at is None:
-            return None
-        d_at = self.change[self.at]
-        lim = self.limit if self.limit is not None else np.full(len(d_at), HARD_COUNTS)
-        j = int(np.argmax(np.abs(d_at) / lim))
-        i = self.at
-        while i > 0 and self.change[i - 1] is not None and abs(self.change[i - 1][j]) > ONSET * abs(d_at[j]):
-            i -= 1
-        t_at = self.t[self.at]
-        if self.at - i >= 3:
-            tt = np.array(self.t[i:self.at + 1])
-            dd = np.array([self.change[k][j] for k in range(i, self.at + 1)]) * np.sign(d_at[j])
-            a, b = np.polyfit(tt, dd, 1)
-            t_on = -b / a if a > 0 else self.t[i]
-            t_on = float(np.clip(t_on, self.t[i] - (t_at - self.t[i]), t_at))
-        else:
-            t_on = self.t[i]
-        k = int(np.clip(np.searchsorted(self.t, t_on - NOW_S / 2), 0, len(self.z) - 1))
-        return self.z[k]
-
 
 # ------------------------------------------------------------------------------------------------- surface
 def fit_surface(points: Sequence[Sequence[float]]) -> np.ndarray:
@@ -215,6 +196,20 @@ def fit_surface(points: Sequence[Sequence[float]]) -> np.ndarray:
     if len(P) < 3:
         return np.array([P[:, 2].mean(), 0.0, 0.0])
     return np.linalg.lstsq(np.c_[np.ones(len(P)), P[:, :2]], P[:, 2], rcond=None)[0]
+
+
+NEAR_M = 0.02              # touches this close count fully in the surface's local plane; farther ones less
+
+
+def surface_z_at(points: Sequence[Sequence[float]], x: float, y: float) -> float:
+    """The drawing height at (x, y): a plane fitted to the touched points, each weighted 1 / (1 + (d / NEAR_M)^2)
+    by its distance d (flat for fewer than three)."""
+    P = np.asarray(points, float)
+    if len(P) < 3:
+        return float(P[:, 2].mean())
+    w = 1.0 / (1.0 + (np.hypot(P[:, 0] - x, P[:, 1] - y) / NEAR_M) ** 2)
+    A = np.c_[np.ones(len(P)), P[:, 0] - x, P[:, 1] - y] * np.sqrt(w)[:, None]
+    return float(np.linalg.lstsq(A, P[:, 2] * np.sqrt(w), rcond=None)[0][0])
 
 
 def plane_tilt_deg(plane: Sequence[float]) -> float:
@@ -262,10 +257,53 @@ def house(center_xy: Sequence[float], size_m: float = 0.08, up: str = "-x") -> L
     return [np.array([c + (u - mid[0]) * right + (v - mid[1]) * upv for u, v in line]) for line in uv]
 
 
+def _arc(cx, cy, rx, ry, a0, a1, n):
+    a = np.radians(np.linspace(a0, a1, n))
+    return np.c_[cx + rx * np.cos(a), cy + ry * np.sin(a)]
+
+
+def cubist_face(center_xy: Sequence[float], size_m: float = 0.10, up: str = "-x") -> List[np.ndarray]:
+    """An original cubist-style face (one half in profile, one half frontal: an almond eye, a side eye, a split down
+    the middle, a cheek plane, two strands of hair) as polylines in the base frame, its bounding box (about size_m
+    across) centred on `center_xy`. Drawn on 2026-12-05 at 0.108 m."""
+    right = _arc(0.0, 0.0, 0.9, 1.0, 90, -94, 22)
+    profile = np.array([(-0.3, -0.92), (-0.42, -0.72), (-0.62, -0.62), (-0.46, -0.52), (-0.64, -0.42), (-0.5, -0.3),
+                        (-0.56, -0.18), (-1.0, -0.06), (-0.62, 0.40), (-0.66, 0.58), (-0.5, 0.85), (0.0, 1.0)])
+    almond = np.vstack([_arc(0.40, 0.12, 0.24, 0.30, 140, 40, 8), _arc(0.40, 0.48, 0.24, 0.30, -40, -140, 8)[1:]])
+    hair = []
+    for k, off in enumerate((0.14, 0.28)):
+        a = np.radians(np.linspace(95, 15, 14))
+        w = 0.035 * np.sin(np.linspace(0, 4 * np.pi, 14) + k)
+        hair.append(np.c_[(0.9 + off + w) * np.cos(a), (1.0 + off + w) * np.sin(a)])
+    uv = [np.vstack([right, profile]), np.vstack([almond, almond[:1]]), _arc(0.40, 0.30, 0.08, 0.08, 0, 360, 14),
+          np.array([(-0.20, 0.42), (-0.46, 0.30), (-0.20, 0.18)]), _arc(-0.29, 0.30, 0.05, 0.05, 0, 360, 10),
+          np.array([(0.10, 0.55), (0.40, 0.62), (0.70, 0.52)]), np.array([(-0.02, -0.50), (0.18, -0.44), (0.42, -0.56)]),
+          np.array([(0.05, 1.0), (-0.02, 0.62), (0.10, 0.05), (-0.06, -0.40), (0.02, -0.99)]),
+          np.array([(0.50, -0.05), (0.80, -0.26), (0.46, -0.32), (0.50, -0.05)])] + hair
+    allp = np.vstack(uv)
+    mid, span = (allp.min(0) + allp.max(0)) / 2, float(np.ptp(allp, 0).max())
+    upv = np.array(UP[up])
+    rightv = np.array([upv[1], -upv[0]])
+    c = np.asarray(center_xy, float)
+    k = size_m / span
+    return [np.array([c + k * (u - mid[0]) * rightv + k * (v - mid[1]) * upv for u, v in line]) for line in uv]
+
+
 def house_touch_points(strokes: Sequence[np.ndarray]) -> List[Tuple[float, float]]:
     """Three points on the house's own lines (two bottom corners, the roof's top), spread for a plane."""
     walls, roof = strokes[0], strokes[1]
     return [tuple(walls[1]), tuple(walls[2]), tuple(roof[1])]
+
+
+def spread_touch_points(strokes: Sequence[np.ndarray]) -> List[Tuple[float, float]]:
+    """Three of the drawing's own vertices spread as far as they go (the two farthest apart, then the one farthest
+    from the line through them): touches there span its plane, and their dots of ink fall on its lines."""
+    P = np.unique(np.round(np.vstack(strokes), 6), axis=0)
+    D = np.linalg.norm(P[:, None] - P[None], axis=2)
+    i, j = np.unravel_index(int(np.argmax(D)), D.shape)
+    d = P[j] - P[i]
+    k = int(np.argmax(np.abs(d[0] * (P[:, 1] - P[i, 1]) - d[1] * (P[:, 0] - P[i, 0]))))
+    return [tuple(P[i]), tuple(P[j]), tuple(P[k])]
 
 
 # ------------------------------------------------------------------------------------------------- moves
@@ -296,6 +334,16 @@ class X5Line:
 
     def stop(self) -> None:
         self.c.stop()
+
+    def unreachable(self, T_tcp: np.ndarray) -> Optional[str]:
+        """Why a straight line cannot end at T_tcp (the arm angle and configuration kept), or None. No motion."""
+        from spar.backends.x5_xarm import T_to_pose_x5
+        from spar.geometry import invert_T
+        Tf = np.asarray(T_tcp) @ invert_T(self.b._T_ctrl_tcp)
+        q0 = self.c.joints()
+        pose0, cfg = self.c.fk(q0)
+        q, why = self.arm._ik_checked(T_to_pose_x5(Tf) + list(pose0[6:9]), cfg, q0, Tf)
+        return None if q is not None else why
 
     def arrived(self) -> bool:
         st = self.c.state()
@@ -374,31 +422,56 @@ class Pen:
                "limit": None if watch.limit is None else watch.limit.round(1).tolist(),
                "samples": {"t": watch.t, "z": watch.z, "tau": np.round(watch.tau, 1).tolist()}}
         if hit:
-            res["tcp_z"] = watch.onset_z()
-            res["change_at_stop"] = np.round(watch.change[watch.at], 1).tolist()
             res["detect_z"] = watch.z[watch.at]
+            res["tcp_z"] = res["detect_z"] + INK_ABOVE_FELT_M
+            res["change_at_stop"] = np.round(watch.change[watch.at], 1).tolist()
         self.go(x, y, stop_z + BACKOFF_M)
         return res
 
-    def draw(self, strokes: Sequence[np.ndarray], plane: Sequence[float], press_m: float = PRESS_M) -> None:
+    def check(self, strokes: Sequence[np.ndarray], points: Sequence[Sequence[float]],
+              press_m: float = PRESS_M) -> List[Tuple[float, float, float, str]]:
+        """Every point of the drawing, at its drawing height and lifted, that the arm cannot reach (no motion).
+        2026-12-05: points 26 cm from the X5's base, tool down at the board, needed J4 past its limit margin."""
+        bad = []
+        for line in strokes:
+            for x, y in line:
+                z = surface_z_at(points, x, y)
+                for zz in (z - press_m, z + LIFT_M):
+                    why = self.line.unreachable(self.T(x, y, zz))
+                    if why:
+                        bad.append((float(x), float(y), float(zz), why))
+        return bad
+
+    def draw(self, strokes: Sequence[np.ndarray], points: Sequence[Sequence[float]], press_m: float = PRESS_M) -> None:
+        """Each line: over its start, down, along it, up; the heights from the touched points."""
+        def z(x, y):
+            return surface_z_at(points, x, y)
+
         for i, line in enumerate(strokes):
             x0, y0 = line[0]
-            self.over(x0, y0, surface_z(plane, x0, y0) + LIFT_M)
+            self.over(x0, y0, z(x0, y0) + LIFT_M)
             for x, y in line:
-                self.go(x, y, surface_z(plane, x, y) - press_m)
+                self.go(x, y, z(x, y) - press_m)
             x1, y1 = line[-1]
-            self.go(x1, y1, surface_z(plane, x1, y1) + LIFT_M)
+            self.go(x1, y1, z(x1, y1) + LIFT_M)
             self.say(f"  line {i + 1}/{len(strokes)} drawn")
         p = self.where()
         self.go(p[0], p[1], p[2] + 0.04)
 
 
 # ------------------------------------------------------------------------------------------------- files
-def save_surface(path: Path, touches: Sequence[Dict], R: np.ndarray) -> Dict:
-    pts = [[*t["xy"], t["tcp_z"]] for t in touches if t["found"]]
+def save_surface(path: Path, touches: Sequence[Dict], R: np.ndarray, fresh: bool = False) -> Dict:
+    """Keep the touches that found the surface, with those already in the file (unless `fresh`) that are more than
+    1 cm from every new one."""
+    new = [t for t in touches if t.get("found")]
+    old = []
+    if not fresh and path.exists():
+        old = [t for t in json.loads(path.read_text()).get("touches", []) if t.get("found")
+               and all(np.hypot(t["xy"][0] - n["xy"][0], t["xy"][1] - n["xy"][1]) > 0.01 for n in new)]
+    keep = old + new
+    pts = [[*t["xy"], t["tcp_z"]] for t in keep]
     doc = {"created": time.strftime("%Y-%m-%dT%H:%M:%S"), "created_s": time.time(), "points": pts,
-           "plane": fit_surface(pts).tolist() if pts else None, "tool_R": np.asarray(R).tolist(),
-           "touches": [{k: v for k, v in t.items()} for t in touches]}
+           "plane": fit_surface(pts).tolist() if pts else None, "tool_R": np.asarray(R).tolist(), "touches": keep}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=1))
     return doc
@@ -449,21 +522,21 @@ def main(argv=None) -> int:
     ap.add_argument("--yes", action="store_true", help="do not ask before moving")
     ap.add_argument("--speed-percent", type=int, default=30)
     ap.add_argument("--surface", default=SURFACE_FILE)
+    ap.add_argument("--from-z", type=float, default=None, help="TCP z (m) to start the first touch from (default: "
+                                                               "where it is); at least 1 cm above the surface")
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("touch")
     t.add_argument("--at", nargs=2, type=float, action="append", metavar=("X", "Y"), required=True)
-    t.add_argument("--from-z", type=float, default=None, help="TCP z (m) to start the first descent from "
-                                                              "(default: where it is)")
     t.add_argument("--max-descent-mm", type=float, default=60.0)
-    t.add_argument("--add", action="store_true", help="add to the touched surface (replacing points within 1 cm)")
-    for name in ("house", "lines"):
+    t.add_argument("--fresh", action="store_true", help="forget the touches made before (the pen was regripped)")
+    for name in ("house", "face", "lines"):
         d = sub.add_parser(name)
         d.add_argument("--press-mm", type=float, default=1000 * PRESS_M)
         d.add_argument("--touch-first", action="store_true", help="touch on the drawing's own lines first")
         d.add_argument("--max-descent-mm", type=float, default=60.0)
-        if name == "house":
+        if name in ("house", "face"):
             d.add_argument("--center", nargs=2, type=float, required=True, metavar=("X", "Y"))
-            d.add_argument("--size-mm", type=float, default=80.0)
+            d.add_argument("--size-mm", type=float, default=80.0 if name == "house" else 105.0)
             d.add_argument("--up", choices=sorted(UP), default="-x")
         else:
             d.add_argument("file")
@@ -475,10 +548,12 @@ def main(argv=None) -> int:
     strokes: List[np.ndarray] = []
     if a.cmd == "house":
         strokes = house(a.center, a.size_mm / 1000.0, a.up)
+    elif a.cmd == "face":
+        strokes = cubist_face(a.center, a.size_mm / 1000.0, a.up)
     elif a.cmd == "lines":
         strokes = [np.asarray(line, float) for line in json.loads(Path(a.file).read_text())]
     at = a.at if a.cmd == "touch" else (house_touch_points(strokes) if a.touch_first and a.cmd == "house" else
-                                        [tuple(strokes[0][0])] if a.touch_first else [])
+                                        spread_touch_points(strokes) if a.touch_first else [])
     plan = []
     if at:
         plan.append("touch the surface at " + ", ".join(f"({x:.3f}, {y:+.3f})" for x, y in at))
@@ -494,8 +569,7 @@ def main(argv=None) -> int:
         pen = Pen(b, X5JointTorque(b.arm), joints=x5_force_joints(b))
         print(f"watching J{', J'.join(str(j + 1) for j in pen.joints)} (a vertical force at the tip turns them)")
         if at:
-            touches, z0, rng = [], (a.from_z if getattr(a, "from_z", None) is not None else pen.where()[2]), \
-                a.max_descent_mm / 1000.0
+            touches, z0, rng = [], (a.from_z if a.from_z is not None else pen.where()[2]), a.max_descent_mm / 1000.0
             for x, y in at:
                 print(f"touch at ({x:.3f}, {y:+.3f}) from TCP z {1000 * z0:.1f} mm, at most {1000 * rng:.0f} mm down")
                 res = pen.touch(x, y, z0, rng)
@@ -507,21 +581,29 @@ def main(argv=None) -> int:
                 print(f"  contact at TCP z {1000 * res['tcp_z']:.2f} mm (felt at {1000 * res['detect_z']:.2f}, "
                       f"stopped at {1000 * res['stop_z']:.2f}; change {res['change_at_stop']})")
                 z0, rng = res["tcp_z"] + NEXT_START_M, NEXT_RANGE_M
-            if getattr(a, "add", False) and surf_path.exists():
-                old = [t for t in json.loads(surf_path.read_text()).get("touches", []) if t.get("found")
-                       and min(np.hypot(t["xy"][0] - x, t["xy"][1] - y) for x, y in at) > 0.01]
-                touches = old + touches
-            doc = save_surface(surf_path, touches, pen.R)
+            doc = save_surface(surf_path, touches, pen.R, fresh=getattr(a, "fresh", False))
             if not all(t["found"] for t in touches):
                 return 2
-            print(f"surface: {np.round(doc['points'], 4).tolist()}, tilted {plane_tilt_deg(doc['plane']):.2f} deg "
-                  f"-> {surf_path}")
+            print(f"surface: {len(doc['points'])} points {np.round(doc['points'], 4).tolist()}, tilted "
+                  f"{plane_tilt_deg(doc['plane']):.2f} deg -> {surf_path}")
             if plane_tilt_deg(doc["plane"]) > MAX_PLANE_TILT_DEG:
                 print(f"the touched surface is tilted more than {MAX_PLANE_TILT_DEG} deg: a touch was wrong; not drawing")
                 return 3
         if strokes:
+            # the drawing is placed by the caller: look first (draw it over the fixed camera's image, inside the
+            # board's corners, centred unless asked otherwise); this checks only the touches and the reach
             doc = load_surface(surf_path)
-            pen.draw(strokes, doc["plane"], a.press_mm / 1000.0)
+            P = np.asarray(doc["points"])
+            far = max(float(np.min(np.hypot(P[:, 0] - x, P[:, 1] - y))) for x, y in np.vstack(strokes))
+            if far > 0.08:
+                print(f"part of the drawing is {100 * far:.0f} cm from every touch: touch on its lines first "
+                      f"(--touch-first); not drawing")
+                return 4
+            bad = pen.check(strokes, doc["points"], a.press_mm / 1000.0)
+            if bad:
+                print(f"{len(bad)} points out of reach, e.g. {np.round(bad[0][:3], 4).tolist()}: {bad[0][3]}; not drawing")
+                return 5
+            pen.draw(strokes, doc["points"], a.press_mm / 1000.0)
     finally:
         b.close()
     return 0

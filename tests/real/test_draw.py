@@ -126,16 +126,17 @@ def test_one_side_joint_alone_is_not_contact():
     assert hit is None
 
 
-@pytest.mark.parametrize("stiff_n_per_mm, within_m", [(1.0, 0.001), (4.0, 0.0004)])
-def test_contact_on_real_noise_is_felt_soon_and_placed_right(stiff_n_per_mm, within_m):
-    """A soft surface builds force slowly: felt later along the way and placed less exactly (by force, the same)."""
+@pytest.mark.parametrize("when_s", [4.0, 5.0, 6.0])
+@pytest.mark.parametrize("stiff_n_per_mm", [1.0, 2.0, 4.0])
+def test_contact_on_real_noise_is_felt_at_a_steady_force(stiff_n_per_mm, when_s):
+    """The touch is felt at about the same force wherever the joints' free-air ripple is: a soft surface is felt
+    deeper, at the same force."""
     t, z, tau = real_descent()
-    surface = z[np.searchsorted(t, 5.0)]                          # met 5 s into the descent
+    surface = z[np.searchsorted(t, when_s)]
     force = stiff_n_per_mm * np.clip(1000 * (surface - z), 0, None)
     w, hit = replay(t, z, tau + force[:, None] * PUSH)
     assert hit is not None
-    assert force[hit] < 4.0                                       # felt before 4 N
-    assert w.onset_z() == pytest.approx(surface, abs=within_m)
+    assert 0.5 < force[hit] < 6.0                                 # the real touches: no harm to the marker
 
 
 def test_free_air_descent_is_not_contact(clock):
@@ -151,7 +152,8 @@ def test_contact_stops_soon_and_finds_where_it_began(clock):
     res = pen.touch(0.33, 0.0, -0.140, 0.030)
     assert res["found"]
     assert arm.min_z > -0.1583 - 0.0015                           # pressed less than 1.5 mm (6 N)
-    assert res["tcp_z"] == pytest.approx(-0.1583, abs=0.0006)
+    assert -0.1583 - 0.0012 < res["detect_z"] < -0.1583
+    assert res["tcp_z"] == pytest.approx(res["detect_z"] + draw.INK_ABOVE_FELT_M)
     assert arm.T[2, 3] == pytest.approx(res["stop_z"] + draw.BACKOFF_M)
 
 
@@ -210,8 +212,55 @@ def test_house_upright_toward_the_robot():
 def test_draw_presses_into_the_plane_and_lifts_between_lines(clock):
     pen, arm = pen_on(clock, surface=-0.17)
     lines = draw.house((0.33, 0.0), 0.08)
-    pen.draw(lines, [-0.17, 0.0, 0.0], 0.0005)
+    pen.draw(lines, [(0.25, -0.1, -0.17), (0.4, 0.0, -0.17), (0.25, 0.1, -0.17)], 0.0005)
     zs = np.array([m[2] for m in arm.moves])
     assert zs.min() == pytest.approx(-0.1705)
     assert np.isclose(zs, -0.1705).sum() == sum(len(line) for line in lines)
     assert arm.T[2, 3] > -0.17 + draw.LIFT_M
+
+
+def test_spread_touch_points_span_the_drawing():
+    lines = [np.array([[0.0, 0.0], [0.1, 0.0], [0.1, 0.01]]), np.array([[0.05, 0.08], [0.05, 0.02]])]
+    pts = draw.spread_touch_points(lines)
+    verts = {tuple(v) for line in lines for v in line}
+    assert len(set(pts)) == 3 and set(pts) <= verts               # on the drawing's own lines
+    a, b, c = (np.array(p) for p in pts)
+    assert abs(np.cross(b - a, c - a)) / 2 >= 0.9 * 0.004          # near the largest triangle, (0, 0) (0.1, 0) (0.05, 0.08)
+
+
+def test_surface_follows_the_touches_near_each_point():
+    flat = [(0.3, -0.1, -0.15), (0.4, -0.1, -0.15), (0.3, 0.1, -0.15), (0.4, 0.1, -0.15)]
+    assert draw.surface_z_at(flat, 0.35, 0.0) == pytest.approx(-0.15)
+    tilted = [(x, y, -0.15 + 0.02 * x) for x, y, _ in flat]
+    assert draw.surface_z_at(tilted, 0.5, 0.0) == pytest.approx(-0.15 + 0.01)   # a plane carries on outside
+    # bent like the X5's height error: near a touch the surface follows it, not the plane through all of them
+    bent = flat + [(0.35, 0.0, -0.153)]
+    assert draw.surface_z_at(bent, 0.35, 0.0) == pytest.approx(-0.153, abs=0.0006)
+    assert draw.surface_z_at(bent, 0.4, 0.1) == pytest.approx(-0.15, abs=0.0006)
+
+
+def test_touches_add_up_and_replace_close_ones(tmp_path):
+    f = tmp_path / "surface.json"
+    t = lambda x, y, z: {"found": True, "xy": [x, y], "tcp_z": z}
+    draw.save_surface(f, [t(0.3, 0.0, -0.15), t(0.4, 0.0, -0.151)], np.eye(3))
+    doc = draw.save_surface(f, [t(0.305, 0.0, -0.152), {"found": False, "xy": [0.5, 0.0]}], np.eye(3))
+    assert sorted(map(tuple, doc["points"])) == [(0.305, 0.0, -0.152), (0.4, 0.0, -0.151)]
+    doc = draw.save_surface(f, [t(0.2, 0.1, -0.149)], np.eye(3), fresh=True)
+    assert doc["points"] == [[0.2, 0.1, -0.149]]
+
+
+def test_check_lists_points_out_of_reach(clock):
+    pen, arm = pen_on(clock, surface=-0.17)
+    arm.unreachable = lambda T: "J4 past its limit" if T[0, 3] < 0.27 else None
+    lines = [np.array([[0.26, 0.0], [0.30, 0.0]])]
+    bad = pen.check(lines, [(0.3, 0.0, -0.17)], 0.0)
+    assert [(x, why) for x, y, z, why in bad] == [(0.26, "J4 past its limit")] * 2   # drawn and lifted
+    assert arm.moves == []
+
+
+def test_cubist_face_is_centred_and_sized():
+    lines = draw.cubist_face((0.322, -0.005), 0.105)
+    A = np.vstack(lines)
+    assert np.allclose((A.min(0) + A.max(0)) / 2, [0.322, -0.005])
+    assert np.ptp(A, 0).max() == pytest.approx(0.105)
+    assert len(lines) == 11

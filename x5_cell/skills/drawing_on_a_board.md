@@ -2,16 +2,37 @@
 title: Drawing on a board or paper with a held pen or marker
 use_when: a pen, marker or brush already held tip-down draws, writes or marks something on a whiteboard, paper or another flat surface lying on the table
 ---
-- What worked on 2026-12-05 (X5): a simple house, 8 cm walls with a roof, door and window, drawn with a blue whiteboard marker on a thin whiteboard lying on the table. Everything was in one go: touch the surface by feel at three points, then draw at 1 mm into it.
-- Never take the drawing height from the cameras. They put a board's surface within about 5 mm and a held pen's tip within about 1 cm along the tool axis. Strokes planned 11-14 mm above the camera's board left no ink. The arm's own height is also off by several millimetres between places: three touches on a flat board came out 4 mm apart over 12 cm. Find the height by touching, at the places where the drawing will be.
-- The touch tool is `python -m spar_real.draw --config CFG touch --at X Y ...` (X5). Each touch comes down in one slow straight line (2 mm/s) while it reads the joint torques. It stops as soon as the joints a vertical force at the tip turns (J4 the most) change, backs off 3 mm, and records where the force began.
-  - Start each descent at least 1 cm above where the surface can be: the first 4-5 s of the descent learn the torques' noise.
-  - Touch on the drawing's own lines: the touch leaves a dot of ink. For a figure, touch its two lowest corners and its top. `house --touch-first` does that.
-  - Three touches make a plane. If it tilts more than 2 degrees, a touch was wrong; touch that point again (`touch --at X Y --add`).
-- Draw 1 mm into the touched height. A felt tip gives about 1 mm under 1-3 N; the touch stops at about that force. Half a millimetre or less leaves broken lines where the plane is off a little.
+- What worked on 2026-12-05 (X5, a blue whiteboard marker, a 23 x 30 cm whiteboard on the table):
+  - a simple house (8 cm walls, a roof, a door and a window);
+  - then an original cubist-style face, 11 x 10.5 cm, in the middle of the wiped board.
+  Both came out with solid lines and no stray dots.
+- Look before drawing:
+  - Find the board's four corners in the fixed camera's image. Intersect each corner pixel's ray with the board's plane. Do not use brightness or depth masks: on 2026-12-05 one leaked onto the table and put an edge 6 cm too far, and a face went off the board.
+  - Draw the planned lines over the image. Check that every line is at least 3 cm inside the corners, and that it is what was asked for.
+  - Put the drawing in the middle of the board unless told otherwise. Size it to about half of the board's shorter side.
+- Check the reach before moving (`spar_real.draw` checks every point, drawn and lifted, by inverse kinematics):
+  - With the tool pointing down at the board, the X5's elbow (J4) runs out of range about 26 cm from the base.
+  - Move the drawing away from the base, or shrink it, rather than tilting the pen.
+- Never take the drawing height from the cameras:
+  - They put a board's surface within about 5 mm and a held pen's tip within about 1 cm.
+  - The arm's own height is off by a few millimetres from place to place. On 2026-12-05 one flat board read 3 mm higher at one end, smoothly, in a plane.
+  - Find the height by touching.
+- Touching (`python -m spar_real.draw --config CFG touch --at X Y ...`, X5):
+  - One slow straight descent (2 mm/s) watches the joint torques. It stops when the joints a vertical force at the tip turns (J4 the most) change, at about 3 N on a felt tip. Then it backs off 3 mm.
+  - The pen draws 0.5 mm above where the touch felt it. That height is steady within about 0.3 mm. The moment of first contact is not: the joints' free-air ripple threw every estimate of it off by up to 3 mm.
+  - Start each descent at least 1 cm above the surface. The first 4-5 s learn the torques' noise.
+  - Every touch leaves a dot of ink, and the operator does not want stray dots:
+    - touch only on the drawing's own lines (`--touch-first` picks three spread points on them);
+    - touch only as few times as needed.
+  - Touches add up in outputs/draw/surface.json, and the surface between them is interpolated. Three or more spread touches cover the board: later drawings there need none.
+  - Touch again, with `--fresh`, only after the pen was regripped, pushed or recapped.
+  - Six touches on 2026-12-05 lay on one plane within 0.12 mm.
 - The drawing pen must point straight down, held along the tool axis (see the pen-from-holder entry). Keep the hand's orientation for the whole drawing.
-- Move in straight lines only. Lift 1 cm between strokes: up, across, down. Stop at every corner, so corners stay sharp.
-- A drawing has an up direction. Ask which side the viewers stand on. If nobody says, the drawing's top points toward the robot, so it reads upright for someone standing in front of the robot and facing it.
-- Keep the drawing at least 2 cm inside the board's edges, and away from the board's tape or clips.
-- The touched heights hold only while the pen stays where it is in the fingers. Touch again after the pen was regripped, pushed hard, or recapped.
+- Move in straight lines only:
+  - Lift 1 cm between strokes: up, across, down.
+  - Stop at every corner, so corners stay sharp.
+  - A line that leaves the board drops off its edge. Coming back, the pen then pushes against the edge sideways.
+- A drawing has an up direction:
+  - Ask which side the viewers stand on.
+  - If nobody says, point the drawing's top toward the robot. It then reads upright for someone standing in front of the robot and facing it.
 - Do not judge contact from torques read at rest between small steps. On the X5, each stop leaves 20-60 counts of joint friction torque that differ from stop to stop. A 1 mm stepwise descent "felt" contact 3 cm above the board, three times.
