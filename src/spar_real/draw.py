@@ -262,7 +262,23 @@ def _arc(cx, cy, rx, ry, a0, a1, n):
     return np.c_[cx + rx * np.cos(a), cy + ry * np.sin(a)]
 
 
-def cubist_face(center_xy: Sequence[float], size_m: float = 0.10, up: str = "-x") -> List[np.ndarray]:
+def _cubist_face_2():
+    """A frontal face: a lopsided outline, a round eye and a triangle eye at different heights, a long angled nose,
+    a zigzag mouth, hatching on one cheek, a neck."""
+    outline = np.array([(-0.55, 0.95), (0.35, 1.0), (0.85, 0.55), (0.9, -0.1), (0.6, -0.75), (0.1, -1.0),
+                        (-0.5, -0.8), (-0.85, -0.2), (-0.8, 0.45), (-0.55, 0.95)])
+    eye_l = _arc(-0.38, 0.38, 0.2, 0.2, 0, 360, 16)
+    pupil_l = _arc(-0.38, 0.38, 0.06, 0.06, 0, 360, 8)
+    eye_r = np.array([(0.2, 0.15), (0.6, 0.25), (0.35, 0.45), (0.2, 0.15)])
+    brow = np.array([(-0.62, 0.68), (-0.15, 0.62), (0.1, 0.78), (0.65, 0.6)])
+    nose = np.array([(0.02, 0.6), (-0.12, -0.15), (0.18, -0.22)])
+    mouth = np.array([(-0.4, -0.5), (-0.25, -0.4), (-0.1, -0.55), (0.05, -0.4), (0.2, -0.55), (0.35, -0.45)])
+    hatch = [np.array([(0.45 + 0.12 * k, -0.05), (0.3 + 0.12 * k, -0.35)]) for k in range(3)]
+    neck = [np.array([(-0.25, -0.92), (-0.3, -1.35)]), np.array([(0.25, -0.9), (0.3, -1.35)])]
+    return [outline, eye_l, pupil_l, eye_r, brow, nose, mouth] + hatch + neck
+
+
+def cubist_face(center_xy: Sequence[float], size_m: float = 0.10, up: str = "-x", style: int = 1) -> List[np.ndarray]:
     """An original cubist-style face (one half in profile, one half frontal: an almond eye, a side eye, a split down
     the middle, a cheek plane, two strands of hair) as polylines in the base frame, its bounding box (about size_m
     across) centred on `center_xy`. Drawn on 2026-12-05 at 0.108 m."""
@@ -275,7 +291,7 @@ def cubist_face(center_xy: Sequence[float], size_m: float = 0.10, up: str = "-x"
         a = np.radians(np.linspace(95, 15, 14))
         w = 0.035 * np.sin(np.linspace(0, 4 * np.pi, 14) + k)
         hair.append(np.c_[(0.9 + off + w) * np.cos(a), (1.0 + off + w) * np.sin(a)])
-    uv = [np.vstack([right, profile]), np.vstack([almond, almond[:1]]), _arc(0.40, 0.30, 0.08, 0.08, 0, 360, 14),
+    uv = _cubist_face_2() if style == 2 else [np.vstack([right, profile]), np.vstack([almond, almond[:1]]), _arc(0.40, 0.30, 0.08, 0.08, 0, 360, 14),
           np.array([(-0.20, 0.42), (-0.46, 0.30), (-0.20, 0.18)]), _arc(-0.29, 0.30, 0.05, 0.05, 0, 360, 10),
           np.array([(0.10, 0.55), (0.40, 0.62), (0.70, 0.52)]), np.array([(-0.02, -0.50), (0.18, -0.44), (0.42, -0.56)]),
           np.array([(0.05, 1.0), (-0.02, 0.62), (0.10, 0.05), (-0.06, -0.40), (0.02, -0.99)]),
@@ -397,6 +413,9 @@ class Pen:
             raise RuntimeError("the joints to watch are not known")
         self.over(x, y, z_start)
         z_floor = z_start - max_descent_m
+        reach = getattr(self.line, "unreachable", None)
+        while reach is not None and z_floor < z_start - 0.012 and reach(self.T(x, y, z_floor)):
+            z_floor += 0.002                                 # the deepest the arm reaches here (near the base, J4)
         watch = ContactWatch(self.joints)
         self.line.start(self.T(x, y, z_floor), speed_mm_s)
         t0, n, hit = time.monotonic(), 0, False
@@ -534,6 +553,9 @@ def main(argv=None) -> int:
         d.add_argument("--press-mm", type=float, default=1000 * PRESS_M)
         d.add_argument("--touch-first", action="store_true", help="touch on the drawing's own lines first")
         d.add_argument("--max-descent-mm", type=float, default=60.0)
+        d.add_argument("--fresh", action="store_true", help="with --touch-first: forget earlier touches (pen regripped)")
+        if name == "face":
+            d.add_argument("--style", type=int, choices=(1, 2), default=1)
         if name in ("house", "face"):
             d.add_argument("--center", nargs=2, type=float, required=True, metavar=("X", "Y"))
             d.add_argument("--size-mm", type=float, default=80.0 if name == "house" else 105.0)
@@ -549,7 +571,7 @@ def main(argv=None) -> int:
     if a.cmd == "house":
         strokes = house(a.center, a.size_mm / 1000.0, a.up)
     elif a.cmd == "face":
-        strokes = cubist_face(a.center, a.size_mm / 1000.0, a.up)
+        strokes = cubist_face(a.center, a.size_mm / 1000.0, a.up, a.style)
     elif a.cmd == "lines":
         strokes = [np.asarray(line, float) for line in json.loads(Path(a.file).read_text())]
     at = a.at if a.cmd == "touch" else (house_touch_points(strokes) if a.touch_first and a.cmd == "house" else
