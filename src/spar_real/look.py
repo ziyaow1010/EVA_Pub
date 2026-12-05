@@ -14,7 +14,10 @@ the object found there now. Only measurement; the program's order, approach and 
          its grasp 2.6 cm deeper (2026-12-04)
     thin: when the highest thing within CLUSTER_R_M is narrow (THIN_TOP_M: a pen in a cup), the grasp moves onto
          the middle of its top and its depth is taken below that top. A pen is missed by about a centimetre across
-         the closing line; the fixed camera's estimate is not that good everywhere (2026-12-05: three misses)
+         the closing line; the fixed camera's estimate is not that good everywhere (2026-12-05: three misses).
+         With the closing axis given, the closed fingertips are also kept SWEEP_CLEAR_M above what the fingers
+         pass over (a holder's rim): 2026-12-05 the fixed camera put a cup's rim 1.2 cm low, the grasp was planned
+         2 mm below it, and the fingers came down on the rim and stopped
     edge: when what is under the point is well below the planned grasp (a bowl's inside next to its rim), the
          program meant the edge beside it, not the hollow: the grasp moves to the nearest top of what stands at
          about the planned height within EDGE_R_M (the rim), and its depth is taken below that top. 2026-12-05,
@@ -36,13 +39,18 @@ DEPTH_MIN_M, DEPTH_MAX_M = 0.01, 0.03
 TABLE_CLEAR_M = 0.015            # 2026-12-05 (was 0.008): the X5's fingertip height is known to about 8 mm
 THIN_TOP_M = 0.03                # a top narrower than this (a pen, a stick) is centred on: within ~1 cm it is missed
 THIN_TOP_DROP_M = 0.01           # the top: points within this of the highest
+SWEEP_CLEAR_M = 0.015            # closed fingertips above a rim they pass over (the X5's fingertip height: +-8 mm)
+FINGER_HALF_W_M = 0.015          # half the fingers' width across the closing line, with a margin
+OWN_TOP_R_M = 0.015              # the thin object's own points: this close to its axis
 EDGE_R_M = 0.06                  # an edge (a rim) beside a hollow is looked for this far around the planned point
 TOP_FRACTION, TOP_MIN_POINTS = 0.03, 5   # a few stray points above the top are ignored
 MIN_POINTS = 40
 
 
-def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """New grasp point from base-frame points seen now around a planned top-down grasp. Returns (xyz, info)."""
+def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float, closing_axis=None,
+                   open_half_m: float = 0.0475) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """New grasp point from base-frame points seen now around a planned top-down grasp. Returns (xyz, info).
+    closing_axis (base frame) lets a grasp on a thin top keep the fingers' sweep clear of what is around it."""
     p = np.asarray(planned_xyz, float)
     pts = points_base.reshape(-1, 3)
     pts = pts[np.isfinite(pts).all(1)]
@@ -92,10 +100,31 @@ def relocate_grasp(points_base: np.ndarray, planned_xyz, table_z: float) -> Tupl
         xy = p[:2] + (xy - p[:2]) * MAX_SHIFT_M / n
     z = float(np.clip(p[2], surface - DEPTH_MAX_M, surface - DEPTH_MIN_M))
     z = max(z, table_z + TABLE_CLEAR_M)
+    swept = None
+    if centred and closing_axis is not None:
+        swept = sweep_top(obj, xy, closing_axis, open_half_m)
+        if swept is not None:
+            z = max(z, swept + SWEEP_CLEAR_M)
     new = np.array([xy[0], xy[1], z])
     return new, {"found": True, "moved_xy": bool(moved or edge or centred), "to_edge": edge, "centred_on_thin_top": centred,
-                 "surface_z_m": round(surface, 3),
+                 "surface_z_m": round(surface, 3), "swept_top_z_m": None if swept is None else round(swept, 3),
                  "shift_m": (new - p).round(3).tolist()}
+
+
+def sweep_top(obj: np.ndarray, xy, closing_axis, open_half_m: float) -> "float | None":
+    """The top of what the fingers pass over while they close on a thin object at xy (a holder's rim, a
+    neighbour): points in the strip along the closing line, out to the open fingers, apart from the object's own
+    top. None when nothing stands there."""
+    c = np.asarray(closing_axis, float)[:2]
+    if np.linalg.norm(c) < 1e-6:
+        return None
+    c = c / np.linalg.norm(c)
+    n = np.array([-c[1], c[0]])
+    d = obj[:, :2] - np.asarray(xy, float)
+    along, across = d @ c, d @ n
+    strip = obj[(np.abs(along) <= open_half_m + 0.01) & (np.abs(across) <= FINGER_HALF_W_M)
+                & (np.linalg.norm(d, axis=1) > OWN_TOP_R_M)]
+    return _top(strip[:, 2]) if len(strip) >= TOP_MIN_POINTS else None
 
 
 def _top(z: np.ndarray) -> float:

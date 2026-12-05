@@ -137,3 +137,16 @@ def test_a_pen_in_a_cup_is_centred_on_and_gripped_below_its_top():
     assert np.linalg.norm(new[:2] - pen) < 0.003, (new, info)
     assert abs(info["surface_z_m"] - (TABLE + 0.135)) < 0.002
     assert TABLE + 0.135 - 0.03 - 1e-9 <= new[2] <= TABLE + 0.135 - 0.01 + 1e-9
+
+
+def test_the_fingers_pass_above_the_cups_rim():
+    """2026-12-05, X5: the cup's rim was 1.2 cm higher than the fixed camera said; the grasp was 2 mm below it and
+    the closing fingers came down on the rim. With the closing axis, the fingertips stay 1.5 cm above the rim."""
+    pen = (0.50, 0.0)
+    rim_h, top_h = 0.092, 0.124
+    planned = [0.50, 0.0, TABLE + rim_h - 0.002]
+    pts = np.concatenate([_scene([]), _cup_with_pen(0.50, 0.0, pen, rim_h=rim_h, pen_top_h=top_h)])
+    new, info = relocate_grasp(pts, planned, TABLE, closing_axis=[0.28, -0.96, 0.0])
+    assert info["centred_on_thin_top"] and abs(info["swept_top_z_m"] - (TABLE + rim_h)) < 0.002, info
+    assert new[2] >= TABLE + rim_h + 0.015 - 1e-9, (new, info)
+    assert new[2] <= TABLE + top_h - 0.005, (new, info)

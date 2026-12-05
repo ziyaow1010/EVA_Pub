@@ -216,7 +216,10 @@ class RealOpenAgent(OpenAgent):
         vv, uu = np.mgrid[0:K.height, 0:K.width]
         pc = np.stack([(uu - K.cx) / K.fx * z, (vv - K.cy) / K.fy * z, z], -1).reshape(-1, 3)
         pb = pc @ cam.T_base_camera[:3, :3].T + cam.T_base_camera[:3, 3]
-        new, info = relocate_grasp(pb, w.position_m, self._look_table_z)
+        P = b.P
+        open_half = 0.5 * float(P.gripper_open_pulse - P.gripper_closed_pulse) * float(P.gripper_m_per_pulse)
+        new, info = relocate_grasp(pb, w.position_m, self._look_table_z, closing_axis=getattr(w, "closing_axis", None),
+                                   open_half_m=open_half)
         info.update(applied=True, planned_m=[round(float(v), 3) for v in w.position_m])
         w.position_m = [float(v) for v in new]
         return info
