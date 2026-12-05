@@ -9,6 +9,7 @@ construction of the method-facing backend from both.
         side:  {serial: "215222079781", mount: base}
         wrist: {serial: "845112070404", mount: flange,
                 prior_xyz_m: [...], prior_rpy_rad: [...]}   # nominal pose on the flange; starts the calibration
+                # rectify: true for a camera whose colour stream has lens distortion (D555)
       calibration_file: calibration/uf850.yaml
       home: {joints_rad: [...], ...}           # optional: the start pose of a round of experiments
       x5: {...}                                # optional: a Topstar X5 arm instead of a UFACTORY one
@@ -33,8 +34,8 @@ from spar.config import ConfigError, SparConfig, resolve_path
 from spar.geometry import make_T
 
 _CAMERA_KEYS = {"serial", "mount", "width", "height", "fps", "depth_width", "depth_height", "downsample", "frames",
-                "min_depth_m", "max_depth_m", "prior_xyz_m", "prior_rpy_rad", "depth_exposure_us"}
-_DRIVER_KEYS = _CAMERA_KEYS - {"serial", "mount", "prior_xyz_m", "prior_rpy_rad"}
+                "min_depth_m", "max_depth_m", "prior_xyz_m", "prior_rpy_rad", "depth_exposure_us", "rectify"}
+_DRIVER_KEYS = _CAMERA_KEYS - {"serial", "mount", "prior_xyz_m", "prior_rpy_rad", "rectify"}
 MAX_DEPTH_BIAS_M = 0.02  # a larger measured bias means a bad calibration, not a sensor offset
 
 
@@ -97,6 +98,9 @@ def connect_arm(cfg: SparConfig):
 def make_camera(spec: Dict[str, Any], **overrides) -> RealSenseCamera:
     kw = {k: v for k, v in spec.items() if k in _DRIVER_KEYS}
     kw.update(overrides)
+    if spec.get("rectify"):  # the colour stream has lens distortion (D555)
+        from spar_real.cameras import RectifiedRealSenseCamera
+        return RectifiedRealSenseCamera(str(spec["serial"]), **kw)
     return RealSenseCamera(str(spec["serial"]), **kw)
 
 

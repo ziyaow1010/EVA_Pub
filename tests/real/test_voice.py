@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -211,3 +212,35 @@ def test_the_text_of_a_parcel_plan_is_one_line_per_parcel():
     text = plan_text({"id": "r-1", **p})
     assert text.count("抓 (") == 3 and "抓 (40.0, 10.0, 1.0)" in text and "放 (30.0, 40.0, 9.0)" in text
     assert p["grasps"] == 3 and len(text.splitlines()) < 12
+
+
+def test_joint_turns_are_solved_one_waypoint_after_the_other_on_an_arm_that_does_so():
+    """From the starting posture every waypoint but the first looks far away; in execution order the turns are small."""
+    from types import SimpleNamespace
+    from spar_real.approval import describe
+
+    class Client:
+        def joints(self):
+            return [0.0] * 9
+
+    class Arm:
+        _n, S = 7, SimpleNamespace(max_joint_change_deg=90.0, gripper_held_pulse=200.0)
+
+        def __init__(self):
+            self.client = Client()
+
+        def get_servo_angle(self, is_radian=True):
+            return 0, [0.0] * 7
+
+        def _solve(self, T, jump):  # J1 goes to 100 x the target's x, J3 twists when that is far from where it is
+            q = list(self.client.joints())
+            far = abs(100 * T[0, 3] - q[0]) > 30
+            return [100 * T[0, 3], 0.0, 170.0 if far else 0.0] + [0.0] * 6, None, None, "", True
+
+    b = SimpleNamespace(arm=Arm(), _T_ctrl_tcp=np.eye(4), _in_workspace=lambda T: True)
+    T = lambda x: np.block([[np.eye(3), np.array([[x], [0], [0]])], [np.zeros((1, 3)), 1]])  # noqa: E731
+    d = describe(b, "open", [("a", T(0.2), None), ("b", T(0.4), None), ("c", T(0.6), None), ("home", T(0.0), None)])
+    assert [s["max_joint_turn_deg"] for s in d["steps"]] == [20, 20, 20, 60] and not d["warnings"]
+    assert b.arm.client.joints() == [0.0] * 9  # the real client is untouched
+    d = describe(b, "open", [("a", T(0.2), None), ("jump", T(0.6), None)])
+    assert d["largest_joint_turn_deg"] == 170 and "jump" in d["warnings"][0]

@@ -16,6 +16,7 @@ The gate talks to the approving process through files in the run directory:
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -34,6 +35,7 @@ log = logging.getLogger("spar_real.approval")
 
 ARM_MOVED_DEG = 0.5  # the arm turned further than this between planning and approval: the plan is not valid any more
 AWAY_FROM_HOME_DEG = 5.0
+MAX_TURN_DEG = 90.0  # a step that turns a joint further is pointed out: the arm swings
 
 # (name, target TCP pose or None, gripper action "open" | "close" | None)
 Item = Tuple[str, Optional[np.ndarray], Optional[str]]
@@ -79,10 +81,51 @@ def no_gripper_feedback(b) -> bool:
     return hasattr(getattr(b.arm, "S", None), "gripper_held_pulse")
 
 
+class _PostureClient:
+    """The X5's controller client with a pretended posture (kinematics questions only; it has no motion calls)."""
+
+    def __init__(self, client):
+        self._client, self.q = client, list(client.joints())
+
+    def joints(self):
+        return list(self.q)
+
+    def ik(self, *a):
+        return self._client.ik(*a)
+
+    def fk(self, *a):
+        return self._client.fk(*a)
+
+
+def _chained_ik(b):
+    """solve(T_base_flange, home) -> (code, joints in rad)."""
+    if not hasattr(b.arm, "client") or not hasattr(b.arm, "_solve"):
+        return lambda T, home: b.arm.get_inverse_kinematics(T_to_pose_mm(T), input_is_radian=True,
+                                                            return_is_radian=True)
+    start = list(b.arm.client.joints())
+    arm = copy.copy(b.arm)  # shares everything but the client
+    arm.client = _PostureClient(b.arm.client)
+
+    def solve(T, home):
+        if home:  # a joint move back to the posture the run starts in
+            q = start
+        else:
+            q = arm._solve(T, arm.S.max_joint_change_deg)[0]
+            if q is None:
+                return 1, None
+        arm.client.q = list(q)
+        return 0, np.radians(q[:arm._n])
+
+    return solve
+
+
 def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
     """The plan of a waypoint program. Joint turns are between the controller's inverse-kinematics solutions of
-    consecutive waypoints, all solved from the current posture: an estimate (nothing moves for it)."""
+    consecutive waypoints: an estimate (nothing moves for it). On the X5 each waypoint is solved from the posture
+    the one before ends in, as the driver will (2026-12-03: all solved from HOME, a plan whose largest turn is
+    35 deg showed 325); on other arms all are solved from the current posture."""
     q_prev: Optional[np.ndarray] = joints_deg(b)
+    solve = _chained_ik(b)
     steps, warnings, no_ik = [], [], []
     for name, T, gripper in items:
         s: Dict[str, Any] = {"name": name}
@@ -90,8 +133,7 @@ def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
             s["xyz_cm"] = np.round(100 * np.asarray(T, float)[:3, 3], 1).tolist()
             if not b._in_workspace(T):
                 warnings.append(f"{name}: 在工作空间外，执行时会被拒绝")
-            code, q = b.arm.get_inverse_kinematics(T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp)), input_is_radian=True,
-                                                   return_is_radian=True)
+            code, q = solve(T @ invert_T(b._T_ctrl_tcp), name.startswith("home"))
             if code != 0 or q is None:
                 s["no_ik"] = True
                 no_ik.append(name)
@@ -109,6 +151,9 @@ def describe(b, kind: str, items: Sequence[Item], **extra) -> Dict[str, Any]:
         warnings.append(f"{len(no_ik)} 个路径点从当前姿态求不出逆解，可能到不了：{'、'.join(no_ik)}")
     zs = [s["xyz_cm"][2] for s in steps if "xyz_cm" in s]
     turns = [s["max_joint_turn_deg"] for s in steps if "max_joint_turn_deg" in s]
+    far = [s["name"] for s in steps if s.get("max_joint_turn_deg", 0) > MAX_TURN_DEG]
+    if far:
+        warnings.append(f"这些步单个关节要转超过 {MAX_TURN_DEG:.0f}°，大臂会大幅摆动，不建议批准：{'、'.join(far)}")
     return {"kind": kind, "steps": steps, "warnings": warnings, "lowest_z_cm": min(zs) if zs else None,
             "grasps": sum(s.get("gripper") == "close" for s in steps),
             "largest_joint_turn_deg": max(turns) if turns else None, **extra}
