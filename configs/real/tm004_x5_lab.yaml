@@ -73,6 +73,15 @@ calibration_file: calibration/tm004_x5_lab.yaml
 # the printed board at its fixed place by the base plate, in the base frame (tracked; site-independent):
 # every `calibrate --side-only` compares the board against it (x5_cell/calibration/runbook.md)
 board_reference: x5_cell/calibration/board_reference.yaml
+# the open agent's prompt: this arm and gripper in words (spar_real.open_real.robot_note adds the joint count, the
+# fingers' opening and the tool point's distance from the config)
+robot_note: >-
+  A Topstar TM004-850-X5 with a DH-Robotics AG-160-95 two-finger gripper. The gripper is a linkage type: the
+  fingertips sink about 1.3 cm toward the table as they close, so open fingertips end 1.3 cm above the tool point.
+  The arm's reported height of the fingertips is known to within about 1 cm: do not plan a fingertip closer than
+  1.5 cm to the table.
+# the cell's own knowledge entries (booth tasks), loaded with the real cell's (src/spar_real/knowledge)
+knowledge_dirs: [x5_cell/skills]
 wrist_look: true                # one-pass pick-and-place: look with the wrist camera before each grasp
 # the parcel skill on this cell (2026-11-26; spar_real.parcels.PARAMS has the UF850 cell's values)
 parcels:

@@ -9,11 +9,14 @@ Perception, triage, knowledge, the step calls and the rounds are the open agent'
 - Contact. There is no force sensing: no move is ended by resistance. `until_blocked` moves go to `position_m`
   and stop there; pressing into something trips the controller's collision protection, which latches a fault and
   ends the task. The system prompt says so.
-- Robot. A 6-joint UFACTORY 850; the prompt's robot description is adjusted.
+- Robot. The prompt's robot description is the cell's: `real.robot_note` (the arm and gripper, in words), with
+  the joint count, the tool point's distance from the flange and the fingers' opening from the config (the
+  UFACTORY 850's when the cell does not say).
 - Return to the start pose after each round is a joint move to the start joints (a straight line can arrive with
   the wrist turned over); the gripper keeps its state, as in simulation.
-- Knowledge. The library is the open agent's plus the real cell's entries in `spar_real/knowledge/` (the same
-  format: general manipulation know-how, never a task's recipe); triage picks from both.
+- Knowledge. The library is the open agent's plus the real cell's entries in `spar_real/knowledge/` and in the
+  cell's `real.knowledge_dirs` (the same format: general manipulation know-how, object-relative, never a scene's
+  coordinates); triage picks from all of them.
 - One pass (`open_agent.one_pass`): the model is told it gets one answer, plans the whole task in it, the
   program runs once as written (grip and blocking checks are logged, never acted on; only a controller fault
   stops it) and the episode ends without another model call (claim: not verified).
@@ -37,6 +40,7 @@ import spar.open.agent as open_agent
 import spar.open.knowledge as open_knowledge
 from spar.agent.core import _px
 from spar.backends.xarm import T_to_pose_mm
+from spar.config import resolve_path
 from spar.geometry import invert_T, make_T
 from spar.open import OpenAgent
 from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
@@ -53,25 +57,46 @@ FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a l
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
 
 
-@lru_cache(maxsize=1)
-def real_library() -> Dict[str, open_knowledge.Entry]:
-    """The open agent's knowledge library plus the real cell's entries (same ids are not allowed)."""
+@lru_cache(maxsize=8)
+def real_library(extra_dirs: Tuple[str, ...] = ()) -> Dict[str, open_knowledge.Entry]:
+    """The open agent's knowledge library plus the real cell's entries and those in extra_dirs (a cell's own, e.g.
+    x5_cell/skills). Ids must not repeat."""
     lib = dict(_OPEN_LIBRARY())
-    for path in sorted(REAL_LIB_DIR.glob("*.md")):
-        if path.stem in lib:
-            raise ValueError(f"real knowledge entry {path.stem} would replace the open agent's own")
-        lib[path.stem] = open_knowledge._parse(path)
+    for d in (REAL_LIB_DIR, *[resolve_path(x) for x in extra_dirs]):
+        for path in sorted(Path(d).glob("*.md")):
+            if path.stem in lib:
+                raise ValueError(f"knowledge entry {path} would replace another with the id {path.stem}")
+            lib[path.stem] = open_knowledge._parse(path)
     return lib
 
+
+def robot_note(cfg, b) -> str:
+    """THIS ROBOT for the prompt: the cell's words for its arm and gripper (`real.robot_note`), and its numbers."""
+    real = _real(cfg)
+    words = real.get("robot_note") or "A UFACTORY 850 with the xArm parallel-jaw gripper."
+    text = "THIS ROBOT\n" + words.strip() + f" {_joints(cfg)} joints."
+    P, T = getattr(b, "P", None), getattr(b, "T_flange_tcp", None)
+    if P is not None and T is not None:
+        open_mm = 1000 * float(P.gripper_open_pulse - P.gripper_closed_pulse) * float(P.gripper_m_per_pulse)
+        text += (f" The fingers open {open_mm:.0f} mm; the tool point (the closed fingertips) is "
+                 f"{100 * float(T[2, 3]):.1f} cm below the flange.")
+    return text + " " + ROBOT_NOTE
+
+
+def _real(cfg) -> Dict[str, Any]:
+    return (getattr(cfg, "real", None) or {}) if cfg is not None else {}
+
+
+def _joints(cfg) -> int:
+    return len((_real(cfg).get("home") or {}).get("joints_deg") or []) or 6
+
 ROBOT_NOTE = (
-    "THIS ROBOT\n"
-    "A UFACTORY 850 (6 joints) with the xArm parallel-jaw gripper, on a real table. It cannot feel contact: no "
+    "It stands at a real table. It cannot feel contact: no "
     "move is ever ended by resistance, so stopped_by_resistance is always false. An until_blocked move goes to "
     "position_m and stops there: give the expected stop as accurately as you can, and do not plan to press a part "
     "hard against its end stop. Pushing into something rigid trips the arm's collision protection, which stops "
     "the whole task. Transit waypoints with precision 'coarse' are blended into the next one (the arm does not "
-    "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts. The fingertips (the tool point) "
-    "are 18.2 cm below the flange. Every measured point also carries ray_at_table_m (where the camera ray "
+    "stop there); the arm stops at 'fine' waypoints and wherever the gripper acts. Every measured point also carries ray_at_table_m (where the camera ray "
     "through it meets the table) and, on thin parts, nearest_surface_xyz_m: glass and thin dark parts have no "
     "reliable depth of their own. When a nearer surface lies in front of the background, xyz_m already is that "
     "nearer surface and background_xyz_m is the value behind it."
@@ -116,8 +141,10 @@ class RealOpenAgent(OpenAgent):
         self.q_home = list(self.robot.arm.get_servo_angle(is_radian=True)[1][:6])
         # OpenAgent.run reaches these through module-level names; on this cell, for the length of the run: this
         # class's runner, the measurement with its extras, and the library with the real cell's entries
+        dirs = tuple(_real(getattr(self, "cfg", None)).get("knowledge_dirs") or ())
+        library = lambda: real_library(dirs)  # noqa: E731
         swaps = [(open_agent, "run_program", self.run_program), (open_agent, "measure_point", real_measure_point),
-                 (open_agent, "load_library", real_library), (open_knowledge, "load_library", real_library)]
+                 (open_agent, "load_library", library), (open_knowledge, "load_library", library)]
         saved = [(m, n, getattr(m, n)) for m, n, _ in swaps]
         for m, n, f in swaps:
             setattr(m, n, f)
@@ -131,8 +158,10 @@ class RealOpenAgent(OpenAgent):
         return tr
 
     def _system(self, grid, steps_left) -> str:
-        text = super()._system(grid, steps_left).replace("The robot is a 7-joint arm", "The robot is a 6-joint arm")
-        text += "\n\n" + ROBOT_NOTE
+        cfg = getattr(self, "cfg", None)
+        text = super()._system(grid, steps_left).replace("The robot is a 7-joint arm",
+                                                         f"The robot is a {_joints(cfg)}-joint arm")
+        text += "\n\n" + robot_note(cfg, getattr(self, "robot", None))
         if self.opt.get("stage_by_stage"):  # observe and check after every stage instead of one program for all
             text += "\n\n" + STAGE_NOTE
         if self.opt.get("one_pass"):  # plan once, run once, end

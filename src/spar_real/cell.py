@@ -45,7 +45,7 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
     if not r:
         raise ConfigError("this config has no `real:` section (arm, cameras, calibration_file)")
     unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home", "x5", "parcels", "wrist_look",
-                       "board_reference"})
+                       "board_reference", "robot_note", "knowledge_dirs"})
     if unknown:
         raise ConfigError(f"real: unknown keys {unknown}")
     arm = dict(r.get("arm") or {})
