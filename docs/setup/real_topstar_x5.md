@@ -87,12 +87,44 @@ near the table are good to about 5 mm.
    places the fixed camera from its view of the same board, measures the fixed camera's depth bias, and writes
    the calibration file (the old one is kept next to it as `tm004_x5_lab_<id>.yaml`). It reports the table
    height from both cameras (they should agree within ~5 mm) and where the fixed camera sees the fingertips
-   against where the arm puts them (should be within ~15 mm).
+   against where the arm puts them (should be within ~15 mm), and how far the board lies from its reference
+   place (next section; lay the sheet at that place for this step).
 4. Measure the new table height into `real.arm.scene_bounds_m` and the robot config's comments if it changed
    (both cameras report it in step 3), and redo everything marked SCENE-SPECIFIC in `configs/real/tm004_x5_lab.yaml`
    (parcel drop point, ...).
 5. The voice demo reads `CAL=` in `Voice_CC/demo_x5/run_task.sh` and refuses a calibration older than
    `VOICE_CAL_DAYS` days.
+
+## Board reference (the sheet's fixed place by the base plate)
+
+The base plate travels with the arm, and the printed sheet is always laid at the same place against it, so the
+sheet's pose in the robot's base frame is a property of the cell, not of the room. It was recorded on 2026-12-05
+(`cal_20261205_153700`) in `configs/real/tm004_x5_board_reference.yaml` (tracked; `real.board_reference`):
+centre [0.242, -0.013, -0.244] m, turned -89.9 deg (its marker rows run across the robot), markers 72.4 mm, seen
+through the wrist camera 215222078407 at HOME. The placement, in the file's `placement:` words: landscape across
+the robot, the long edge with the printed ruler line pushed against the plate's front edge, markers 0-1-2 in the
+far row with marker 0 on the robot's left (+y), the centre about 13 mm right of the robot's axis. Bring this same
+printed sheet (a reprint scales differently and moves the markers by a few mm).
+
+Every `calibrate --side-only` (step 3 above) compares the board with the reference and prints
+`board against its reference: N mm across, N mm in height, turned N deg`:
+
+- within 5 mm and 1 deg: the plate, the arm's HOME and the wrist camera on the gripper are as in the lab, so
+  everything measured through them (table height, wrist-camera looks) carries over; only the fixed camera is new;
+- more: first check the sheet's placement against the words above. If it is right, the wrist camera moved on the
+  gripper (or the gripper on the flange): run the full board calibration (`spar-real calibrate`, moves).
+
+The board's tilt in both cameras comes from their depth of the sheet, not from the marker corners: from one view
+the corners gave it 1.06 deg wrong (wrist camera, 36 cm), which put the fixed camera 1-2 cm off at the gripper.
+Record a new reference (`--side-only --force --record-board-reference`) only after the wrist camera was
+calibrated again (full board calibration) or the plate was changed; it keeps the `placement:` words.
+
+What the reference does not check: the gripper's geometry (TCP) and the fixed camera against the arm; that is the
+fingertip check of step 3. On 2026-12-05 it read 34 mm ([+29.6, +11.2, +11.6] mm, base frame, at HOME) while the
+board, the table (-244.8 vs -243.4 mm) and the robot's pedestal (fitted to the URDF in the fixed camera's depth,
+within ~5 mm across) agreed: the open fingers sit about 2.7 cm off the flange axis along flange -x, or the chain
+is off by about 1 cm in height. Open until measured (J7 turned 90 deg at HOME: an offset that turns with the
+gripper is the gripper's geometry).
 
 The markerless calibration (`--markerless`, no board) needs three separate objects that the wrist camera sees
 whole at HOME; in this cell's room of 2026-12-03 it either found too few or matched the wrong ones (1-8 cm and one

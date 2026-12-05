@@ -44,7 +44,8 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
     r = cfg.real
     if not r:
         raise ConfigError("this config has no `real:` section (arm, cameras, calibration_file)")
-    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home", "x5", "parcels", "wrist_look"})
+    unknown = sorted(set(r) - {"arm", "cameras", "calibration_file", "home", "x5", "parcels", "wrist_look",
+                       "board_reference"})
     if unknown:
         raise ConfigError(f"real: unknown keys {unknown}")
     arm = dict(r.get("arm") or {})
@@ -69,7 +70,7 @@ def real_section(cfg: SparConfig) -> Dict[str, Any]:
         if unknown:
             raise ConfigError(f"real.x5: unknown keys {unknown}; allowed: {sorted(fields)}")
     return {"arm": arm, "cameras": cams, "calibration_file": r.get("calibration_file"), "home": r.get("home"),
-            "x5": x5}
+            "x5": x5, "board_reference": r.get("board_reference")}
 
 
 def arm_params(cfg: SparConfig) -> XArmParams:

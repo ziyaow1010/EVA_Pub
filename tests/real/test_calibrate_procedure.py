@@ -2,6 +2,7 @@
 board, and a fixed camera rendering the same board. The cell's true camera poses and depth biases are known."""
 import numpy as np
 import pytest
+import yaml
 from scipy.spatial.transform import Rotation
 
 from spar import SparConfig
@@ -145,14 +146,16 @@ def test_a_wrongly_scaled_print_is_caught_before_moving(tmp_path, monkeypatch):
     assert not [c for c in arm.calls if c[0] == "set_position"]
 
 
-def make_side_only_cfg(tmp_path, prior=X_TRUE):
+def make_side_only_cfg(tmp_path, prior=X_TRUE, reference=None):
     rpy = Rotation.from_matrix(prior[:3, :3]).as_euler("xyz").tolist()
-    return SparConfig.from_dict({"real": {
-        "arm": {"ip": "0.0.0.0", "settle_s": 0.0},
-        "cameras": {"side": {"serial": "fake-side", "mount": "base"},
-                    "wrist": {"serial": "fake-wrist", "mount": "flange", "prior_xyz_m": prior[:3, 3].tolist(),
-                              "prior_rpy_rad": rpy}},
-        "calibration_file": str(tmp_path / "cal.yaml")}})
+    real = {"arm": {"ip": "0.0.0.0", "settle_s": 0.0},
+            "cameras": {"side": {"serial": "fake-side", "mount": "base"},
+                        "wrist": {"serial": "fake-wrist", "mount": "flange", "prior_xyz_m": prior[:3, 3].tolist(),
+                                  "prior_rpy_rad": rpy}},
+            "calibration_file": str(tmp_path / "cal.yaml")}
+    if reference:
+        real["board_reference"] = str(reference)
+    return SparConfig.from_dict({"real": real})
 
 
 def test_side_only_places_the_fixed_camera_from_one_board_view_without_moving(tmp_path, monkeypatch):
@@ -255,3 +258,51 @@ def test_board_width_from_a_ruler_gives_the_marker_size():
     b = BOARD.scaled(0.075)
     assert BOARD.with_width(b.size_m[0]).marker_m == pytest.approx(0.075)
     assert BOARD.with_width(b.size_m[0]).gap_m == pytest.approx(b.gap_m)
+
+
+def test_the_board_tilt_comes_from_the_depth_not_the_corners():
+    T = invert_T(make_T(Rotation.from_euler("xyz", [np.pi + 0.08, -0.05, 0.3]).as_matrix(), [-0.12, -0.09, 0.40]))
+    det, cap = _synthetic_view((1.0, 1.0), T, K_W)
+    c = BOARD.centre
+    # what one view's corners gave on 2026-12-05: the pose tilted 1.2 deg about an axis in the sheet
+    tilt = make_T(Rotation.from_rotvec(np.radians(1.2) * np.array([0.6, 0.8, 0.0])).as_matrix(), [0, 0, 0])
+    pnp = T @ make_T(np.eye(3), c) @ tilt @ make_T(np.eye(3), -c)
+    fixed, info = calibrate.level_board(pnp, BOARD, det, cap)
+    assert info["applied"] and info["deg"] == pytest.approx(1.2, abs=0.05), info
+    d, r = err(fixed, T)
+    assert r < 0.05 and d < 0.5, (d, r)  # level again, the centre where it was
+    assert np.allclose(fixed[:3, :3] @ c + fixed[:3, 3], pnp[:3, :3] @ c + pnp[:3, 3], atol=1e-9)
+    worse = T @ make_T(Rotation.from_rotvec(np.radians(6) * np.array([1.0, 0, 0])).as_matrix(), [0, 0, 0])
+    same, info = calibrate.level_board(worse, BOARD, det, cap)  # 6 deg off: something else is wrong
+    assert not info["applied"] and np.allclose(same, worse)
+
+
+def test_the_board_reference_is_recorded_and_a_moved_board_is_reported(tmp_path, monkeypatch):
+    ref = tmp_path / "configs" / "board_reference.yaml"
+    cfg = make_side_only_cfg(tmp_path, reference=ref)
+    backend, arm = simulated_cell(cfg, (350.0, 80.0, 420.0, np.pi, 0.0, 0.1))
+    monkeypatch.setattr(calibrate, "build_backend", lambda cfg, calibrated=False: (backend, None))
+    said = []
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=said.append, record_reference=True)
+    kept = yaml.safe_load(ref.read_text())
+    assert kept["calibration_id"] == doc["calibration_id"] and kept["cameras"]["wrist"]["serial"] == "fake-wrist"
+    assert np.allclose(kept["T_base_board"], W_TRUE, atol=2e-3)
+    assert kept["yaw_deg"] == pytest.approx(calibrate.board_yaw_deg(W_TRUE), abs=0.2)
+    kept["placement"] = "short edge against the plate"  # the operator's words survive a new recording
+    ref.write_text(yaml.safe_dump(kept))
+
+    said = []  # the same place again (another day): agrees
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=said.append)
+    assert doc["board"]["against_reference"]["same_place"], doc["board"]["against_reference"]
+    assert not [m for m in said if m.startswith("WARNING")], said
+
+    # laid 12 mm off and turned 2 deg: reported
+    moved = make_T(Rotation.from_euler("z", np.radians(2.0)).as_matrix(), [0.012, 0.0, 0.0]) @ W_TRUE
+    monkeypatch.setitem(globals(), "W_TRUE", moved)
+    said = []
+    doc = calibrate.run_fixed_camera(cfg, BOARD, say=said.append, record_reference=True)
+    a = doc["board"]["against_reference"]
+    assert not a["same_place"] and a["turn_deg"] == pytest.approx(2.0, abs=0.2), a
+    assert any(m.startswith("WARNING: the board is more than") for m in said), said
+    assert yaml.safe_load(ref.read_text())["placement"] == "short edge against the plate"
+    assert not [c for c in arm.calls if c[0] in ("set_position", "set_servo_angle", "motion_enable")]

@@ -1,0 +1,106 @@
+# The calibration board at its fixed place by the X5's base plate, in the robot's base frame, through the wrist camera.
+# Written by `spar-real calibrate --side-only --record-board-reference`; every later side-only calibration compares against it.
+recorded: '2026-12-05T15:37:00-05:00'
+calibration_id: cal_20261205_153700
+placement: >-
+  The Letter sheet printed from docs/setup/calibration_board/board_Letter_75mm.pdf (this print: markers 72.4 mm),
+  landscape across the robot, flat on the table: its long edge with the printed ruler line pushed against the front
+  edge of the robot's base plate; markers 0-1-2 in the row farther from the robot, marker 0 on the robot's left
+  (+y); the sheet's centre about 13 mm right of the robot's axis. The arm at HOME.
+board:
+  marker_m: 0.07240178933967834
+  gap_m: 0.014480357867935667
+  cols: 3
+  rows: 2
+  dictionary: DICT_4X4_50
+  size: measured by the wrist camera
+  printed_scale:
+    scale: 0.9050223667459791
+    x_scale: 0.9059303057688175
+    y_scale: 0.9032213729465797
+    rms_mm: 0.48400829457914485
+    corners: 24
+    distance_m: 0.36248425344514756
+centre_base_m:
+- 0.2421
+- -0.01292
+- -0.24445
+yaw_deg: -89.85464599473855
+tilt_deg: 0.42433242561998036
+T_base_board:
+- - 0.002537
+  - -0.99997
+  - -0.007337
+  - 0.321423
+- - -0.999996
+  - -0.00253
+  - -0.000994
+  - 0.110367
+- - 0.000976
+  - 0.00734
+  - -0.999973
+  - -0.245157
+- - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+flange_pose:
+- - -0.995655
+  - -0.007079
+  - -0.092849
+  - 0.191163
+- - -0.005502
+  - 0.999837
+  - -0.017221
+  - 0.004507
+- - 0.092955
+  - -0.016635
+  - -0.995531
+  - 0.133837
+- - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+table_z_m:
+  wrist: -0.2434386879795938
+  side: -0.24479214370915736
+cameras:
+  wrist:
+    serial: '215222078407'
+    T_flange_camera:
+    - - 0.0155542
+      - 0.9981652
+      - -0.0585179
+      - -0.08143
+    - - -0.9997805
+      - 0.0163477
+      - 0.013107
+      - 0.03542
+    - - 0.0140395
+      - 0.0583012
+      - 0.9982003
+      - 0.00805
+    - - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+    method: pose from the cell config (prior_xyz_m / prior_rpy_rad)
+  side:
+    serial: '409122301666'
+    T_base_camera:
+    - - -0.9970588
+      - 0.0229705
+      - 0.0731178
+      - 0.3314071
+    - - -0.0467797
+      - 0.5733014
+      - -0.8180082
+      - 0.6420013
+    - - -0.0607086
+      - -0.8190227
+      - -0.5705402
+      - 0.1290534
+    - - 0.0
+      - 0.0
+      - 0.0
+      - 1.0

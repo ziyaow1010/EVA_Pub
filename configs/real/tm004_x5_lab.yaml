@@ -70,6 +70,9 @@ cameras:
     prior_xyz_m: [-0.08143, 0.03542, 0.00805]
     prior_rpy_rad: [0.05834, -0.01404, -1.55524]
 calibration_file: calibration/tm004_x5_lab.yaml
+# the printed board at its fixed place by the base plate, in the base frame (tracked; site-independent):
+# every `calibrate --side-only` compares the board against it (docs/setup/real_topstar_x5.md, Board reference)
+board_reference: configs/real/tm004_x5_board_reference.yaml
 wrist_look: true                # one-pass pick-and-place: look with the wrist camera before each grasp
 # the parcel skill on this cell (2026-11-26; spar_real.parcels.PARAMS has the UF850 cell's values)
 parcels:

@@ -21,8 +21,8 @@ from spar.geometry import apply_T, backproject, invert_T, make_T
 from spar.types import CameraIntrinsics
 from spar_real import handeye
 from spar_real.board import MarkerBoard, average_detections
-from spar_real.cell import (build_backend, default_calibration_path, load_calibration, prior_T, real_section,
-                            save_calibration)
+from spar_real.cell import (_plain, build_backend, default_calibration_path, load_calibration, prior_T,
+                            real_section, save_calibration)
 
 log = logging.getLogger("spar_real.calibrate")
 
@@ -35,6 +35,8 @@ VIEW_SPECS: List[Tuple[float, float, float, float]] = [
     (30, 0, 0, 0.9), (30, 90, 0, 0.9), (30, 180, 0, 0.9), (30, 270, 0, 0.9), (0, 0, 0, 1.15),
 ]
 PRINT_AT_SIZE_TOL = 0.015  # a sheet measured this close to its nominal size was printed at 100 %: keep the nominal
+MAX_LEVEL_DEG = 3.0        # the image pose's tilt is corrected by the depth plane only when they agree this well
+REF_SHIFT_MM, REF_TURN_DEG = 5.0, 1.0  # the board this close to its reference place: the cell is as it was
 REFINE_AFTER = 6  # views after which the nominal camera pose is replaced by the measured one
 MIN_MARKERS = 2
 FINGER_CLEARANCE_M = 0.12  # fingertips stay at least this far above the board
@@ -252,16 +254,13 @@ def _calibrate(cfg, backend: XArmBackend, board, X, confirm, out_path, speed_mm_
     return doc
 
 
-def printed_scale(board: MarkerBoard, detection: Dict[int, np.ndarray], cap) -> Optional[Dict[str, float]]:
-    """How large the sheet came out of the printer, relative to `board`, from one camera: the sheet's plane from
-    the depth inside the detected markers, the corners' rays intersected with that plane, and the similarity that
-    fits the board model to those points. Needs no ruler and no 100 % print; its error is the depth error at the
-    sheet (about 0.5 % at 40 cm). Also the scales along the sheet's two axes (a printer can stretch one). None
-    when too few corners or too little depth."""
+def sheet_plane(img: np.ndarray, cap, depth_bias_m: float = 0.0) -> Optional[Tuple[np.ndarray, float, float]]:
+    """The sheet's plane in the camera frame from the depth inside the detected corners (`img`, native pixels):
+    (unit normal with nz >= 0, d with n . p = d, rms in mm). None when the depth is not registered to the native
+    image or covers too little of the sheet."""
     import cv2
-    obj, img = board.correspondences(detection)
     K = cap.K_native
-    if len(obj) < 8 or cap.depth_m.shape != (K.height, K.width):
+    if len(img) < 8 or cap.depth_m.shape != (K.height, K.width):
         return None
     hull = np.zeros(cap.depth_m.shape, np.uint8)
     cv2.fillConvexPoly(hull, cv2.convexHull(np.round(img).astype(np.int32)), 1)
@@ -271,8 +270,48 @@ def printed_scale(board: MarkerBoard, detection: Dict[int, np.ndarray], cap) -> 
     if len(vv) > 20000:
         k = np.random.default_rng(0).choice(len(vv), 20000, replace=False)
         vv, uu = vv[k], uu[k]
-    z = cap.depth_m[vv, uu].astype(float)
-    n, d, _ = handeye.fit_plane(np.c_[(uu - K.cx) / K.fx * z, (vv - K.cy) / K.fy * z, z], tol_m=0.003)
+    z = cap.depth_m[vv, uu].astype(float) - depth_bias_m
+    pts = np.c_[(uu - K.cx) / K.fx * z, (vv - K.cy) / K.fy * z, z]
+    n, d, inl = handeye.fit_plane(pts, tol_m=0.003)
+    return n, d, float(1000 * np.sqrt(np.mean((pts[inl] @ n - d) ** 2)))
+
+
+def level_board(T_cam_board: np.ndarray, board: MarkerBoard, detection: Dict[int, np.ndarray], cap,
+                depth_bias_m: float = 0.0) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """The board's pose with its tilt taken from the depth. From one view, the corners give the board's position
+    and its turn within its own plane well, but its tilt only to about a degree (2026-12-05: 1.2 deg at 36 cm, 24
+    corners); the sheet's plane in the depth image is good to about 0.1 deg. The pose is turned about the board's
+    centre until its normal is the depth plane's. Unchanged (applied: False) when the depth covers too little of the
+    sheet or the two disagree by more than MAX_LEVEL_DEG (a curled sheet, a wrong detection)."""
+    _, img = board.correspondences(detection)
+    plane = sheet_plane(img, cap, depth_bias_m)
+    if plane is None:
+        return T_cam_board, {"applied": False, "reason": "too little depth on the sheet"}
+    n, _, rms = plane
+    z = T_cam_board[:3, 2]
+    n = n if n @ z >= 0 else -n
+    axis = np.cross(z, n)
+    angle = float(np.arctan2(np.linalg.norm(axis), z @ n))
+    info = {"deg": float(np.degrees(angle)), "plane_rms_mm": rms}
+    if np.degrees(angle) > MAX_LEVEL_DEG:
+        return T_cam_board, {**info, "applied": False, "reason": "the depth plane and the image pose disagree"}
+    R = Rotation.from_rotvec(axis / np.linalg.norm(axis) * angle).as_matrix() if angle > 1e-9 else np.eye(3)
+    c = apply_T(T_cam_board, board.centre[None])[0]
+    return make_T(R, c - R @ c) @ T_cam_board, {**info, "applied": True}
+
+
+def printed_scale(board: MarkerBoard, detection: Dict[int, np.ndarray], cap) -> Optional[Dict[str, float]]:
+    """How large the sheet came out of the printer, relative to `board`, from one camera: the sheet's plane from
+    the depth inside the detected markers, the corners' rays intersected with that plane, and the similarity that
+    fits the board model to those points. Needs no ruler and no 100 % print; its error is the depth error at the
+    sheet (about 0.5 % at 40 cm). Also the scales along the sheet's two axes (a printer can stretch one). None
+    when too few corners or too little depth."""
+    obj, img = board.correspondences(detection)
+    K = cap.K_native
+    plane = sheet_plane(img, cap)
+    if plane is None:
+        return None
+    n, d, _ = plane
     rays = np.c_[(img[:, 0] - K.cx) / K.fx, (img[:, 1] - K.cy) / K.fy, np.ones(len(img))]
     P = rays * (d / (rays @ n))[:, None]
     A, B = obj - obj.mean(0), P - P.mean(0)
@@ -306,8 +345,54 @@ def wrist_entry_to_keep(cfg: SparConfig, cal_path) -> Dict[str, Any]:
             "stats": {"method": "pose from the cell config (prior_xyz_m / prior_rpy_rad)"}}
 
 
+def board_yaw_deg(T_base_board: np.ndarray) -> float:
+    """The board's turn about the vertical: the azimuth of its x axis in the base frame."""
+    return float(np.degrees(np.arctan2(T_base_board[1, 0], T_base_board[0, 0])))
+
+
+def board_reference_path(cfg: SparConfig):
+    """`real.board_reference`: the tracked file with the board's pose at its fixed place by the base plate."""
+    p = real_section(cfg).get("board_reference")
+    return resolve_path(p) if p else None
+
+
+def compare_board_reference(ref: Dict[str, Any], centre: np.ndarray, T_base_board: np.ndarray,
+                            marker_m: float) -> Dict[str, Any]:
+    """The board now against the reference (both in the base frame, through the wrist camera at the arm's pose).
+    The sheet is laid at the same place by the base plate every time, so a difference is the sheet laid
+    differently, or the wrist camera / the arm not as they were when the reference was recorded."""
+    shift = 1000 * (np.asarray(centre, float) - np.asarray(ref["centre_base_m"], float))
+    turn = (board_yaw_deg(T_base_board) - float(ref["yaw_deg"]) + 180.0) % 360.0 - 180.0
+    horizontal = float(np.hypot(shift[0], shift[1]))
+    return {"reference": ref.get("calibration_id"), "recorded": ref.get("recorded"),
+            "shift_mm": shift.round(1).tolist(), "horizontal_mm": horizontal, "turn_deg": float(turn),
+            "marker_mm": [1000 * float(ref["board"]["marker_m"]), 1000 * float(marker_m)],
+            "same_place": bool(horizontal <= REF_SHIFT_MM and abs(shift[2]) <= REF_SHIFT_MM
+                               and abs(turn) <= REF_TURN_DEG)}
+
+
+def board_reference_doc(doc: Dict[str, Any], placement: str) -> Dict[str, Any]:
+    """What is kept of a side-only calibration as the board's reference: its pose in the base frame, the sheet,
+    the arm's pose and the cameras it was seen with, the table height."""
+    b, cams = doc["board"], doc["cameras"]
+    return {"recorded": doc["created"], "calibration_id": doc["calibration_id"], "placement": placement,
+            "board": {k: b[k] for k in ("marker_m", "gap_m", "cols", "rows", "dictionary", "size", "printed_scale")},
+            "centre_base_m": b["centre_base_m"], "yaw_deg": b["yaw_deg"], "tilt_deg": b["tilt_deg"],
+            "T_base_board": b["T_base_board"], "flange_pose": doc["flange_pose"],
+            "table_z_m": {"wrist": (doc.get("table_wrist") or {}).get("z_m"),
+                          "side": (doc.get("table") or {}).get("z_m")},
+            "cameras": {"wrist": {"serial": cams["wrist"]["serial"],
+                                  "T_flange_camera": cams["wrist"]["T_parent_camera"],
+                                  "method": (cams["wrist"].get("stats") or {}).get("method")},
+                        "side": {"serial": cams["side"]["serial"],
+                                 "T_base_camera": cams["side"]["T_parent_camera"]}}}
+
+
+DEFAULT_PLACEMENT = "the sheet at its fixed place by the base plate (docs/setup/real_topstar_x5.md, Board reference)"
+
+
 def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Callable[[str], None] = print,
-                     size_given: bool = False) -> Dict[str, Any]:
+                     size_given: bool = False, record_reference: bool = False) -> Dict[str, Any]:
     """Only the fixed camera, after it was moved (a new site, a knocked tripod): the wrist camera's pose on the
     flange is kept, so one view of the board by both cameras, at the arm's current pose, places the fixed camera.
     Nothing moves. The board lies flat on the table where both cameras see it (at least two markers each).
@@ -317,6 +402,10 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
     if "wrist" not in real["cameras"] or "side" not in real["cameras"]:
         raise ValueError("needs a wrist camera (mount: flange) and a fixed camera named side")
     path = resolve_path(out_path or default_calibration_path(cfg))
+    ref_path = board_reference_path(cfg)
+    if record_reference and ref_path is None:
+        raise ValueError("set real.board_reference (the tracked file for the board's reference pose) first")
+    ref = yaml.safe_load(ref_path.read_text()) if ref_path is not None and ref_path.exists() else None
     keep = wrist_entry_to_keep(cfg, path)
     X = np.asarray(keep["T_parent_camera"], float)
     backend, _ = build_backend(cfg, calibrated=False)
@@ -355,6 +444,7 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
             say(f"WARNING: the print is stretched ({100 * meas['x_scale']:.1f} % across, {100 * meas['y_scale']:.1f} % "
                 f"along the sheet); print again at actual size, or expect a few mm more error")
         C, rms_w = handeye.board_pose(*board.correspondences(det_w), wrist.intrinsics_native)
+        C, lev_w = level_board(C, board, det_w, cap_w, float(keep.get("depth_bias_m") or 0.0))
         W = F @ X @ C  # the board in the base frame, through the kept wrist pose
         tilt = float(np.degrees(np.arccos(min(abs(W[2, 2]), 1.0))))
         if tilt > 5.0:
@@ -364,8 +454,12 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
         o, p = board.correspondences(det_s)
         T_side, st = handeye.fixed_camera_pose(W, o, p, side.intrinsics_native)
         b = handeye.depth_bias(invert_T(T_side) @ W, o, p, cap_s.depth_m, cap_s.valid)
+        Cs, lev_s = level_board(invert_T(T_side) @ W, board, det_s, cap_s, b["bias_m"] if b else 0.0)
+        T_side = W @ invert_T(Cs)  # the fixed camera's tilt from its own depth of the sheet, too
+        b = handeye.depth_bias(Cs, o, p, cap_s.depth_m, cap_s.valid)
         bias = b["bias_m"] if b else 0.0
         centre = apply_T(W, board.centre[None])[0]
+        against = compare_board_reference(ref, centre, W, board.marker_m) if ref else None
         table = table_plane(cap_s, T_side, centre, bias)
         table_w = table_plane(cap_w, F @ X, centre, float(keep.get("depth_bias_m") or 0.0), radius_m=0.25)
         from spar_real.markerless import gripper_check
@@ -379,8 +473,10 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
         extra = {"method": "calibrate --side-only (nothing moved)",
                  "board": {"marker_m": board.marker_m, "gap_m": board.gap_m, "cols": board.cols, "rows": board.rows,
                            "dictionary": board.dictionary, "centre_base_m": centre.round(5).tolist(),
-                           "tilt_deg": tilt, "size": "given" if size_given else "measured by the wrist camera",
-                           "printed_scale": meas},
+                           "tilt_deg": tilt, "yaw_deg": board_yaw_deg(W), "T_base_board": W.round(6).tolist(),
+                           "levelled_by_depth": {"wrist": lev_w, "side": lev_s},
+                           "size": "given" if size_given else "measured by the wrist camera",
+                           "printed_scale": meas, "against_reference": against},
                  "table": table, "table_wrist": table_w, "arm_ip": real["arm"]["ip"],
                  "flange_pose": F.round(6).tolist()}
     finally:
@@ -391,7 +487,13 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
     doc = save_calibration(path, cams, extra)
     say(f"board: {len(det_w)} markers in the wrist camera, {len(det_s)} in the fixed camera "
         f"({st['board_distance_m']:.2f} m away, rms {st['rms_px']:.2f} px); centre at "
-        f"{np.round(centre, 3).tolist()} m, tilt {tilt:.2f} deg")
+        f"{np.round(centre, 3).tolist()} m, turned {board_yaw_deg(W):+.1f} deg, tilt {tilt:.2f} deg")
+    for name, lev in (("wrist", lev_w), ("fixed", lev_s)):
+        if lev["applied"]:
+            say(f"  tilt from the {name} camera's depth of the sheet: corrected by {lev['deg']:.2f} deg")
+        else:
+            say(f"  tilt from the {name} camera's image only ({lev['reason']}"
+                + (f": {lev['deg']:.1f} deg)" if "deg" in lev else ")"))
     say(f"fixed camera at {np.round(T_side[:3, 3], 4).tolist()} m, looking along "
         f"{np.round(T_side[:3, 2], 3).tolist()}; depth bias {1000 * bias:+.1f} mm")
     if "z_m" in table and "z_m" in table_w:
@@ -406,8 +508,27 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
             say("WARNING: more than 15 mm; look at `spar-real snapshot` before moving the arm")
     else:
         say("check against the robot: the gripper is not in the fixed camera's view")
+    if against:
+        a = against
+        say(f"board against its reference ({a['reference']}, {a['recorded']}): {a['horizontal_mm']:.1f} mm across "
+            f"{a['shift_mm'][:2]}, {a['shift_mm'][2]:+.1f} mm in height, turned {a['turn_deg']:+.2f} deg; markers "
+            f"{a['marker_mm'][0]:.1f} -> {a['marker_mm'][1]:.1f} mm")
+        if not a["same_place"]:
+            say(f"WARNING: the board is more than {REF_SHIFT_MM:.0f} mm / {REF_TURN_DEG:.0f} deg from its reference "
+                f"place. If the sheet lies at its place by the base plate, the wrist camera moved on the gripper "
+                f"(run the full board calibration) or the arm is not at the pose it had")
+    elif ref_path is not None and not record_reference:
+        say(f"no board reference at {ref_path} yet: --record-board-reference writes one")
     say(f"calibration {doc['calibration_id']} written to {path} (wrist camera kept: "
         f"{keep['stats'].get('method', 'from the previous calibration')})")
+    if record_reference:
+        out = board_reference_doc(doc, (ref or {}).get("placement", DEFAULT_PLACEMENT))
+        ref_path.parent.mkdir(parents=True, exist_ok=True)
+        ref_path.write_text("# The calibration board at its fixed place by the X5's base plate, in the robot's base "
+                            "frame, through the wrist camera.\n# Written by `spar-real calibrate --side-only "
+                            "--record-board-reference`; every later side-only calibration compares against it.\n"
+                            + yaml.safe_dump(_plain(out), sort_keys=False))
+        say(f"board reference written to {ref_path}")
     return doc
 
 

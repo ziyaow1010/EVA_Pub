@@ -8,6 +8,7 @@
     spar-real calibrate --config ... --side-only --force   # only the fixed camera moved: board seen by both cameras,
                                                             # the wrist camera's pose is kept (nothing moves)
                                                             # either one is skipped while nothing moved; --force
+                                                            # --record-board-reference: keep the board's place
     spar-real check-calibration --config ... [--hover]
     spar-real snapshot  --config ... --out outputs/real/snapshot
     spar-real run       --config ... "put the carrot in the bowl" [--dry-run] [--step | --yes] [--one-pass]
@@ -118,7 +119,8 @@ def _cmd_calibrate(a):
         run_robot_target(cfg, (lambda q: True) if a.yes else _ask, out_path=a.out)
     elif a.side_only:
         from spar_real.calibrate import run_fixed_camera
-        run_fixed_camera(cfg, _board(a), out_path=a.out, size_given=_size_given(a))
+        run_fixed_camera(cfg, _board(a), out_path=a.out, size_given=_size_given(a),
+                         record_reference=a.record_board_reference)
     elif a.markerless:
         from spar_real.markerless import run_markerless
         run_markerless(cfg, out_path=a.out)
@@ -193,6 +195,9 @@ def main(argv=None) -> int:
     c.add_argument("--board-width-mm", type=float, default=None,
                    help="the printed board measured with a ruler: left edge of the left marker to right edge of the "
                         "right one (instead of --marker-mm)")
+    c.add_argument("--record-board-reference", action="store_true",
+                   help="with --side-only: keep where the board lies (base frame) as the reference that later "
+                        "side-only calibrations compare against (real.board_reference)")
     c.add_argument("--speed", type=float, default=60.0, help="mm/s")
     c.add_argument("--out", default=None, help="calibration file (default: real.calibration_file)")
     c.add_argument("--yes", action="store_true")
