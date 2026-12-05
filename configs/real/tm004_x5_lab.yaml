@@ -9,9 +9,9 @@
 # what only the X5 needs (spar.backends.x5_xarm.X5Settings).
 arm:
   ip: 192.168.1.6
-  # the open fingers' ends: 18.2-18.5 cm from the flange in the side camera (2026-12-04; the AG-160-95 is listed as
-  # 184.6 mm). Was 0.17 (2026-11-25): every grasp went 1.5 cm lower than planned. A linkage gripper: the fingertips
-  # move further from the flange while closing (not measured yet).
+  # the closed fingertips: 185 mm from the flange (fixed camera at six poses, 2026-12-05, within 8 mm). A linkage
+  # gripper: the open fingertips end 13 mm nearer the flange, about 172 mm (J7 at 0 and 90 deg, 2026-12-05). Was 0.17
+  # (2026-11-25), about the open fingertips: the grasps closed 1.5 cm lower than planned.
   tcp_in_flange_m: [0.0, 0.0, 0.185]
   linear_speed_mm_s: 100        # mapped to a vel % (x5.full_linear_speed_mm_s), capped at 100 %
   linear_acc_mm_s2: 1000
@@ -71,8 +71,8 @@ cameras:
     prior_rpy_rad: [0.05834, -0.01404, -1.55524]
 calibration_file: calibration/tm004_x5_lab.yaml
 # the printed board at its fixed place by the base plate, in the base frame (tracked; site-independent):
-# every `calibrate --side-only` compares the board against it (docs/setup/real_topstar_x5.md, Board reference)
-board_reference: configs/real/tm004_x5_board_reference.yaml
+# every `calibrate --side-only` compares the board against it (x5_cell/calibration/runbook.md)
+board_reference: x5_cell/calibration/board_reference.yaml
 wrist_look: true                # one-pass pick-and-place: look with the wrist camera before each grasp
 # the parcel skill on this cell (2026-11-26; spar_real.parcels.PARAMS has the UF850 cell's values)
 parcels:

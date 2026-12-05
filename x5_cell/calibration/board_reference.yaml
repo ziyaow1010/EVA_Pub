@@ -1,9 +1,10 @@
 # The calibration board at its fixed place by the X5's base plate, in the robot's base frame, through the wrist camera.
 # Written by `spar-real calibrate --side-only --record-board-reference`; every later side-only calibration compares against it.
+# Read with x5_cell/calibration/runbook.md.
 recorded: '2026-12-05T15:37:00-05:00'
 calibration_id: cal_20261205_153700
 placement: >-
-  The Letter sheet printed from docs/setup/calibration_board/board_Letter_75mm.pdf (this print: markers 72.4 mm),
+  The Letter sheet printed from x5_cell/calibration/board_Letter_75mm.pdf (this print: markers 72.4 mm),
   landscape across the robot, flat on the table: its long edge with the printed ruler line pushed against the front
   edge of the robot's base plate; markers 0-1-2 in the row farther from the robot, marker 0 on the robot's left
   (+y); the sheet's centre about 13 mm right of the robot's axis. The arm at HOME.

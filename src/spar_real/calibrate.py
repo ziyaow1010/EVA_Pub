@@ -388,7 +388,7 @@ def board_reference_doc(doc: Dict[str, Any], placement: str) -> Dict[str, Any]:
                                  "T_base_camera": cams["side"]["T_parent_camera"]}}}
 
 
-DEFAULT_PLACEMENT = "the sheet at its fixed place by the base plate (docs/setup/real_topstar_x5.md, Board reference)"
+DEFAULT_PLACEMENT = "the sheet at its fixed place by the base plate (x5_cell/calibration/runbook.md, step 3)"
 
 
 def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Callable[[str], None] = print,
@@ -527,6 +527,7 @@ def run_fixed_camera(cfg: SparConfig, board: MarkerBoard, out_path=None, say: Ca
         ref_path.write_text("# The calibration board at its fixed place by the X5's base plate, in the robot's base "
                             "frame, through the wrist camera.\n# Written by `spar-real calibrate --side-only "
                             "--record-board-reference`; every later side-only calibration compares against it.\n"
+                            "# Read with x5_cell/calibration/runbook.md.\n"
                             + yaml.safe_dump(_plain(out), sort_keys=False))
         say(f"board reference written to {ref_path}")
     return doc
