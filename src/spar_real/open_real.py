@@ -55,8 +55,12 @@ REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
 PLACE_LOOK_ABOVE_M = 0.15  # before a pick, the empty hand looks down from this far above the place it will put it
 FOLLOW_PLACE_R_M = 0.02
+CENTRE_TOL_M = 0.003       # looks repeat (moving over the middle each time) until the middle moves less than this
+MAX_LOOKS = 3
+SOLID_TOP_MAX_M = 0.12     # a solid top up to this long is a block: its grasp goes over its middle
+PLACE_RELOOK_ABOVE_M = 0.10  # the repeated looks at a place come from this far above it
 RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it (when not felt)
-FEEL_START_ABOVE_M = 0.025 # a felt release starts this far above where the held object should meet the top
+FEEL_START_ABOVE_M = 0.015 # a felt release starts this far above where the held object should meet the top
 FEEL_RANGE_M = 0.05        # and comes down at most this far, at 2 mm/s, watching the joint torques
 MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
@@ -226,9 +230,69 @@ class RealOpenAgent(OpenAgent):
         open_half = 0.5 * float(P.gripper_open_pulse - P.gripper_closed_pulse) * float(P.gripper_m_per_pulse)
         new, info = relocate_grasp(pb, w.position_m, self._look_table_z, closing_axis=getattr(w, "closing_axis", None),
                                    open_half_m=open_half)
+        # a block: over the middle of its top, looked at again from there until it holds still (stacking needs
+        # the block in the middle of the fingers; 2026-12-05 the fixed camera's middle was up to 3 cm off)
+        _, top = centre_on_top(pb, new, self._look_table_z, below_z=hover[2] - 0.03)
+        if top.get("found") and top.get("solid") and max(top["top_span_m"]) <= SOLID_TOP_MAX_M \
+                and not info.get("centred_on_thin_top"):
+            c, cinfo = self._centre_by_looks(b, w.R, new, hover[2], hover[2] - 0.03, pb=pb)
+            if cinfo.get("found") or cinfo.get("looks"):
+                info["centred_on_block"] = cinfo
+                new = np.r_[c[:2], new[2]]
+                prev.position_m = [float(c[0]), float(c[1]), float(hover[2])]  # the hover is now over it
         info.update(applied=True, planned_m=[round(float(v), 3) for v in w.position_m])
         w.position_m = [float(v) for v in new]
         return info
+
+    @staticmethod
+    def _wrist_points(b) -> np.ndarray:
+        """The wrist camera's depth, now, as base-frame points (N x 3, NaN where invalid)."""
+        cam = b._camera_frame("wrist", b.flange_T_base())
+        K, zz = cam.depth_intrinsics, np.where(cam.validity_mask, cam.depth_m, np.nan)
+        vv, uu = np.mgrid[0:K.height, 0:K.width]
+        pc = np.stack([(uu - K.cx) / K.fx * zz, (vv - K.cy) / K.fy * zz, zz], -1).reshape(-1, 3)
+        return pc @ cam.T_base_camera[:3, :3].T + cam.T_base_camera[:3, 3]
+
+    @staticmethod
+    def _move_and_settle(b, T: np.ndarray) -> bool:
+        """A straight move to T (TCP), then at rest long enough for a wrist-camera look."""
+        x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
+        code = b.arm.set_position(x, y, z, roll, pitch, yaw, radius=None, speed=b.P.linear_speed_mm_s,
+                                  mvacc=b.P.linear_acc_mm_s2, is_radian=True, wait=True, timeout=60.0,
+                                  motion_type=b.P.motion_type)
+        b._moved_at = time.monotonic()
+        if code != 0:
+            b._after_failed_command("move for a look", code)
+            return False
+        settle(b, T)
+        wait = b._moved_at + b.P.settle_s - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        return True
+
+    def _centre_by_looks(self, b, R, xyz, look_z: float, below_z: float, pb=None) -> Tuple[np.ndarray, Dict[str, Any]]:
+        """Look down at the top under xyz (wrist camera, from TCP height look_z) and move over its middle, again
+        and again until the middle moves less than CENTRE_TOL_M (at most MAX_LOOKS looks). The fine work of
+        stacking (the operator, 2026-12-05: look several times, it needs precision). Returns (xyz, info)."""
+        p = np.asarray(xyz, float).copy()
+        tops, info = [], {"found": False}
+        for n in range(MAX_LOOKS):
+            if pb is None:
+                if not self._move_and_settle(b, make_T(R, [p[0], p[1], look_z])):
+                    break
+                pb = self._wrist_points(b)
+            new, info = centre_on_top(pb, p, self._look_table_z, below_z=below_z)
+            pb = None
+            if not info.get("found"):
+                break
+            tops.append(info["top_z_m"])
+            step = float(np.linalg.norm(new[:2] - p[:2]))
+            p[:2] = new[:2]
+            if step < CENTRE_TOL_M:
+                break
+        info = dict(info, found=bool(tops), looks=len(tops), top_z_m=round(float(np.median(tops)), 4) if tops else None,
+                    xy_m=[round(float(v), 4) for v in p[:2]])
+        return p, info
 
     def _feel_down(self, b, w: Waypoint, z_meet: float) -> Dict[str, Any]:
         """Lower the held object at w's xy from FEEL_START_ABOVE_M above z_meet (the TCP height where it should
@@ -280,14 +344,14 @@ class RealOpenAgent(OpenAgent):
         if wait > 0:
             time.sleep(wait)
         try:
-            cam = b._camera_frame("wrist", b.flange_T_base())
+            pb = self._wrist_points(b)
         except Exception as e:
             return {"applied": False, "note": f"wrist camera unavailable ({e!r})"}
-        K, zz = cam.depth_intrinsics, np.where(cam.validity_mask, cam.depth_m, np.nan)
-        vv, uu = np.mgrid[0:K.height, 0:K.width]
-        pc = np.stack([(uu - K.cx) / K.fx * zz, (vv - K.cy) / K.fy * zz, zz], -1).reshape(-1, 3)
-        pb = pc @ cam.T_base_camera[:3, :3].T + cam.T_base_camera[:3, 3]
         new, info = centre_on_top(pb, pk, self._look_table_z, below_z=pk[2] + 0.005)
+        if info.get("found"):   # closer, again, until the middle holds still
+            new, info = self._centre_by_looks(b, wk.R, new, max(info["top_z_m"] + PLACE_RELOOK_ABOVE_M, pk[2] + 0.03),
+                                              pk[2] + 0.005)
+            info["shift_m"] = (np.asarray(new[:2]) - pk[:2]).round(3).tolist()
         info.update(applied=bool(info.get("found")), planned_m=[round(float(v), 3) for v in pk], moved=[], release=k)
         if info["applied"]:
             info["moved"] = self._shift_near(wps, g + 1, pk[:2], new[:2] - pk[:2])

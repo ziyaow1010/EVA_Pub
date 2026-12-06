@@ -173,5 +173,7 @@ def centre_on_top(points_base: np.ndarray, planned_xyz, table_z: float, below_z:
     if d > PLACE_MAX_SHIFT_M:
         shift *= PLACE_MAX_SHIFT_M / d
     span = np.percentile(mine[:, :2], 95, axis=0) - np.percentile(mine[:, :2], 5, axis=0)
+    # a solid top (a block), not a ring (a bowl's rim): its own points around its middle
+    solid = int((np.linalg.norm(mine[:, :2] - c, axis=1) < 0.01).sum()) >= 5
     return np.r_[p[:2] + shift, p[2]], {"found": True, "top_z_m": round(top_z, 3), "shift_m": shift.round(3).tolist(),
-                                       "top_span_m": span.round(3).tolist()}
+                                       "top_span_m": span.round(3).tolist(), "solid": solid}
