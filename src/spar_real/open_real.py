@@ -225,6 +225,28 @@ class RealOpenAgent(OpenAgent):
         return info
 
     @staticmethod
+    def _carry_correction_to_place(wps: List[Waypoint], i: int, planned_xy, lifted: Sequence[str]) -> List[str]:
+        """The carry and the place after grasp i, up to the next grasp, move by the grasp's correction too.
+
+        The place's target was located by the same fixed camera, in the same part of the table, with the same error
+        (2026-12-05, X5: the wrist look moved a brick's grasp 2.9 cm; the place on another brick, not moved, put it
+        3 cm off and it fell over). Returns the names moved."""
+        shift = np.asarray(wps[i].position_m[:2], float) - np.asarray(planned_xy, float)
+        moved = []
+        if np.linalg.norm(shift) < 1e-4:
+            return moved
+        for w in wps[i + 1:]:
+            if w.name in lifted:
+                continue
+            if getattr(w, "gripper_after_arrival", None) == "closed" and w is not wps[i + 1] and \
+                    any(getattr(v, "gripper_after_arrival", None) == "open" for v in wps[i + 1:wps.index(w)]):
+                break                                   # the next grasp: its own look corrects it
+            w.position_m = [float(w.position_m[0] + shift[0]), float(w.position_m[1] + shift[1]),
+                            float(w.position_m[2])]
+            moved.append(w.name)
+        return moved
+
+    @staticmethod
     def _follow_corrected_grasp(wps: List[Waypoint], i: int, planned_xy) -> List[str]:
         """The waypoints right after grasp i that were planned straight above it (a lift) follow its corrected xy,
         so that the object leaves vertically (2026-12-05: a grasp moved 4 cm by the look would have been lifted
@@ -274,6 +296,8 @@ class RealOpenAgent(OpenAgent):
                 looked = self._look_before_grasp(b, w, wps[i - 1] if i else None)
                 if looked and looked.get("applied"):
                     looked["lift_followed"] = self._follow_corrected_grasp(wps, i, planned_xy)
+                    looked["place_followed"] = self._carry_correction_to_place(wps, i, planned_xy,
+                                                                               looked["lift_followed"])
             T = make_T(w.R, w.position_m)
             last = i == len(wps) - 1
             stop = last or want != closed or w.precision == "fine" or w.until_blocked

@@ -18,6 +18,18 @@ def test_the_lift_follows_a_corrected_grasp_and_the_place_stays():
     assert np.allclose(wps[3].position_m, [0.445, -0.032, -0.05]) and np.allclose(wps[4].position_m[:2], [0.445, -0.032])
 
 
+def test_the_place_follows_the_grasps_correction_up_to_the_next_grasp():
+    def wp(name, xyz, g=None):
+        return SimpleNamespace(name=name, position_m=list(xyz), gripper_after_arrival=g)
+    wps = [wp("hover", (0.47, -0.122, -0.06)), wp("grip", (0.441, -0.122, -0.19), "closed"),
+           wp("lift", (0.441, -0.122, -0.05)), wp("over", (0.40, -0.06, -0.05)), wp("lower", (0.40, -0.06, -0.15), "open"),
+           wp("up", (0.40, -0.06, -0.05)), wp("next_grip", (0.30, 0.1, -0.19), "closed"), wp("after", (0.30, 0.1, -0.05))]
+    moved = RealOpenAgent._carry_correction_to_place(wps, 1, np.array([0.47, -0.122]), ["lift"])
+    assert moved == ["over", "lower", "up"]
+    assert np.allclose(wps[4].position_m, [0.371, -0.06, -0.15])
+    assert np.allclose(wps[6].position_m[:2], [0.30, 0.1]) and np.allclose(wps[2].position_m[:2], [0.441, -0.122])
+
+
 def test_the_cell_knowledge_dirs_join_the_library():
     from spar_real.open_real import real_library
     lib = real_library(("x5_cell/skills",))
