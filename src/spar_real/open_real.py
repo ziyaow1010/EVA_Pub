@@ -54,7 +54,9 @@ from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
 PLACE_LOOK_ABOVE_M = 0.15  # before a pick, the empty hand looks down from this far above the place it will put it
-FOLLOW_PLACE_R_M = 0.02   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
+FOLLOW_PLACE_R_M = 0.02
+RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it
+MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
 
@@ -263,7 +265,7 @@ class RealOpenAgent(OpenAgent):
         pc = np.stack([(uu - K.cx) / K.fx * zz, (vv - K.cy) / K.fy * zz, zz], -1).reshape(-1, 3)
         pb = pc @ cam.T_base_camera[:3, :3].T + cam.T_base_camera[:3, 3]
         new, info = centre_on_top(pb, pk, self._look_table_z, below_z=pk[2] + 0.005)
-        info.update(applied=bool(info.get("found")), planned_m=[round(float(v), 3) for v in pk], moved=[])
+        info.update(applied=bool(info.get("found")), planned_m=[round(float(v), 3) for v in pk], moved=[], release=k)
         if info["applied"]:
             info["moved"] = self._shift_near(wps, g + 1, pk[:2], new[:2] - pk[:2])
         return info
@@ -345,15 +347,30 @@ class RealOpenAgent(OpenAgent):
                             f"({1000 * w0:.1f} mm); now {1000 * w1:.0f} mm open"})
         holding = False
         place_looked: List[str] = []
+        place_top: Dict[int, float] = {}       # release index -> the top seen under it
+        looked_for: set = set()                # grasps whose place was looked at
+        grasp_z = None                         # TCP height of the last grasp: how far above its bottom it holds
         for i, w in enumerate(wps):
             nxt = wps[i + 1] if i + 1 < len(wps) else None
             if (not closed and nxt is not None and nxt.gripper_after_arrival == "closed" and not aborted
-                    and getattr(self, "opt", {}).get("look_before_grasp") and not b.fault):
+                    and i + 1 not in looked_for and getattr(self, "opt", {}).get("look_before_grasp") and not b.fault):
                 # before going to pick: the empty hand looks at where the object will be put (nothing held hides it)
+                looked_for.add(i + 1)
                 seen = self._look_at_place(b, wps, i + 1)
                 if seen is not None:
                     place_looked += seen.get("moved", [])
+                    if seen.get("applied") and seen.get("release") is not None:
+                        place_top[seen["release"]] = seen["top_z_m"]
                     log.append({"name": "look at the place first", **seen})
+            if (closed and w.gripper_after_arrival == "open" and i in place_top and grasp_z is not None
+                    and getattr(self, "_look_table_z", None) is not None):
+                # let go just above the top seen there: the held object's bottom is as far below the TCP as it was
+                # below it when picked off the table (2026-12-05: releases planned 3 cm a block dropped them)
+                z = place_top[i] + (grasp_z - self._look_table_z) + RELEASE_CLEAR_M
+                if abs(z - w.position_m[2]) <= MAX_RELEASE_CHANGE_M:
+                    log.append({"name": f"{w.name}: release height", "planned_z_m": round(float(w.position_m[2]), 3),
+                                "z_m": round(float(z), 3), "top_z_m": place_top[i]})
+                    w.position_m = [float(w.position_m[0]), float(w.position_m[1]), float(z)]
             if aborted or b.budget_exhausted():
                 log.append({"name": w.name, "skipped": aborted or b.fault or "step budget exhausted"})
                 continue
@@ -366,6 +383,8 @@ class RealOpenAgent(OpenAgent):
                     looked["lift_followed"] = self._follow_corrected_grasp(wps, i, planned_xy)
                     looked["place_followed"] = self._carry_correction_to_place(
                         wps, i, planned_xy, list(looked["lift_followed"]) + place_looked)
+            if want and not closed:
+                grasp_z = float(w.position_m[2])
             T = make_T(w.R, w.position_m)
             last = i == len(wps) - 1
             stop = last or want != closed or w.precision == "fine" or w.until_blocked
