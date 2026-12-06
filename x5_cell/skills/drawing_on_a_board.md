@@ -36,6 +36,7 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
   - A touch near a surface touched before starts 1.5 cm above it: about 10 s each.
   - The pen draws at the height where the touch felt it (0.5 mm deeper than before the gaps). That height is steady within about 0.3 mm. The moment of first contact is not: the joints' free-air ripple threw every estimate of it off by up to 3 mm.
   - Start each descent at least 1 cm above the surface. The first 4-5 s learn the torques' noise.
+  - Touch gently, or the felt tip is pushed into the pen and the next lines come out with gaps. The descent must really be 2 mm/s. On the X5 the slowest line is 5 % of the global speed: at 100 % global the "2 mm/s" descent ran at 4.8 mm/s. It met the board before the noise was learned and stopped only at the hard limit, pushing the tip in (2026-12-05). `spar_real.draw` now touches at 30 % global speed and draws at 100 %.
   - The descent ends at most where the arm still reaches. Near the base, J4 limits how deep it can go.
   - Every touch leaves a dot of ink, and the operator does not want stray dots:
     - touch only on the drawing's own lines (`--touch-first` picks three spread points on them);

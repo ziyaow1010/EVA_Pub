@@ -58,6 +58,9 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 TOUCH_SPEED_MM_S = 2.0
+TOUCH_GLOBAL_SPEED_PERCENT = 30   # the X5's global speed during a touch. Its slowest line is 5 % of it: at 100 % the
+                                  # 2 mm/s descent ran at 4.8 mm/s, met the board before the noise was learned and
+                                  # stopped only at the hard limit, pushing the pen's tip in (2026-12-05)
 SETTLE_S = 1.0             # after the descent starts: the acceleration's torques
 NOW_S = 0.1                # the change: the mean over the last NOW_S
 BASE_S = (1.0, 2.0)        # against the mean this far back (its older end not before SETTLE_S)
@@ -87,7 +90,7 @@ BOARD_FILE = "outputs/draw/board.json"   # {"corners_base_xy": [[x, y] x4], "pla
 PREVIEW_FILE = "outputs/draw/preview.png"
 BOARD_PLANE_Z = -0.2427                  # the board's top in the fixed camera's base frame (2026-12-05, 2 mm board)
 STALE_S = 3600.0
-MAX_PLANE_TILT_DEG = 2.0   # a board lying on the table: touches that make it steeper are wrong
+MAX_PLANE_TILT_DEG = 4.0  # a wrong touch tilts the plane more; 2026-12-05 three real touches in the arm-angle-60 posture: 2.4 deg (the arm's own error)
 
 
 # ------------------------------------------------------------------------------------------------- joint torque
@@ -387,6 +390,14 @@ class X5Line:
     def stop(self) -> None:
         self.c.stop()
 
+    def global_speed(self, percent: int) -> int:
+        """Set the controller's global speed (and the vel % mapping with it); returns the one before."""
+        self.wait_still()
+        before = int(self.arm.S.speed_percent)
+        self.c.set_speed(int(percent))
+        self.arm.S.speed_percent = int(percent)
+        return before
+
     def unreachable(self, T_tcp: np.ndarray) -> Optional[str]:
         """Why a straight line cannot end at T_tcp (the arm angle and configuration kept), or None. No motion."""
         from spar.geometry import invert_T
@@ -453,6 +464,15 @@ class Pen:
         while reach is not None and z_floor < z_start - 0.012 and reach(self.T(x, y, z_floor)):
             z_floor += 0.002                                 # the deepest the arm reaches here (near the base, J4)
         watch = ContactWatch(self.joints)
+        slow = getattr(self.line, "global_speed", None)
+        before = slow(TOUCH_GLOBAL_SPEED_PERCENT) if slow else None
+        try:
+            return self._touch_down(x, y, z_floor, max_descent_m, speed_mm_s, watch)
+        finally:
+            if before is not None:
+                slow(before)
+
+    def _touch_down(self, x, y, z_floor, max_descent_m, speed_mm_s, watch) -> Dict:
         self.line.start(self.T(x, y, z_floor), speed_mm_s)
         t0, n, hit = time.monotonic(), 0, False
         try:
@@ -787,6 +807,9 @@ def _session(b, a, dcfg: Dict, strokes, at, surf_path: Path, q_home) -> int:
         if why:
             print(f"cannot start above ({x0:.3f}, {y0:+.3f}) in the drawing posture: {why}")
             return 5
+        p = pen.where()
+        if p[2] < z_app - 0.005:                        # near the surface: straight up first
+            pen.go(p[0], p[1], z_app)
         print(f"joint move into the drawing posture (arm angle {posture[0]:.0f}), "
               f"TCP {np.round(T[:3, 3], 3).tolist()}")
         line.joint_to(T)
