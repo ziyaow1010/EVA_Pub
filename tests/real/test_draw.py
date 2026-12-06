@@ -249,6 +249,17 @@ def test_touches_add_up_and_replace_close_ones(tmp_path):
     assert doc["points"] == [[0.2, 0.1, -0.149]]
 
 
+def test_touches_in_another_posture_do_not_add_up(tmp_path):
+    """The arm's own height error differs between postures: touches from another one are dropped."""
+    f = tmp_path / "surface.json"
+    t = lambda x, y, z: {"found": True, "xy": [x, y], "tcp_z": z}
+    draw.save_surface(f, [t(0.3, 0.0, -0.15)], np.eye(3), posture=(15.5, (0, 0, 0, 0)))
+    doc = draw.save_surface(f, [t(0.4, 0.0, -0.152)], np.eye(3), posture=(60.0, [0, 0, 0, 1]))
+    assert doc["points"] == [[0.4, 0.0, -0.152]] and doc["posture"] == [60.0, [0, 0, 0, 1]]
+    doc = draw.save_surface(f, [t(0.3, 0.05, -0.151)], np.eye(3), posture=(60, (0, 0, 0, 1)))
+    assert len(doc["points"]) == 2
+
+
 def test_check_lists_points_out_of_reach(clock):
     pen, arm = pen_on(clock, surface=-0.17)
     arm.unreachable = lambda T: "J4 past its limit" if T[0, 3] < 0.27 else None

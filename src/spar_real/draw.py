@@ -76,9 +76,11 @@ INK_ABOVE_FELT_M = 0.0005  # the pen draws this far above where the touch felt i
 FORCE_JOINT_FRAC = 0.2     # joints watched: those a vertical tip force turns at least this much of the most
 BACKOFF_M = 0.003          # straight up after the stop
 MAX_TILT_DEG = 5.0         # the tool must point straight down
-PRESS_M = 0.0              # how much deeper than the touched drawing height (negative: lighter)
+PRESS_M = 0.0005           # how much deeper than the touched drawing height (negative: lighter). 2026-12-05: 0 left
+                           # gaps in a face drawn in another posture than the touches (fixed: touches per posture)
 LIFT_M = 0.010             # above the surface between strokes
 NEXT_START_M = 0.012       # later touches start this far above the previous contact
+KNOWN_START_M = 0.015      # a first touch starts this far above a surface touched before (another posture, a regrip)
 NEXT_RANGE_M = 0.020       # and go at most this far down
 SURFACE_FILE = "outputs/draw/surface.json"
 BOARD_FILE = "outputs/draw/board.json"   # {"corners_base_xy": [[x, y] x4], "plane_z": z}: from the fixed camera's image
@@ -513,21 +515,31 @@ class Pen:
 
 
 # ------------------------------------------------------------------------------------------------- files
-def save_surface(path: Path, touches: Sequence[Dict], R: np.ndarray, fresh: bool = False) -> Dict:
+def save_surface(path: Path, touches: Sequence[Dict], R: np.ndarray, fresh: bool = False,
+                 posture: Optional[Sequence] = None) -> Dict:
     """Keep the touches that found the surface, with those already in the file (unless `fresh`) that are more than
     1 cm from every new one."""
     new = [t for t in touches if t.get("found")]
     old = []
-    if not fresh and path.exists():
+    posture = _posture_key(posture)
+    if not fresh and path.exists() and _posture_key(json.loads(path.read_text()).get("posture")) == posture:
         old = [t for t in json.loads(path.read_text()).get("touches", []) if t.get("found")
                and all(np.hypot(t["xy"][0] - n["xy"][0], t["xy"][1] - n["xy"][1]) > 0.01 for n in new)]
     keep = old + new
     pts = [[*t["xy"], t["tcp_z"]] for t in keep]
     doc = {"created": time.strftime("%Y-%m-%dT%H:%M:%S"), "created_s": time.time(), "points": pts,
-           "plane": fit_surface(pts).tolist() if pts else None, "tool_R": np.asarray(R).tolist(), "touches": keep}
+           "plane": fit_surface(pts).tolist() if pts else None, "tool_R": np.asarray(R).tolist(), "touches": keep,
+           "posture": posture}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=1))
     return doc
+
+
+def _posture_key(posture) -> Optional[list]:
+    """The posture the touches were made in, comparable: [arm angle rounded, [flags]], or None."""
+    if not posture:
+        return None
+    return [round(float(posture[0]), 1), [int(f) for f in posture[1]]]
 
 
 def load_surface(path: Path, say: Callable[[str], None] = print) -> Dict:
@@ -750,7 +762,15 @@ def _session(b, a, dcfg: Dict, strokes, at, surf_path: Path, q_home) -> int:
     posture = (float(dcfg["arm_angle_deg"]), dcfg["cfg"]) if "arm_angle_deg" in dcfg else None
     line = X5Line(b, posture)
     pen = Pen(b, X5JointTorque(b.arm), line=line, upright=posture is not None)
-    doc = load_surface(surf_path) if surf_path.exists() and not getattr(a, "fresh", False) else None
+    known = load_surface(surf_path) if surf_path.exists() else None    # any touches, for where to start touching
+    doc = known if known and not getattr(a, "fresh", False) else None
+    if doc is not None and _posture_key(doc.get("posture")) != _posture_key(posture):
+        # the arm's own height error differs from posture to posture by a few mm (2026-12-05: gaps in the lines)
+        print("the surface was touched in another posture: touching again, on the drawing's own lines")
+        doc = None
+    if strokes and doc is None and not at:
+        at = spread_touch_points(strokes)
+        a.fresh = True
     press = getattr(a, "press_mm", 1000 * PRESS_M) / 1000.0
     if strokes and not at:
         t = time.monotonic()
@@ -760,7 +780,7 @@ def _session(b, a, dcfg: Dict, strokes, at, surf_path: Path, q_home) -> int:
             return rc
     if posture is not None:
         x0, y0 = at[0] if at else strokes[0][0]
-        z_app = (surface_z_at(doc["points"], x0, y0) + float(dcfg.get("approach_above_m", 0.09))) if doc \
+        z_app = (surface_z_at(known["points"], x0, y0) + float(dcfg.get("approach_above_m", 0.09))) if known \
             else pen.where()[2]
         T = pen.T(x0, y0, z_app)
         why = line.unreachable(T)
@@ -773,7 +793,11 @@ def _session(b, a, dcfg: Dict, strokes, at, surf_path: Path, q_home) -> int:
     pen.joints = x5_force_joints(b)
     print(f"watching J{', J'.join(str(j + 1) for j in pen.joints)} (a vertical force at the tip turns them)")
     if at:
-        touches, z0, rng = [], (a.from_z if a.from_z is not None else pen.where()[2]), a.max_descent_mm / 1000.0
+        z0 = a.from_z if a.from_z is not None else \
+            surface_z_at(known["points"], *at[0]) + KNOWN_START_M if known else pen.where()[2]
+        touches, rng = [], a.max_descent_mm / 1000.0
+        if known and a.from_z is None:
+            rng = min(rng, KNOWN_START_M + 0.015)   # a surface touched before: within 1.5 cm of it
         for x, y in at:
             print(f"touch at ({x:.3f}, {y:+.3f}) from TCP z {1000 * z0:.1f} mm, at most {1000 * rng:.0f} mm down")
             res = pen.touch(x, y, z0, rng)
@@ -785,7 +809,7 @@ def _session(b, a, dcfg: Dict, strokes, at, surf_path: Path, q_home) -> int:
             print(f"  contact at TCP z {1000 * res['tcp_z']:.2f} mm (felt at {1000 * res['detect_z']:.2f}, "
                   f"stopped at {1000 * res['stop_z']:.2f}; change {res['change_at_stop']})")
             z0, rng = res["tcp_z"] + NEXT_START_M, NEXT_RANGE_M
-        doc = save_surface(surf_path, touches, pen.R, fresh=getattr(a, "fresh", False))
+        doc = save_surface(surf_path, touches, pen.R, fresh=getattr(a, "fresh", False), posture=posture)
         if not all(t["found"] for t in touches):
             return 2
         print(f"surface: {len(doc['points'])} points {np.round(doc['points'], 4).tolist()}, tilted "

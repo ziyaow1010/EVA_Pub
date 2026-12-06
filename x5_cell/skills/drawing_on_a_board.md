@@ -32,7 +32,9 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
   - Find the height by touching.
 - Touching (`python -m spar_real.draw --config CFG touch --at X Y ...`, X5):
   - One slow straight descent (2 mm/s) watches the joint torques. It stops when the joints a vertical force at the tip turns (J4 the most) change, at about 3 N on a felt tip. Then it backs off 3 mm.
-  - The pen draws 0.5 mm above where the touch felt it. That height is steady within about 0.3 mm. The moment of first contact is not: the joints' free-air ripple threw every estimate of it off by up to 3 mm.
+  - Touch in the posture the drawing is drawn in. The arm's own height error differs between postures by a few millimetres. On 2026-12-05 a face drawn in a new posture, on touches made in the old one, came out with gaps where the tip hung just above the board. `spar_real.draw` records the posture with the touches and touches again, on the drawing's own lines, when it differs.
+  - A touch near a surface touched before starts 1.5 cm above it: about 10 s each.
+  - The pen draws at the height where the touch felt it (0.5 mm deeper than before the gaps). That height is steady within about 0.3 mm. The moment of first contact is not: the joints' free-air ripple threw every estimate of it off by up to 3 mm.
   - Start each descent at least 1 cm above the surface. The first 4-5 s learn the torques' noise.
   - The descent ends at most where the arm still reaches. Near the base, J4 limits how deep it can go.
   - Every touch leaves a dot of ink, and the operator does not want stray dots:
