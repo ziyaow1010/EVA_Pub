@@ -453,7 +453,7 @@ class Pen:
             self.go(x, y, z)
 
     def touch(self, x: float, y: float, z_start: float, max_descent_m: float,
-              speed_mm_s: float = TOUCH_SPEED_MM_S) -> Dict:
+              speed_mm_s: float = TOUCH_SPEED_MM_S, backoff_m: float = BACKOFF_M) -> Dict:
         """Come down from z_start at (x, y) in one slow line until the pen touches (stops there) or the line ends
         max_descent_m lower. Returns the TCP height of first contact; the TCP ends BACKOFF_M above where it stopped."""
         if self.joints is None:
@@ -467,12 +467,12 @@ class Pen:
         slow = getattr(self.line, "global_speed", None)
         before = slow(TOUCH_GLOBAL_SPEED_PERCENT) if slow else None
         try:
-            return self._touch_down(x, y, z_floor, max_descent_m, speed_mm_s, watch)
+            return self._touch_down(x, y, z_floor, max_descent_m, speed_mm_s, watch, backoff_m)
         finally:
             if before is not None:
                 slow(before)
 
-    def _touch_down(self, x, y, z_floor, max_descent_m, speed_mm_s, watch) -> Dict:
+    def _touch_down(self, x, y, z_floor, max_descent_m, speed_mm_s, watch, backoff_m=BACKOFF_M) -> Dict:
         self.line.start(self.T(x, y, z_floor), speed_mm_s)
         t0, n, hit = time.monotonic(), 0, False
         try:
@@ -500,7 +500,7 @@ class Pen:
             res["detect_z"] = watch.z[watch.at]
             res["tcp_z"] = res["detect_z"] + INK_ABOVE_FELT_M
             res["change_at_stop"] = np.round(watch.change[watch.at], 1).tolist()
-        self.go(x, y, stop_z + BACKOFF_M)
+        self.go(x, y, stop_z + backoff_m)
         return res
 
     def check(self, strokes: Sequence[np.ndarray], points: Sequence[Sequence[float]],

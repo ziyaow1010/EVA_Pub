@@ -55,7 +55,9 @@ REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
 PLACE_LOOK_ABOVE_M = 0.15  # before a pick, the empty hand looks down from this far above the place it will put it
 FOLLOW_PLACE_R_M = 0.02
-RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it
+RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it (when not felt)
+FEEL_START_ABOVE_M = 0.025 # a felt release starts this far above where the held object should meet the top
+FEEL_RANGE_M = 0.05        # and comes down at most this far, at 2 mm/s, watching the joint torques
 MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
@@ -228,6 +230,27 @@ class RealOpenAgent(OpenAgent):
         w.position_m = [float(v) for v in new]
         return info
 
+    def _feel_down(self, b, w: Waypoint, z_meet: float) -> Dict[str, Any]:
+        """Lower the held object at w's xy from FEEL_START_ABOVE_M above z_meet (the TCP height where it should
+        rest) at 2 mm/s until the joint torques feel it land (`spar_real.draw`, X5 only); stays there."""
+        try:
+            from spar_real.draw import Pen, X5JointTorque, X5Line, x5_force_joints
+            line = X5Line(b)
+            line.wait_still()
+            pen = Pen(b, X5JointTorque(b.arm), line=line, upright=True, say=lambda s: None)
+            if w.R is not None:
+                pen.R = np.asarray(w.R, float)[:3, :3]
+            pen.joints = x5_force_joints(b, tip_below_tcp_m=0.03)
+            res = pen.touch(float(w.position_m[0]), float(w.position_m[1]), z_meet + FEEL_START_ABOVE_M,
+                            FEEL_RANGE_M, backoff_m=0.0005)
+        except Exception as e:  # no feel: the release goes to the estimate
+            return {"found": False, "note": f"could not feel ({e!r})"}
+        out = {"found": bool(res["found"]), "stop_z_m": round(float(res["stop_z"]), 4)}
+        if res["found"]:
+            out.update(felt_z_m=round(float(res["detect_z"]), 4), change=res.get("change_at_stop"))
+            out["stop_z_m"] = round(float(res["stop_z"]) + 0.0005, 4)
+        return out
+
     def _look_at_place(self, b, wps: List[Waypoint], g: int) -> Optional[Dict[str, Any]]:
         """Before the grasp wps[g]: move the empty hand above the release that follows it, look down with the wrist
         camera, and move that release (with its hover and retreat) over the middle of the top under it
@@ -363,13 +386,23 @@ class RealOpenAgent(OpenAgent):
                         place_top[seen["release"]] = seen["top_z_m"]
                     log.append({"name": "look at the place first", **seen})
             if (closed and w.gripper_after_arrival == "open" and i in place_top and grasp_z is not None
-                    and getattr(self, "_look_table_z", None) is not None):
-                # let go just above the top seen there: the held object's bottom is as far below the TCP as it was
-                # below it when picked off the table (2026-12-05: releases planned 3 cm a block dropped them)
-                z = place_top[i] + (grasp_z - self._look_table_z) + RELEASE_CLEAR_M
+                    and getattr(self, "_look_table_z", None) is not None and not aborted and not b.fault):
+                # let go where the held object rests on the top seen there: its bottom is as far below the TCP as
+                # it was when picked off the table. Lowered slowly until the joints feel it land, then let go
+                # (2026-12-05: releases planned 3 cm a block, then 6 mm above the seen top, still dropped them)
+                z = place_top[i] + (grasp_z - self._look_table_z)
                 if abs(z - w.position_m[2]) <= MAX_RELEASE_CHANGE_M:
-                    log.append({"name": f"{w.name}: release height", "planned_z_m": round(float(w.position_m[2]), 3),
-                                "z_m": round(float(z), 3), "top_z_m": place_top[i]})
+                    entry = {"name": f"{w.name}: release height", "planned_z_m": round(float(w.position_m[2]), 3),
+                             "estimated_z_m": round(float(z), 3), "top_z_m": place_top[i]}
+                    felt = self._feel_down(b, w, z) if getattr(b.arm, "S", None) is not None else None
+                    if felt and felt.get("found"):
+                        z = felt["stop_z_m"]
+                        entry["felt"] = felt
+                    else:
+                        z += RELEASE_CLEAR_M
+                        entry["felt"] = felt or {"found": False, "note": "no torque feel on this arm"}
+                    entry["z_m"] = round(float(z), 4)
+                    log.append(entry)
                     w.position_m = [float(w.position_m[0]), float(w.position_m[1]), float(z)]
             if aborted or b.budget_exhausted():
                 log.append({"name": w.name, "skipped": aborted or b.fault or "step budget exhausted"})
