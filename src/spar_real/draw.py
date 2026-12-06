@@ -5,6 +5,12 @@ table). Moves; asks first unless --yes. Never commands the gripper: the pen stay
     python -m spar_real.draw --config CFG house --center 0.33 0.0 [--size-mm 80] [--up=-x]
     python -m spar_real.draw --config CFG face --center 0.32 0.0 [--size-mm 105]       a cubist-style face
     python -m spar_real.draw --config CFG lines strokes.json [--touch-first]     [[[x, y], ...], ...] (m, base)
+    python -m spar_real.draw --config CFG lines strokes.json --preview          no motion: the lines over the camera
+    python -m spar_real.draw --config CFG home                                  when in doubt: alarm cleared, lift, HOME
+
+A drawing starts from HOME (or anywhere): one joint move into the posture the config's `draw` section gives (the
+X5's arm angle and configuration flags, worked out ahead of time), above the first point; straight lines from
+there keep it; HOME again at the end. Anything failing on the way: the alarm cleared, the tool lifted, HOME.
 
 The cameras put a board's surface within about 5 mm and a held pen's tip within about 1 cm along the tool axis: not
 enough to put ink on a board without crushing the tip. `touch` finds the height by feel: the tool comes down in one
@@ -75,6 +81,9 @@ LIFT_M = 0.010             # above the surface between strokes
 NEXT_START_M = 0.012       # later touches start this far above the previous contact
 NEXT_RANGE_M = 0.020       # and go at most this far down
 SURFACE_FILE = "outputs/draw/surface.json"
+BOARD_FILE = "outputs/draw/board.json"   # {"corners_base_xy": [[x, y] x4], "plane_z": z}: from the fixed camera's image
+PREVIEW_FILE = "outputs/draw/preview.png"
+BOARD_PLANE_Z = -0.2427                  # the board's top in the fixed camera's base frame (2026-12-05, 2 mm board)
 STALE_S = 3600.0
 MAX_PLANE_TILT_DEG = 2.0   # a board lying on the table: touches that make it steeper are wrong
 
@@ -326,9 +335,34 @@ def spread_touch_points(strokes: Sequence[np.ndarray]) -> List[Tuple[float, floa
 class X5Line:
     """A straight TCP line on the X5 (spar.backends.x5_xarm) that returns at once and can be stopped mid-way."""
 
-    def __init__(self, backend):
+    def __init__(self, backend, posture: Optional[Tuple[float, Sequence[int]]] = None):
         self.b, self.arm = backend, backend.arm
         self.c = backend.arm.client
+        # (arm angle deg, configuration flags) the drawing keeps; None: the arm's present ones
+        self.posture = (float(posture[0]), tuple(int(f) for f in posture[1])) if posture else None
+
+    def _pose_cfg(self, Tf: np.ndarray, q0: Sequence[float]):
+        from spar.backends.x5_xarm import T_to_pose_x5
+        if self.posture is not None:
+            return T_to_pose_x5(Tf) + [self.posture[0], 0.0, 0.0], self.posture[1]
+        pose0, cfg = self.c.fk(q0)
+        return T_to_pose_x5(Tf) + list(pose0[6:9]), cfg
+
+    def joint_to(self, T_tcp: np.ndarray, speed_rad_s: float = np.radians(120)) -> None:
+        """A joint move (not a straight line) to T_tcp in the drawing posture: how the drawing starts from HOME or
+        from anywhere else. Raises when there is no solution or the arm does not get there."""
+        from spar.geometry import invert_T
+        Tf = np.asarray(T_tcp) @ invert_T(self.b._T_ctrl_tcp)
+        q0 = self.c.joints()
+        pose, cfg = self._pose_cfg(Tf, q0)
+        q, why = self.arm._ik_checked(pose, cfg, q0, Tf)
+        if q is None:
+            raise RuntimeError(f"no joint solution in the drawing posture at {np.round(T_tcp[:3, 3], 4).tolist()}: {why}")
+        n = len(self.arm.S.joint_limits_deg)
+        code = self.arm.set_servo_angle(angle=list(q[:n]), speed=speed_rad_s, mvacc=np.radians(100), is_radian=False,
+                                        wait=True, timeout=60.0)
+        if code != 0:
+            raise RuntimeError(f"joint move into the drawing posture failed (code {code}, alarms {self.c.alarms()})")
 
     def wait_still(self, timeout_s: float = 5.0) -> None:
         t = time.monotonic()
@@ -353,12 +387,11 @@ class X5Line:
 
     def unreachable(self, T_tcp: np.ndarray) -> Optional[str]:
         """Why a straight line cannot end at T_tcp (the arm angle and configuration kept), or None. No motion."""
-        from spar.backends.x5_xarm import T_to_pose_x5
         from spar.geometry import invert_T
         Tf = np.asarray(T_tcp) @ invert_T(self.b._T_ctrl_tcp)
         q0 = self.c.joints()
-        pose0, cfg = self.c.fk(q0)
-        q, why = self.arm._ik_checked(T_to_pose_x5(Tf) + list(pose0[6:9]), cfg, q0, Tf)
+        pose, cfg = self._pose_cfg(Tf, q0)
+        q, why = self.arm._ik_checked(pose, cfg, q0, Tf)
         return None if q is not None else why
 
     def arrived(self) -> bool:
@@ -372,11 +405,12 @@ class Pen:
     """The arm with a pen held along the tool axis, tip down."""
 
     def __init__(self, backend, read: Callable[[], np.ndarray], line=None, joints: Optional[Sequence[int]] = None,
-                 say: Callable[[str], None] = print):
+                 say: Callable[[str], None] = print, upright: bool = False):
+        """upright: the tool will be turned straight down by a joint move first (from HOME, tilted ~5 deg)."""
         self.b, self.read, self.say = backend, read, say
         self.line = line if line is not None else X5Line(backend)
         T = backend.tcp_T_base()
-        if tilt_deg(T[:3, :3]) > MAX_TILT_DEG:
+        if not upright and tilt_deg(T[:3, :3]) > MAX_TILT_DEG:
             raise RuntimeError(f"the tool is tilted {tilt_deg(T[:3, :3]):.1f} deg from straight down")
         self.R = vertical_R(T[:3, :3])
         self.joints = list(joints) if joints is not None else None
@@ -453,9 +487,9 @@ class Pen:
         2026-12-05: points 26 cm from the X5's base, tool down at the board, needed J4 past its limit margin."""
         bad = []
         for line in strokes:
-            for x, y in line:
+            for i, (x, y) in enumerate(line):
                 z = surface_z_at(points, x, y)
-                for zz in (z - press_m, z + LIFT_M):
+                for zz in ((z - press_m, z + LIFT_M) if i in (0, len(line) - 1) else (z - press_m,)):
                     why = self.line.unreachable(self.T(x, y, zz))
                     if why:
                         bad.append((float(x), float(y), float(zz), why))
@@ -508,6 +542,73 @@ def load_surface(path: Path, say: Callable[[str], None] = print) -> Dict:
 
 
 # ------------------------------------------------------------------------------------------------- CLI
+def x5_home(b, q_home_rad: Sequence[float], say: Callable[[str], None] = print, lift_m: float = 0.03) -> int:
+    """When in doubt, back to HOME (the operator, 2026-12-05): clear an alarm, lift the tool straight up, then a
+    joint move to the config's HOME. Never touches the gripper. Returns the joint move's code (0: at HOME)."""
+    from spar_real.onepass import HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, joint_home
+    b.fault = None
+    b.enable_motion()
+    ok = True
+    if lift_m > 0:
+        T = b.tcp_T_base()
+        T[2, 3] += lift_m
+        ok, _ = b.servo_to(T, 0.002, 0.05, 3000, True)
+    if lift_m > 0 and not ok:
+        say("could not lift straight up; going HOME by joints from here")
+        b.fault = None
+        b.enable_motion()
+    code = joint_home(b, list(q_home_rad), HOME_JOINT_SPEED_RAD_S, HOME_JOINT_ACC_RAD_S2)
+    say("at HOME" if code == 0 else f"HOME not reached (code {code})")
+    return code
+
+
+def preview(cfg, strokes: Sequence[np.ndarray], board_path: Path, out_png: Path) -> Optional[float]:
+    """The planned lines and the board's corners drawn over the fixed camera's image (no motion). Returns the
+    closest any line comes to the board's edge, in m (negative: off the board), or None without a board file."""
+    import cv2
+    from spar_real.cell import build_backend
+    b, _ = build_backend(cfg, calibrated=True)
+    try:
+        m = b.mounts["side"]
+        cam = m.camera.start()
+        try:
+            c = cam.capture_native()
+        finally:
+            cam.stop()
+    finally:
+        b.close()
+    board = json.loads(board_path.read_text()) if board_path.exists() else None
+    z = float(board.get("plane_z", BOARD_PLANE_Z)) if board else BOARD_PLANE_Z
+    K, Tinv = c.K_native, np.linalg.inv(m.T_parent_camera)
+
+    def px(xy):
+        q = Tinv @ np.r_[xy[0], xy[1], z, 1.0]
+        return np.array([K.fx * q[0] / q[2] + K.cx, K.fy * q[1] / q[2] + K.cy])
+
+    img = cv2.cvtColor(c.rgb_native, cv2.COLOR_RGB2BGR)
+    shapes = [np.array([px(p) for p in line]) for line in strokes]
+    corners = np.array(board["corners_base_xy"], float) if board else None
+    allpx = np.vstack(shapes + ([np.array([px(p) for p in corners])] if corners is not None else []))
+    lo = np.maximum(allpx.min(0) - 40, 0).astype(int)
+    hi = np.minimum(allpx.max(0) + 40, [img.shape[1], img.shape[0]]).astype(int)
+    S = 3
+    big = cv2.resize(img[lo[1]:hi[1], lo[0]:hi[0]], None, fx=S, fy=S, interpolation=cv2.INTER_CUBIC)
+
+    def draw(P, colour, closed):
+        cv2.polylines(big, [((P - lo) * S).astype(np.int32)], closed, colour, 2)
+
+    edge = None
+    if corners is not None:
+        draw(np.array([px(p) for p in corners]), (0, 0, 255), True)
+        poly = corners.astype(np.float32).reshape(-1, 1, 2)
+        edge = min(cv2.pointPolygonTest(poly, (float(x), float(y)), True) for x, y in np.vstack(strokes))
+    for P in shapes:
+        draw(P, (200, 80, 0), False)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_png), big)
+    return edge
+
+
 def _connect(cfg, speed_percent: int):
     from spar_real.cell import build_backend
     cfg.real["x5"]["speed_percent"] = int(speed_percent)
@@ -539,11 +640,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--config", required=True)
     ap.add_argument("--yes", action="store_true", help="do not ask before moving")
-    ap.add_argument("--speed-percent", type=int, default=30)
+    ap.add_argument("--speed-percent", type=int, default=None, help="global speed (default: the config's draw "
+                                                                     "speed_percent, else 30)")
     ap.add_argument("--surface", default=SURFACE_FILE)
+    ap.add_argument("--board", default=BOARD_FILE, help="the board's corners, for --preview")
+    ap.add_argument("--stay", action="store_true", help="after drawing, stay above the board (default: back HOME)")
     ap.add_argument("--from-z", type=float, default=None, help="TCP z (m) to start the first touch from (default: "
                                                                "where it is); at least 1 cm above the surface")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("home", help="when in doubt: clear an alarm, lift 3 cm straight up, joint move HOME")
     t = sub.add_parser("touch")
     t.add_argument("--at", nargs=2, type=float, action="append", metavar=("X", "Y"), required=True)
     t.add_argument("--max-descent-mm", type=float, default=60.0)
@@ -554,6 +659,8 @@ def main(argv=None) -> int:
         d.add_argument("--touch-first", action="store_true", help="touch on the drawing's own lines first")
         d.add_argument("--max-descent-mm", type=float, default=60.0)
         d.add_argument("--fresh", action="store_true", help="with --touch-first: forget earlier touches (pen regripped)")
+        d.add_argument("--preview", action="store_true", help="no motion: draw the lines over the fixed camera's "
+                                                              f"image ({PREVIEW_FILE}) and check them against the board")
         if name == "face":
             d.add_argument("--style", type=int, choices=(1, 2), default=1)
         if name in ("house", "face"):
@@ -563,9 +670,22 @@ def main(argv=None) -> int:
         else:
             d.add_argument("file")
     a = ap.parse_args(argv)
+    t_start = time.monotonic()
     cfg = SparConfig.from_yaml(a.config)
     surf_path = resolve_path(a.surface)
     ask = (lambda q: True) if a.yes else (lambda q: input(f"{q} [y/N] ").strip().lower() in ("y", "yes"))
+    dcfg = cfg.real.get("draw") or {}
+    speed = a.speed_percent if a.speed_percent is not None else int(dcfg.get("speed_percent", 30))
+    q_home = (cfg.real.get("home") or {}).get("joints_rad")
+
+    if a.cmd == "home":
+        if not ask("Clear any alarm, lift the tool 3 cm straight up, then joint move HOME?"):
+            return 1
+        b = _connect(cfg, speed)
+        try:
+            return 0 if x5_home(b, q_home) == 0 else 6
+        finally:
+            b.close()
 
     strokes: List[np.ndarray] = []
     if a.cmd == "house":
@@ -574,6 +694,13 @@ def main(argv=None) -> int:
         strokes = cubist_face(a.center, a.size_mm / 1000.0, a.up, a.style)
     elif a.cmd == "lines":
         strokes = [np.asarray(line, float) for line in json.loads(Path(a.file).read_text())]
+    if getattr(a, "preview", False):
+        out = resolve_path(PREVIEW_FILE)
+        edge = preview(cfg, strokes, resolve_path(a.board), out)
+        lo, hi = np.vstack(strokes).min(0), np.vstack(strokes).max(0)
+        print(f"{len(strokes)} lines within x {lo[0]:.3f}..{hi[0]:.3f}, y {lo[1]:+.3f}..{hi[1]:+.3f}; " +
+              ("no board file" if edge is None else f"closest to the board's edge {100 * edge:.1f} cm") + f" -> {out}")
+        return 0
     at = a.at if a.cmd == "touch" else (house_touch_points(strokes) if a.touch_first and a.cmd == "house" else
                                         spread_touch_points(strokes) if a.touch_first else [])
     plan = []
@@ -582,52 +709,102 @@ def main(argv=None) -> int:
     if strokes:
         lo, hi = np.vstack(strokes).min(0), np.vstack(strokes).max(0)
         plan.append(f"draw {len(strokes)} lines within x {lo[0]:.3f}..{hi[0]:.3f}, y {lo[1]:+.3f}..{hi[1]:+.3f}")
-    if not ask("With the pen held tip-down: " + "; then ".join(plan) + "?"):
+    if not ask(f"With the pen held tip-down, at {speed} % speed: " + "; then ".join(plan) + "?"):
         print("cancelled")
         return 1
 
-    b = _connect(cfg, a.speed_percent)
+    b = _connect(cfg, speed)
     try:
-        pen = Pen(b, X5JointTorque(b.arm), joints=x5_force_joints(b))
-        print(f"watching J{', J'.join(str(j + 1) for j in pen.joints)} (a vertical force at the tip turns them)")
-        if at:
-            touches, z0, rng = [], (a.from_z if a.from_z is not None else pen.where()[2]), a.max_descent_mm / 1000.0
-            for x, y in at:
-                print(f"touch at ({x:.3f}, {y:+.3f}) from TCP z {1000 * z0:.1f} mm, at most {1000 * rng:.0f} mm down")
-                res = pen.touch(x, y, z0, rng)
-                touches.append(res)
-                print(f"  limits {res['limit']} (J{', J'.join(map(str, res['joints']))})")
-                if not res["found"]:
-                    print(f"  nothing felt down to TCP z {1000 * res['stop_z']:.1f} mm: stopped")
-                    break
-                print(f"  contact at TCP z {1000 * res['tcp_z']:.2f} mm (felt at {1000 * res['detect_z']:.2f}, "
-                      f"stopped at {1000 * res['stop_z']:.2f}; change {res['change_at_stop']})")
-                z0, rng = res["tcp_z"] + NEXT_START_M, NEXT_RANGE_M
-            doc = save_surface(surf_path, touches, pen.R, fresh=getattr(a, "fresh", False))
-            if not all(t["found"] for t in touches):
-                return 2
-            print(f"surface: {len(doc['points'])} points {np.round(doc['points'], 4).tolist()}, tilted "
-                  f"{plane_tilt_deg(doc['plane']):.2f} deg -> {surf_path}")
-            if plane_tilt_deg(doc["plane"]) > MAX_PLANE_TILT_DEG:
-                print(f"the touched surface is tilted more than {MAX_PLANE_TILT_DEG} deg: a touch was wrong; not drawing")
-                return 3
-        if strokes:
-            # the drawing is placed by the caller: look first (draw it over the fixed camera's image, inside the
-            # board's corners, centred unless asked otherwise); this checks only the touches and the reach
-            doc = load_surface(surf_path)
-            P = np.asarray(doc["points"])
-            far = max(float(np.min(np.hypot(P[:, 0] - x, P[:, 1] - y))) for x, y in np.vstack(strokes))
-            if far > 0.08:
-                print(f"part of the drawing is {100 * far:.0f} cm from every touch: touch on its lines first "
-                      f"(--touch-first); not drawing")
-                return 4
-            bad = pen.check(strokes, doc["points"], a.press_mm / 1000.0)
-            if bad:
-                print(f"{len(bad)} points out of reach, e.g. {np.round(bad[0][:3], 4).tolist()}: {bad[0][3]}; not drawing")
-                return 5
-            pen.draw(strokes, doc["points"], a.press_mm / 1000.0)
+        rc = _session(b, a, dcfg, strokes, at, surf_path, q_home)
+    except Exception as e:
+        print(f"failed: {e}")
+        if q_home:
+            print("when in doubt, back to HOME")
+            x5_home(b, q_home)
+        rc = 6
     finally:
         b.close()
+    print(f"total {time.monotonic() - t_start:.0f} s")
+    return rc
+
+
+def _drawable(pen: "Pen", strokes, doc: Optional[Dict], press_m: float) -> int:
+    """0, or why the drawing cannot go on the touched surface: no touches near it (4) or out of reach (5)."""
+    if not doc or not doc.get("points"):
+        print("no touched surface: touch first (--touch-first)")
+        return 4
+    P = np.asarray(doc["points"])
+    far = max(float(np.min(np.hypot(P[:, 0] - x, P[:, 1] - y))) for x, y in np.vstack(strokes))
+    if far > 0.08:
+        print(f"part of the drawing is {100 * far:.0f} cm from every touch: touch on its lines first (--touch-first)")
+        return 4
+    bad = pen.check(strokes, doc["points"], press_m)
+    if bad:
+        print(f"{len(bad)} points out of reach, e.g. {np.round(bad[0][:3], 4).tolist()}: {bad[0][3]}")
+        return 5
+    return 0
+
+
+def _session(b, a, dcfg: Dict, strokes, at, surf_path: Path, q_home) -> int:
+    """Checks first; into the drawing posture by one joint move (from HOME or anywhere); touches; the lines; HOME."""
+    posture = (float(dcfg["arm_angle_deg"]), dcfg["cfg"]) if "arm_angle_deg" in dcfg else None
+    line = X5Line(b, posture)
+    pen = Pen(b, X5JointTorque(b.arm), line=line, upright=posture is not None)
+    doc = load_surface(surf_path) if surf_path.exists() and not getattr(a, "fresh", False) else None
+    press = getattr(a, "press_mm", 1000 * PRESS_M) / 1000.0
+    if strokes and not at:
+        t = time.monotonic()
+        rc = _drawable(pen, strokes, doc, press)
+        print(f"checked in {time.monotonic() - t:.1f} s")
+        if rc:
+            return rc
+    if posture is not None:
+        x0, y0 = at[0] if at else strokes[0][0]
+        z_app = (surface_z_at(doc["points"], x0, y0) + float(dcfg.get("approach_above_m", 0.09))) if doc \
+            else pen.where()[2]
+        T = pen.T(x0, y0, z_app)
+        why = line.unreachable(T)
+        if why:
+            print(f"cannot start above ({x0:.3f}, {y0:+.3f}) in the drawing posture: {why}")
+            return 5
+        print(f"joint move into the drawing posture (arm angle {posture[0]:.0f}), "
+              f"TCP {np.round(T[:3, 3], 3).tolist()}")
+        line.joint_to(T)
+    pen.joints = x5_force_joints(b)
+    print(f"watching J{', J'.join(str(j + 1) for j in pen.joints)} (a vertical force at the tip turns them)")
+    if at:
+        touches, z0, rng = [], (a.from_z if a.from_z is not None else pen.where()[2]), a.max_descent_mm / 1000.0
+        for x, y in at:
+            print(f"touch at ({x:.3f}, {y:+.3f}) from TCP z {1000 * z0:.1f} mm, at most {1000 * rng:.0f} mm down")
+            res = pen.touch(x, y, z0, rng)
+            touches.append(res)
+            print(f"  limits {res['limit']} (J{', J'.join(map(str, res['joints']))})")
+            if not res["found"]:
+                print(f"  nothing felt down to TCP z {1000 * res['stop_z']:.1f} mm: stopped")
+                break
+            print(f"  contact at TCP z {1000 * res['tcp_z']:.2f} mm (felt at {1000 * res['detect_z']:.2f}, "
+                  f"stopped at {1000 * res['stop_z']:.2f}; change {res['change_at_stop']})")
+            z0, rng = res["tcp_z"] + NEXT_START_M, NEXT_RANGE_M
+        doc = save_surface(surf_path, touches, pen.R, fresh=getattr(a, "fresh", False))
+        if not all(t["found"] for t in touches):
+            return 2
+        print(f"surface: {len(doc['points'])} points {np.round(doc['points'], 4).tolist()}, tilted "
+              f"{plane_tilt_deg(doc['plane']):.2f} deg -> {surf_path}")
+        if plane_tilt_deg(doc["plane"]) > MAX_PLANE_TILT_DEG:
+            print(f"the touched surface is tilted more than {MAX_PLANE_TILT_DEG} deg: a touch was wrong; not drawing")
+            return 3
+        if strokes:
+            rc = _drawable(pen, strokes, load_surface(surf_path), press)
+            if rc:
+                return rc
+    if strokes:
+        # the drawing is placed by the caller: look first (--preview: over the fixed camera's image, inside the
+        # board's corners, centred unless asked otherwise); this checks only the touches and the reach
+        t = time.monotonic()
+        pen.draw(strokes, load_surface(surf_path)["points"], press)
+        print(f"drawn in {time.monotonic() - t:.0f} s")
+        if q_home and not a.stay:
+            x5_home(b, q_home, lift_m=0.0)
     return 0
 
 

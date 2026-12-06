@@ -98,6 +98,17 @@ parcels:
   right_drop_xy_m: [0.12, 0.42]
   right_drop_above_table_m: 0.35
   right_carry_above_table_m: 0.35
+# spar_real.draw: the posture it draws in, worked out ahead of time (2026-12-05, no motion, controller IK over the
+# board, x 0.27-0.38, y -0.08..0.08, tool down). The X5's arm angle sets J2 here. HOME's arm angle (-1.7) puts J2
+# near 0, the shoulder singularity (J1 and J3 in line): a straight 1 cm line turned J1 and J3 6-7 deg the other way,
+# and above 30 % speed the controller stopped with "J1 axis overspeed" (twice). Arm angle 60 with HOME's flags
+# (0,0,0,1) puts J2 near -55: J1/J3 at most 2.3 deg per cm everywhere there (no posture gets below ~2: the base's
+# own turn), every point reachable.
+draw:
+  arm_angle_deg: 60.0
+  cfg: [0, 0, 0, 1]
+  approach_above_m: 0.09        # the joint move into that posture ends this high above the surface's first point
+  speed_percent: 100            # global speed while drawing
 # Start pose (the cell's folded rest posture, gripper hanging over the table's back edge); seven joints, J7 last.
 home:
   joints_deg: [-2.158, -23.384, 2.867, 133.694, 0.195, 75.001, 0.0]

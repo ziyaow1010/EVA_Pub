@@ -6,9 +6,10 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
   - a simple house (8 cm walls, a roof, a door and a window);
   - two original cubist-style faces, about 10 cm, in the middle of the wiped board.
   All came out with solid lines and no stray dots.
-- The fast path, one command (151 s on 2026-12-05, the pen moved in the fingers just before):
-  `python -m spar_real.draw --config CFG --yes face --style 2 --center X Y --size-mm 105 --touch-first --fresh --max-descent-mm 80`
-  - It touches three spread points on the drawing's own lines, starting from where the pen is, then draws.
+- The fast path, two commands:
+  - `python -m spar_real.draw --config CFG lines FILE.json --preview` (8 s, no motion): the lines over the fixed camera's image, and how close they come to the board's edge. Look at it.
+  - `python -m spar_real.draw --config CFG --yes lines FILE.json`: from HOME, draw, back to HOME. On 2026-12-05 a 13-line face took 77 s at 100 % speed (62 s drawing), on the surface touched before.
+  - After a regrip add `--touch-first --fresh`: three touches on the drawing's own lines first (151 s in all at 30 % speed, mostly the first slow descent).
   - `house`, `face --style 1|2` and `lines FILE.json` are the drawings it knows.
   - Before running it, check the placement against the camera image (below): it is the one step that went wrong.
   - Most of the time is the first touch's slow descent from about 5 cm. Start lower when the pen's tip height is known.
@@ -16,6 +17,12 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
   - Find the board's four corners in the fixed camera's image. Intersect each corner pixel's ray with the board's plane. Do not use brightness or depth masks: on 2026-12-05 one leaked onto the table and put an edge 6 cm too far, and a face went off the board.
   - Draw the planned lines over the image. Check that every line is at least 3 cm inside the corners, and that it is what was asked for.
   - Put the drawing in the middle of the board unless told otherwise. Size it to about half of the board's shorter side.
+- Draw in a posture chosen ahead of time, never in the one left over from the last task:
+  - A 7-joint arm can hold the pen in many postures. On the X5, a straight line in a posture with J2 near 0 (the shoulder singularity: J1 and J3 in line) turns J1 and J3 6-7 degrees per cm. Above 30 % speed the controller stopped with "J1 axis overspeed", twice, on 2026-12-05.
+  - HOME's own posture is like that, and so was the one after picking the pen up.
+  - The config's `draw` section holds the posture (the X5's arm angle 60, J2 near -55, at most 2.3 degrees of J1/J3 per cm). It was worked out once, offline, over the board. `spar_real.draw` joint-moves into it above the first point, then draws in straight lines.
+  - Work such things out before a demo. Do not search postures live: the X5's inverse kinematics runs on the controller, about 11 ms a call.
+- When in doubt (an alarm, a failed move, an odd posture): `python -m spar_real.draw --config CFG home` clears the alarm, lifts the pen 3 cm and goes HOME. Start again from there. `spar_real.draw` does the same by itself when a drawing fails.
 - Check the reach before moving (`spar_real.draw` checks every point, drawn and lifted, by inverse kinematics):
   - With the tool pointing down at the board, the X5's elbow (J4) runs out of range about 26 cm from the base.
   - Move the drawing away from the base, or shrink it, rather than tilting the pen.
