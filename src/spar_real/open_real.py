@@ -47,12 +47,14 @@ from spar.open.program import EXEC_PARAMS, PRECISION, Waypoint
 from spar.skills.base import Execution
 from spar.perception.scene import estimate_table_z
 from spar_real.approval import describe, has_gate, request_approval
-from spar_real.look import MAX_SHIFT_M, relocate_grasp
+from spar_real.look import MAX_SHIFT_M, centre_on_top, relocate_grasp
 from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
 
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
+PLACE_LOOK_ABOVE_M = 0.15  # before a pick, the empty hand looks down from this far above the place it will put it
+FOLLOW_PLACE_R_M = 0.02   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
 
@@ -224,6 +226,63 @@ class RealOpenAgent(OpenAgent):
         w.position_m = [float(v) for v in new]
         return info
 
+    def _look_at_place(self, b, wps: List[Waypoint], g: int) -> Optional[Dict[str, Any]]:
+        """Before the grasp wps[g]: move the empty hand above the release that follows it, look down with the wrist
+        camera, and move that release (with its hover and retreat) over the middle of the top under it
+        (`spar_real.look.centre_on_top`). None when it does not apply (no top-down release onto something)."""
+        k = next((j for j in range(g + 1, len(wps)) if wps[j].gripper_after_arrival == "open"), None)
+        if k is None or "wrist" not in b.mounts or not _real(getattr(self, "cfg", None)).get("wrist_look", True):
+            return None
+        wk = wps[k]
+        if wk.R is None or float(wk.R[:3, 2] @ np.array([0.0, 0.0, -1.0])) < 0.85:
+            return None
+        pk = np.asarray(wk.position_m, float)
+        T = make_T(wk.R, [pk[0], pk[1], pk[2] + PLACE_LOOK_ABOVE_M])
+        if not b._in_workspace(T) or not b._allowed("move", T):
+            return {"applied": False, "note": "the look above the place is outside the workspace: not looked"}
+        x, y, z, roll, pitch, yaw = T_to_pose_mm(T @ invert_T(b._T_ctrl_tcp))
+        code = b.arm.set_position(x, y, z, roll, pitch, yaw, radius=None, speed=b.P.linear_speed_mm_s,
+                                  mvacc=b.P.linear_acc_mm_s2, is_radian=True, wait=True, timeout=60.0,
+                                  motion_type=b.P.motion_type)
+        b._moved_at = time.monotonic()
+        if code != 0:
+            b._after_failed_command("look above the place", code)
+            return {"applied": False, "note": f"could not get above the place (code {code}): not looked"}
+        settle(b, T)
+        if getattr(self, "_look_table_z", None) is None:
+            self._look_table_z = float(estimate_table_z(b.observe()))
+        wait = b._moved_at + b.P.settle_s - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        try:
+            cam = b._camera_frame("wrist", b.flange_T_base())
+        except Exception as e:
+            return {"applied": False, "note": f"wrist camera unavailable ({e!r})"}
+        K, zz = cam.depth_intrinsics, np.where(cam.validity_mask, cam.depth_m, np.nan)
+        vv, uu = np.mgrid[0:K.height, 0:K.width]
+        pc = np.stack([(uu - K.cx) / K.fx * zz, (vv - K.cy) / K.fy * zz, zz], -1).reshape(-1, 3)
+        pb = pc @ cam.T_base_camera[:3, :3].T + cam.T_base_camera[:3, 3]
+        new, info = centre_on_top(pb, pk, self._look_table_z, below_z=pk[2] + 0.005)
+        info.update(applied=bool(info.get("found")), planned_m=[round(float(v), 3) for v in pk], moved=[])
+        if info["applied"]:
+            info["moved"] = self._shift_near(wps, g + 1, pk[:2], new[:2] - pk[:2])
+        return info
+
+    @staticmethod
+    def _shift_near(wps: List[Waypoint], start: int, xy, shift) -> List[str]:
+        """Shift the waypoints from `start` that are within FOLLOW_PLACE_R_M (xy) of `xy`, up to the next grasp
+        after a release. Returns their names."""
+        moved, released = [], False
+        for w in wps[start:]:
+            if released and w.gripper_after_arrival == "closed":
+                break
+            released = released or w.gripper_after_arrival == "open"
+            if np.linalg.norm(np.asarray(w.position_m[:2], float) - np.asarray(xy, float)) <= FOLLOW_PLACE_R_M:
+                w.position_m = [float(w.position_m[0] + shift[0]), float(w.position_m[1] + shift[1]),
+                                float(w.position_m[2])]
+                moved.append(w.name)
+        return moved
+
     @staticmethod
     def _carry_correction_to_place(wps: List[Waypoint], i: int, planned_xy, lifted: Sequence[str]) -> List[str]:
         """The carry and the place after grasp i, up to the next grasp, move by the grasp's correction too.
@@ -285,7 +344,16 @@ class RealOpenAgent(OpenAgent):
                 log.append({"name": "open gripper before the program", "note": f"it was closed on nothing "
                             f"({1000 * w0:.1f} mm); now {1000 * w1:.0f} mm open"})
         holding = False
+        place_looked: List[str] = []
         for i, w in enumerate(wps):
+            nxt = wps[i + 1] if i + 1 < len(wps) else None
+            if (not closed and nxt is not None and nxt.gripper_after_arrival == "closed" and not aborted
+                    and getattr(self, "opt", {}).get("look_before_grasp") and not b.fault):
+                # before going to pick: the empty hand looks at where the object will be put (nothing held hides it)
+                seen = self._look_at_place(b, wps, i + 1)
+                if seen is not None:
+                    place_looked += seen.get("moved", [])
+                    log.append({"name": "look at the place first", **seen})
             if aborted or b.budget_exhausted():
                 log.append({"name": w.name, "skipped": aborted or b.fault or "step budget exhausted"})
                 continue
@@ -296,8 +364,8 @@ class RealOpenAgent(OpenAgent):
                 looked = self._look_before_grasp(b, w, wps[i - 1] if i else None)
                 if looked and looked.get("applied"):
                     looked["lift_followed"] = self._follow_corrected_grasp(wps, i, planned_xy)
-                    looked["place_followed"] = self._carry_correction_to_place(wps, i, planned_xy,
-                                                                               looked["lift_followed"])
+                    looked["place_followed"] = self._carry_correction_to_place(
+                        wps, i, planned_xy, list(looked["lift_followed"]) + place_looked)
             T = make_T(w.R, w.position_m)
             last = i == len(wps) - 1
             stop = last or want != closed or w.precision == "fine" or w.until_blocked

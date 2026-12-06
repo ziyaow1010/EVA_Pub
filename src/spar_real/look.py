@@ -131,3 +131,47 @@ def _top(z: np.ndarray) -> float:
     """The height TOP_FRACTION of the points reach (at least TOP_MIN_POINTS): the top, without a few stray points."""
     k = max(TOP_MIN_POINTS, int(np.ceil(TOP_FRACTION * len(z))))
     return float(np.sort(z)[-min(k, len(z))])
+
+
+# ------------------------------------------------------------------------------------------------- place
+PLACE_SEARCH_R_M = 0.05          # the object to place onto: looked for this far around the planned place point
+PLACE_TOP_LAYER_M = 0.015        # its top: points within this of the highest there (a brick's studs and its top)
+PLACE_GRID_M = 0.005             # the top's points joined on this grid: the part nearest the point is the object
+PLACE_MAX_SHIFT_M = 0.05
+
+
+def centre_on_top(points_base: np.ndarray, planned_xyz, table_z: float, below_z: float,
+                  search_r_m: float = PLACE_SEARCH_R_M) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """The place point moved over the middle of the top of the object under it, from points seen now (base frame,
+    looking down from above it). Only points standing on the table and below `below_z` count. Returns (xyz, info);
+    the height is kept.
+
+    2026-12-05, X5: the fixed camera put a brick's middle 3 cm off (another piece hid part of it); bricks stacked
+    there fell over beside it."""
+    from scipy import ndimage
+    p = np.asarray(planned_xyz, float)
+    pts = points_base.reshape(-1, 3)
+    pts = pts[np.isfinite(pts).all(1)]
+    near = np.linalg.norm(pts[:, :2] - p[:2], axis=1) < search_r_m
+    obj = pts[near & (pts[:, 2] - table_z > MIN_H_M) & (pts[:, 2] < below_z)]
+    if len(obj) < MIN_POINTS:
+        return p, {"found": False, "note": "nothing standing under the place point: kept"}
+    top_z = float(np.percentile(obj[:, 2], 98))
+    top = obj[obj[:, 2] > top_z - PLACE_TOP_LAYER_M]
+    n = int(np.ceil(2 * search_r_m / PLACE_GRID_M)) + 1
+    g = np.clip(np.floor((top[:, :2] - (p[:2] - search_r_m)) / PLACE_GRID_M).astype(int), 0, n - 1)
+    occ = np.zeros((n, n), bool)
+    occ[g[:, 0], g[:, 1]] = True
+    lab, _ = ndimage.label(occ, structure=np.ones((3, 3), int))
+    cells = lab[g[:, 0], g[:, 1]]
+    mine = top[cells == cells[int(np.argmin(np.linalg.norm(top[:, :2] - p[:2], axis=1)))]]
+    if len(mine) < MIN_POINTS // 4:
+        return p, {"found": False, "note": "no top under the place point: kept"}
+    c = 0.5 * (np.percentile(mine[:, :2], 5, axis=0) + np.percentile(mine[:, :2], 95, axis=0))
+    shift = c - p[:2]
+    d = float(np.linalg.norm(shift))
+    if d > PLACE_MAX_SHIFT_M:
+        shift *= PLACE_MAX_SHIFT_M / d
+    span = np.percentile(mine[:, :2], 95, axis=0) - np.percentile(mine[:, :2], 5, axis=0)
+    return np.r_[p[:2] + shift, p[2]], {"found": True, "top_z_m": round(top_z, 3), "shift_m": shift.round(3).tolist(),
+                                       "top_span_m": span.round(3).tolist()}
