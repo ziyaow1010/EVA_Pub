@@ -9,7 +9,7 @@ use_when: a pen, marker or brush already held tip-down draws, writes or marks so
 - The fast path, two commands:
   - `python -m spar_real.draw --config CFG lines FILE.json --preview` (8 s, no motion): the lines over the fixed camera's image, and how close they come to the board's edge. Look at it.
   - `python -m spar_real.draw --config CFG --yes lines FILE.json`: from HOME, draw, back to HOME. On 2026-12-05 a 13-line face took 77 s at 100 % speed (62 s drawing), on the surface touched before.
-  - After a regrip add `--touch-first --fresh`: three touches on the drawing's own lines first (151 s in all at 30 % speed, mostly the first slow descent).
+  - After a regrip add `--touch-first --fresh`: three gentle touches on the drawing's own lines first. On 2026-12-05: 109 s HOME to HOME, a complete face with solid lines and no stray dots (touches about 10 s each).
   - `house`, `face --style 1|2` and `lines FILE.json` are the drawings it knows.
   - Before running it, check the placement against the camera image (below): it is the one step that went wrong.
   - Most of the time is the first touch's slow descent from about 5 cm. Start lower when the pen's tip height is known.
