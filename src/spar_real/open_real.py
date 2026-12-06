@@ -485,6 +485,9 @@ class RealOpenAgent(OpenAgent):
             T = make_T(w.R, w.position_m)
             last = i == len(wps) - 1
             stop = last or want != closed or w.precision == "fine" or w.until_blocked
+            if (nxt is not None and nxt.gripper_after_arrival == "closed" and not closed
+                    and getattr(self, "opt", {}).get("look_before_grasp")):
+                stop = True   # the hover before a looked-at grasp: at rest there (2026-12-05: blended, never looked)
             entry: Dict[str, Any] = {"name": w.name}
             if looked is not None:
                 entry["looked_before_grasp"] = looked
