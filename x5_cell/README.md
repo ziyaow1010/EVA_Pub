@@ -10,6 +10,7 @@ The code is in `src/spar_real/` and the configs are in `configs/real/tm004_x5_la
 
 | File | Read it when |
 |---|---|
+| `handoff_2026-12-05.md` | you take over the cell: what was tested on 2026-12-05, what works, the open safety bug, next steps |
 | `cell_record.md` | you need anything about the hardware: models, firmware, HOME, gripper, TCP, camera serials and poses, known offsets |
 | `calibration/runbook.md` | setting up at a new site, or the fixed camera was moved: steps, commands, passing values, what to do when a check fails |
 | `calibration/site_log.md` | comparing this site with earlier ones; add a row after every calibration |
@@ -19,5 +20,4 @@ The code is in `src/spar_real/` and the configs are in `configs/real/tm004_x5_la
 
 Planned for this folder:
 
-- more `skills/`: stacking blocks.
 - `booth/`: the props list and the demo runbook.
