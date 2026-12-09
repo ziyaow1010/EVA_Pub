@@ -61,6 +61,9 @@ SOLID_TOP_MAX_M = 0.12     # a solid top up to this long is a block: its grasp g
 PLACE_RELOOK_ABOVE_M = 0.10  # the repeated looks at a place come from this far above it
 RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it (when not felt)
 FEEL_START_ABOVE_M = 0.015 # a felt release starts this far above where the held object should meet the top
+PEN_TOUCH_ABOVE_M = 0.05   # a held pen's first touch starts this far above the model's pen-down height
+PEN_TOUCH_RANGE_M = 0.08   # and comes down at most this far (that height is from the cameras: a few cm off)
+PEN_LIFT_M = 0.006         # a point this far above the lowest point near it lifts the pen
 FEEL_RANGE_M = 0.03        # and comes down at most this far, at 2 mm/s, watching the joint torques  # was 0.05: a process killed mid-descent leaves the arm pushing to this floor (2026-12-05 stall)
 MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
@@ -143,6 +146,24 @@ LOOK_NOTE = (
     "objects that an earlier grasp has pushed are still found. Order, approach and closing axis stay as written."
 )
 
+
+
+def pen_strokes(wps) -> List[np.ndarray]:
+    """The pen-down polylines (xy, base frame) of a drawing program: runs of points at the bottom, a point at least
+    PEN_LIFT_M above the lowest point within 6 cm of it lifting the pen."""
+    P = np.array([[float(c) for c in w.position_m] for w in wps], float) if wps else np.zeros((0, 3))
+    strokes, cur = [], []
+    for p in P:
+        near = P[np.linalg.norm(P[:, :2] - p[:2], axis=1) < 0.06]
+        if p[2] <= near[:, 2].min() + PEN_LIFT_M:
+            cur.append(p[:2])
+        else:
+            if len(cur) >= 2:
+                strokes.append(np.array(cur))
+            cur = []
+    if len(cur) >= 2:
+        strokes.append(np.array(cur))
+    return strokes
 
 class RealOpenAgent(OpenAgent):
     blend_radius_m = BLEND_RADIUS_M
@@ -426,10 +447,17 @@ class RealOpenAgent(OpenAgent):
         holds_at_start = bool(wps) and wps[0].gripper_after_arrival == "closed" and not start_closed
         start_closed = start_closed or holds_at_start
         closed, log, aborted = start_closed, [], ""
+        draws = holds_at_start and _real(getattr(self, "cfg", None)).get("draw") is not None and bool(pen_strokes(wps))
         if has_gate(b):
             plan = self._plan_to_approve(b, wps, start_closed)
             plan["holding_at_start"] = holds_at_start
+            if draws:
+                plan.setdefault("warnings", []).append(
+                    f"拿着笔：{len(pen_strokes(wps))} 笔交给画画工具（spar_real.draw）画：先在笔画上轻触 3 次探白板高度"
+                    f"（2 mm/s，约 3 N 就停），再按探到的高度画，最后回 HOME；不按上面估的下笔高度")
             request_approval(b, plan)
+        if draws and not b.fault:
+            return self._draw_held(b, wps, ex, log)
         if not closed and wps and not b.fault:
             # the program assumes open fingers; a gripper left closed on nothing (an empty grasp, an interrupted
             # run: 2026-11-12 the fingers came down closed beside a cup) is opened before the first move
@@ -568,6 +596,35 @@ class RealOpenAgent(OpenAgent):
             ex.event("home", "phase_end", reached=joint_home(b, self.q_home, HOME_JOINT_SPEED_RAD_S,
                                                             HOME_JOINT_ACC_RAD_S2) == 0)
         return log, ex, closed
+
+    def _draw_held(self, b, wps: List[Waypoint], ex, log: List[Dict[str, Any]]):
+        """A program that starts holding a pen draws through `spar_real.draw`: the model's strokes, in the stored
+        drawing posture, at the height the pen feels on the board (gentle touches on the strokes first), then HOME.
+        2026-12-09: the program's own pen-down height, from the cameras, pushed the felt tip into the pen."""
+        from types import SimpleNamespace
+        from spar_real import draw as D
+        real = _real(getattr(self, "cfg", None))
+        strokes = pen_strokes(wps)
+        zdown = min(float(w.position_m[2]) for w in wps)
+        a = SimpleNamespace(fresh=True, press_mm=1000 * D.PRESS_M, from_z=zdown + PEN_TOUCH_ABOVE_M,
+                            max_descent_mm=1000 * PEN_TOUCH_RANGE_M, stay=False)
+        q_home = (real.get("home") or {}).get("joints_rad")
+        mt = getattr(b.P, "motion_type", None)
+        try:
+            if mt is not None:
+                b.P.motion_type = 0                     # straight lines, as `spar_real.draw` connects
+            rc = D._session(b, a, real["draw"], strokes, [], resolve_path(D.SURFACE_FILE), q_home)
+        except Exception as e:
+            rc = 6
+            log.append({"name": "draw", "error": repr(e)})
+            if q_home:
+                D.x5_home(b, q_home)                    # when in doubt, HOME
+        finally:
+            if mt is not None:
+                b.P.motion_type = mt
+        log.append({"name": "draw (spar_real.draw)", "strokes": len(strokes), "rc": rc,
+                    "touch_from_z_m": round(a.from_z, 4), "result": "drawn" if rc == 0 else "not drawn"})
+        return log, ex, True
 
     def _plan_to_approve(self, b, wps: List[Waypoint], start_closed: bool) -> Dict[str, Any]:
         """The program as `spar_real.approval` shows it: the waypoints, the gripper changes, home."""
