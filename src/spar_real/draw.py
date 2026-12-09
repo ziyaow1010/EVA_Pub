@@ -6,6 +6,8 @@ table). Moves; asks first unless --yes. Never commands the gripper: the pen stay
     python -m spar_real.draw --config CFG face --center 0.32 0.0 [--size-mm 105]       a cubist-style face
     python -m spar_real.draw --config CFG lines strokes.json [--touch-first]     [[[x, y], ...], ...] (m, base)
     python -m spar_real.draw --config CFG lines strokes.json --preview          no motion: the lines over the camera
+    python -m spar_real.draw --config CFG svg art.svg [--preview] [--touch-first]   line art centred on the board
+                                                                                (outputs/draw/board.json), see lineart
     python -m spar_real.draw --config CFG home                                  when in doubt: alarm cleared, lift, HOME
 
 A drawing starts from HOME (or anywhere): one joint move into the posture the config's `draw` section gives (the
@@ -685,7 +687,7 @@ def main(argv=None) -> int:
     t.add_argument("--at", nargs=2, type=float, action="append", metavar=("X", "Y"), required=True)
     t.add_argument("--max-descent-mm", type=float, default=60.0)
     t.add_argument("--fresh", action="store_true", help="forget the touches made before (the pen was regripped)")
-    for name in ("house", "face", "lines"):
+    for name in ("house", "face", "lines", "svg"):
         d = sub.add_parser(name)
         d.add_argument("--press-mm", type=float, default=1000 * PRESS_M)
         d.add_argument("--touch-first", action="store_true", help="touch on the drawing's own lines first")
@@ -701,6 +703,9 @@ def main(argv=None) -> int:
             d.add_argument("--up", choices=sorted(UP), default="-x")
         else:
             d.add_argument("file")
+        if name == "svg":
+            d.add_argument("--margin-mm", type=float, default=25.0, help="from the board's edge")
+            d.add_argument("--height-mm", type=float, default=None, help="at most this tall (default: fill the board)")
     a = ap.parse_args(argv)
     t_start = time.monotonic()
     cfg = SparConfig.from_yaml(a.config)
@@ -726,6 +731,16 @@ def main(argv=None) -> int:
         strokes = cubist_face(a.center, a.size_mm / 1000.0, a.up, a.style)
     elif a.cmd == "lines":
         strokes = [np.asarray(line, float) for line in json.loads(Path(a.file).read_text())]
+    elif a.cmd == "svg":
+        from spar_real.lineart import strokes_on_board
+        board_path = resolve_path(a.board)
+        if not board_path.exists():
+            print(f"no board file {board_path}: the drawing is placed on the board's corners")
+            return 4
+        strokes, info = strokes_on_board(a.file, json.loads(board_path.read_text()), a.margin_mm / 1000.0,
+                                         a.height_mm / 1000.0 if a.height_mm else None)
+        print(f"{a.file}: {info['lines']} lines, {info['points']} points, {100 * info['height_m']:.1f} x "
+              f"{100 * info['width_m']:.1f} cm, about {info['seconds']:.0f} s to draw")
     if getattr(a, "preview", False):
         out = resolve_path(PREVIEW_FILE)
         edge = preview(cfg, strokes, resolve_path(a.board), out)
