@@ -64,6 +64,10 @@ FEEL_START_ABOVE_M = 0.015 # a felt release starts this far above where the held
 PEN_TOUCH_ABOVE_M = 0.02   # a held pen's first touch starts this far above the model's pen-down height (5 cm: the torques drifted over the long descent and "felt" the board 1.4 cm above it, 2026-12-09)
 PEN_TOUCH_RANGE_M = 0.05   # and comes down at most this far (that height is from the cameras: a cm or two off)
 PEN_LIFT_M = 0.006         # a point this far above the lowest point near it lifts the pen
+PEN_KNOWN_ABOVE_M = 0.015  # the same pen on a board touched before: start this far above the highest touch
+PEN_KNOWN_RANGE_M = 0.03
+PEN_REGRIP_ABOVE_M = 0.03  # the gripper opened or closed since (another pen, or regripped): its length changed
+PEN_REGRIP_RANGE_M = 0.06
 FEEL_RANGE_M = 0.03        # and comes down at most this far, at 2 mm/s, watching the joint torques  # was 0.05: a process killed mid-descent leaves the arm pushing to this floor (2026-12-05 stall)
 MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
@@ -146,6 +150,14 @@ LOOK_NOTE = (
     "objects that an earlier grasp has pushed are still found. Order, approach and closing axis stay as written."
 )
 
+
+
+
+def grip_after(surface_path) -> bool:
+    """Whether the gripper was opened or closed (`spar_real.grip`) after the surface was touched."""
+    from spar_real.grip import STAMP_FILE
+    stamp = resolve_path(STAMP_FILE)
+    return stamp.exists() and stamp.stat().st_mtime > Path(surface_path).stat().st_mtime
 
 
 def pen_strokes(wps) -> List[np.ndarray]:
@@ -606,8 +618,18 @@ class RealOpenAgent(OpenAgent):
         real = _real(getattr(self, "cfg", None))
         strokes = pen_strokes(wps)
         zdown = min(float(w.position_m[2]) for w in wps)
-        a = SimpleNamespace(fresh=True, press_mm=1000 * D.PRESS_M, from_z=zdown + PEN_TOUCH_ABOVE_M,
-                            max_descent_mm=1000 * PEN_TOUCH_RANGE_M, stay=False)
+        from_z, rng = zdown + PEN_TOUCH_ABOVE_M, PEN_TOUCH_RANGE_M
+        surf = resolve_path(D.SURFACE_FILE)
+        known = D.load_surface(surf, say=lambda s: None) if surf.exists() else None
+        if known and known.get("points"):
+            # the board touched before here: start from it, never from the model's height (2026-12-09 the model put
+            # the pen-down 7 cm below the board, the fingertips taken for the pen's tip, and the pen was rammed in)
+            top = max(float(p[2]) for p in known["points"])
+            regrip = grip_after(surf)
+            from_z, rng = top + (PEN_REGRIP_ABOVE_M if regrip else PEN_KNOWN_ABOVE_M), \
+                PEN_REGRIP_RANGE_M if regrip else PEN_KNOWN_RANGE_M
+        a = SimpleNamespace(fresh=True, press_mm=1000 * D.PRESS_M, from_z=from_z,
+                            max_descent_mm=1000 * rng, stay=False)
         q_home = (real.get("home") or {}).get("joints_rad")
         mt = getattr(b.P, "motion_type", None)
         try:
