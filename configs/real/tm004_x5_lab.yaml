@@ -68,8 +68,11 @@ cameras:
     # table): kept by `calibrate --side-only`, and the start of a full board calibration. Image right = flange -y,
     # image down = flange +x (fingers at the bottom of the image), the lens 8 cm from the gripper axis on the
     # flange's -x side. Was the bracket's nominal [-0.07, 0, 0.019] / [0, 0, -1.5708] before 2026-12-04.
-    prior_xyz_m: [-0.08143, 0.03542, 0.00805]
-    prior_rpy_rad: [0.05834, -0.01404, -1.55524]
+    # 2026-12-09 booth: re-measured against the fixed camera (registered to the arm) at 6 poses around HOME, board
+    # residual 0.7-2.0 mm (hand turned +-20 deg: 3.9 mm); the 12-04 pose put the board 25 mm off: [-0.08143, 0.03542,
+    # 0.00805] / [0.05834, -0.01404, -1.55524]
+    prior_xyz_m: [-0.06044, 0.02456, 0.00968]
+    prior_rpy_rad: [0.05354, -0.01094, -1.55957]
 calibration_file: calibration/tm004_x5_lab.yaml
 # the printed board at its fixed place by the base plate, in the base frame (tracked; site-independent):
 # every `calibrate --side-only` compares the board against it (x5_cell/calibration/runbook.md)
