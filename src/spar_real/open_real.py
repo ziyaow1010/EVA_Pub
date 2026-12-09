@@ -61,8 +61,8 @@ SOLID_TOP_MAX_M = 0.12     # a solid top up to this long is a block: its grasp g
 PLACE_RELOOK_ABOVE_M = 0.10  # the repeated looks at a place come from this far above it
 RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it (when not felt)
 FEEL_START_ABOVE_M = 0.015 # a felt release starts this far above where the held object should meet the top
-PEN_TOUCH_ABOVE_M = 0.05   # a held pen's first touch starts this far above the model's pen-down height
-PEN_TOUCH_RANGE_M = 0.08   # and comes down at most this far (that height is from the cameras: a few cm off)
+PEN_TOUCH_ABOVE_M = 0.02   # a held pen's first touch starts this far above the model's pen-down height (5 cm: the torques drifted over the long descent and "felt" the board 1.4 cm above it, 2026-12-09)
+PEN_TOUCH_RANGE_M = 0.05   # and comes down at most this far (that height is from the cameras: a cm or two off)
 PEN_LIFT_M = 0.006         # a point this far above the lowest point near it lifts the pen
 FEEL_RANGE_M = 0.03        # and comes down at most this far, at 2 mm/s, watching the joint torques  # was 0.05: a process killed mid-descent leaves the arm pushing to this floor (2026-12-05 stall)
 MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
@@ -622,6 +622,8 @@ class RealOpenAgent(OpenAgent):
         finally:
             if mt is not None:
                 b.P.motion_type = mt
+        if rc not in (0, 6) and q_home:
+            D.x5_home(b, q_home)                        # stopped (nothing felt, too tilted, unreachable): HOME
         log.append({"name": "draw (spar_real.draw)", "strokes": len(strokes), "rc": rc,
                     "touch_from_z_m": round(a.from_z, 4), "result": "drawn" if rc == 0 else "not drawn"})
         return log, ex, True
