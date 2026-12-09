@@ -64,6 +64,9 @@ FEEL_START_ABOVE_M = 0.015 # a felt release starts this far above where the held
 PEN_TOUCH_ABOVE_M = 0.02   # a held pen's first touch starts this far above the model's pen-down height (5 cm: the torques drifted over the long descent and "felt" the board 1.4 cm above it, 2026-12-09)
 PEN_TOUCH_RANGE_M = 0.05   # and comes down at most this far (that height is from the cameras: a cm or two off)
 PEN_LIFT_M = 0.006         # a point this far above the lowest point near it lifts the pen
+PEN_ESTIMATE_FILE = "outputs/draw/pen_contact_estimate.json"  # measured after the last grip: start from it
+PEN_ESTIMATE_ABOVE_M = 0.025  # the pen's length from the image is good to about 6 mm
+PEN_ESTIMATE_RANGE_M = 0.05
 PEN_KNOWN_ABOVE_M = 0.015  # the same pen on a board touched before: start this far above the highest touch
 PEN_KNOWN_RANGE_M = 0.03
 PEN_REGRIP_ABOVE_M = 0.04  # the gripper opened or closed since (another pen, or regripped): its length changed
@@ -628,6 +631,12 @@ class RealOpenAgent(OpenAgent):
             regrip = grip_after(surf)
             from_z, rng = top + (PEN_REGRIP_ABOVE_M if regrip else PEN_KNOWN_ABOVE_M), \
                 PEN_REGRIP_RANGE_M if regrip else PEN_KNOWN_RANGE_M
+        est_path = resolve_path(PEN_ESTIMATE_FILE)
+        if (est_path.exists() and not grip_after(est_path)
+                and not (surf.exists() and surf.stat().st_mtime >= est_path.stat().st_mtime)):
+            # the pen measured since it was gripped (its tip in the fixed camera's image, the board's top by depth)
+            import json
+            from_z, rng = float(json.loads(est_path.read_text())["tcp_z_m"]) + PEN_ESTIMATE_ABOVE_M, PEN_ESTIMATE_RANGE_M
         a = SimpleNamespace(fresh=True, press_mm=1000 * D.PRESS_M, from_z=from_z,
                             max_descent_mm=1000 * rng, stay=False)
         q_home = (real.get("home") or {}).get("joints_rad")
