@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 10 160 220">
+<!-- icecream: redrawn from the Lucide icon (ISC) 'ice-cream-cone' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M70,70 C70,42.4 92.4,20 120,20 C147.6,20 170,42.4 170,70 C181,70 190,79 190,90 C190,101 181,110 170,110 L70,110 C59,110 50,101 50,90 C50,79 59,70 70,70"/>
+  <path d="M70,110 L110.8,213.5 C112.4,217.2 116,219.6 120,219.6 C124,219.6 127.6,217.2 129.2,213.5 L170,110"/>
+</g>
+</svg>

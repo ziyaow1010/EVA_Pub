@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 20 220 200">
+<!-- alarmclock: redrawn from the Lucide icon (ISC) 'alarm-clock' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M50,30 L20,60"/>
+  <path d="M220,60 L190,30"/>
+  <path d="M200,130 C200,174.2 164.2,210 120,210 C75.8,210 40,174.2 40,130 C40,85.8 75.8,50 120,50 C164.2,50 200,85.8 200,130 Z"/>
+  <path d="M120,90 L120,130 L140,150"/>
+  <path d="M63.8,187 L40,210"/>
+  <path d="M176.4,186.7 L200,210"/>
+</g>
+</svg>

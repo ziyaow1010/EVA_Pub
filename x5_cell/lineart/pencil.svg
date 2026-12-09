@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 7 223 223">
+<!-- pencil: redrawn from the Lucide icon (ISC) 'pencil' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M211.7,68.1 C222.7,57.1 222.8,39.3 211.7,28.3 C200.7,17.2 182.9,17.2 171.9,28.2 L38.4,161.7 C36.1,164.1 34.4,166.9 33.4,170 L20.2,213.6 C19.7,215.3 20.2,217.2 21.5,218.5 C22.8,219.8 24.7,220.3 26.4,219.8 L70,206.6 C73.1,205.6 76,203.9 78.3,201.6 Z"/>
+  <path d="M150,50 L190,90"/>
+</g>
+</svg>

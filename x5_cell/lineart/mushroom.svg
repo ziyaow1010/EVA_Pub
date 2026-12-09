@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="30 20 180 200">
+<!-- mushroom: redrawn from the Tabler Icons outline icon (MIT) 'mushroom' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M200,111 C200,66.3 164.2,30 120,30 C75.8,30 40,66.3 40,111 C40,116 44,120 49,120 L191,120 C196,120 200,116 200,111"/>
+  <path d="M100,120 L100,190 C100,201 109,210 120,210 C131,210 140,201 140,190 L140,120"/>
+</g>
+</svg>

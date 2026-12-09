@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 20 220 200">
+<!-- book: redrawn from the Lucide icon (ISC) 'book-open' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M200,190 C211.1,190 220,181 220,170 L220,50 C220,39 211.1,30 200,30 L160,30 C144.3,30 129.4,37.4 120,50 C110.6,37.4 95.7,30 80,30 L40,30 C29,30 20,39 20,50 L20,170 C20,181 28.9,190 40,190 L80,190 C95.7,190 110.6,197.4 120,210 C129.4,197.4 144.3,190 160,190 Z"/>
+  <path d="M120,50 L120,210"/>
+</g>
+</svg>

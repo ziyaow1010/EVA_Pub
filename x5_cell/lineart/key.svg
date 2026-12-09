@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 10 210 217">
+<!-- key: redrawn from the Lucide icon (from Feather, MIT) 'key' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M210,75 C210,105.4 185.4,130 155,130 C124.6,130 100,105.4 100,75 C100,44.6 124.6,20 155,20 C185.4,20 210,44.6 210,75 Z"/>
+  <path d="M20,210 L116,114"/>
+  <path d="M75,155 L98,178 C101.8,181.9 101.8,188.1 98,192 L77,213 C73.1,216.8 66.9,216.8 63,213 L40,190"/>
+</g>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 10 221 220">
+<!-- umbrella: redrawn from the Lucide icon (ISC) 'umbrella' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M120,20 L120,40"/>
+  <path d="M209.9,130 C213.1,130 216.1,128.6 218,126.1 C219.9,123.6 220.5,120.3 219.6,117.3 C208,71.8 167,40 120,40 C73,40 32.1,71.8 20.4,117.3 C19.5,120.3 20.1,123.5 22,126 C23.9,128.5 26.9,130 30,130 Z"/>
+  <path d="M120,130 L120,200 C120,211 129,220 140,220 C151,220 160,211 160,200"/>
+</g>
+</svg>

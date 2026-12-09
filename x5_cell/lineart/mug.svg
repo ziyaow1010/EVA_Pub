@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 10 210 210">
+<!-- mug: redrawn from the Lucide icon (ISC) 'coffee' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M60,20 L60,40"/>
+  <path d="M100,20 L100,40"/>
+  <path d="M140,20 L140,40"/>
+  <path d="M160,80 C165.5,80 170,84.5 170,90 L170,170 C170,192.1 152.1,210 130,210 L70,210 C47.9,210 30,192.1 30,170 L30,90 C30,84.5 34.5,80 40,80 L180,80 C202.1,80 220,97.9 220,120 C220,142.1 202.1,160 180,160 L170,160"/>
+</g>
+</svg>

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 8 200 212">
+<!-- house: redrawn from the Lucide icon (ISC) 'house' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M30,100 C30,94.1 32.6,88.5 37.1,84.7 L107.1,24.7 C114.5,18.4 125.5,18.4 132.9,24.7 L202.9,84.7 C207.4,88.5 210,94.1 210,100 L210,190 C210,201 201,210 190,210 L50,210 C39,210 30,201 30,190 Z"/>
+  <path d="M150,210 L150,130 C150,124.5 145.5,120 140,120 L100,120 C94.5,120 90,124.5 90,130 L90,210"/>
+</g>
+</svg>

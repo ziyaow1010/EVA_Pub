@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 20 190 200">
+<!-- scissors: redrawn from the Lucide icon (ISC) 'scissors' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M90,60 C90,76.6 76.6,90 60,90 C43.4,90 30,76.6 30,60 C30,43.4 43.4,30 60,30 C76.6,30 90,43.4 90,60 Z"/>
+  <path d="M81.2,81.2 L120,120"/>
+  <path d="M200,40 L81.2,158.8"/>
+  <path d="M90,180 C90,196.6 76.6,210 60,210 C43.4,210 30,196.6 30,180 C30,163.4 43.4,150 60,150 C76.6,150 90,163.4 90,180 Z"/>
+  <path d="M148,148 L200,200"/>
+</g>
+</svg>

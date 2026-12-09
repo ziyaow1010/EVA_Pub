@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 20 200 200">
+<!-- lightbulb: redrawn from the Tabler Icons outline icon (MIT) 'bulb' -->
+<g fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M30,120 L40,120"/>
+  <path d="M56,56 L63,63"/>
+  <path d="M120,30 L120,40"/>
+  <path d="M184,56 L177,63"/>
+  <path d="M200,120 L210,120"/>
+  <path d="M90,160 C72.8,147.1 65.8,124.6 72.6,104.2 C79.4,83.8 98.5,70 120,70 C141.5,70 160.6,83.8 167.4,104.2 C174.2,124.6 167.2,147.1 150,160 C142.1,167.8 138.4,179 140,190 C140,201 131,210 120,210 C109,210 100,201 100,190 C101.6,179 97.9,167.8 90,160"/>
+  <path d="M97,170 L143,170"/>
+</g>
+</svg>
