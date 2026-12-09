@@ -34,6 +34,7 @@ Each animal is traced from openclipart line art (all openclipart art is CC0 / pu
 - animals/bear.svg: https://openclipart.org/detail/330237/cute-bear-sitting (CC0, by hund)
 - animals/butterfly.svg: https://openclipart.org/detail/352670/simple-butterfly-outline (CC0, by teck5)
 - animals/cat.svg: https://openclipart.org/detail/312543/kawaii-kitty-line-art (CC0, by GDJ)
+- animals/dinosaur.svg: https://openclipart.org/detail/316177/white-cartoon-triceratops (CC0, by Mystharia)
 - animals/dog.svg: https://openclipart.org/detail/14504/dog-head (CC0, by nicubunu)
 - animals/duck.svg: https://openclipart.org/detail/2964/baby-duck (CC0, by johnny_automatic)
 - animals/elephant.svg: https://openclipart.org/detail/17482/2d-cartoon-elephant (CC0, by lemmling)
