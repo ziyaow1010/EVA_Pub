@@ -255,8 +255,13 @@ class PlanGate:
         pid = f"{self.run_id}-{self.n}"
         q0 = joints_deg(b)
         warnings = list(plan.get("warnings", []))
-        open_first = not self.approved_any and no_gripper_feedback(b)
         steps = list(plan["steps"])
+        # a program that closes the gripper at its very first point keeps holding what is in it (a pen to draw with,
+        # 2026-12-09: opening first dropped it); a pick closes only at its object, and opens first as before
+        holding = bool(plan.get("holding_at_start")) or (bool(steps) and steps[0].get("gripper") == "close")
+        open_first = not self.approved_any and no_gripper_feedback(b) and not holding
+        if holding and not self.approved_any and no_gripper_feedback(b):
+            warnings.append("程序一开始就合着夹爪（拿着东西继续拿着）：不先张开；夹爪里要是空的，就是空着画/空着做")
         if open_first:
             if not (steps and steps[0].get("gripper") == "open" and "xyz_cm" not in steps[0]):
                 steps.insert(0, {"name": "打开夹爪", "gripper": "open"})

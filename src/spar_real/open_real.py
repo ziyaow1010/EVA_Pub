@@ -61,7 +61,7 @@ SOLID_TOP_MAX_M = 0.12     # a solid top up to this long is a block: its grasp g
 PLACE_RELOOK_ABOVE_M = 0.10  # the repeated looks at a place come from this far above it
 RELEASE_CLEAR_M = 0.006    # a placed object lets go this far above the top seen under it (when not felt)
 FEEL_START_ABOVE_M = 0.015 # a felt release starts this far above where the held object should meet the top
-FEEL_RANGE_M = 0.05        # and comes down at most this far, at 2 mm/s, watching the joint torques
+FEEL_RANGE_M = 0.03        # and comes down at most this far, at 2 mm/s, watching the joint torques  # was 0.05: a process killed mid-descent leaves the arm pushing to this floor (2026-12-05 stall)
 MAX_RELEASE_CHANGE_M = 0.10   # waypoints this close (xy) to a looked-at place: its hover, its descent, its retreat
 FOLLOW_GRASP_R_M = 0.015  # waypoints this close (xy) to a planned grasp are a lift from it: they follow its correction
 _OPEN_LIBRARY = open_knowledge.load_library  # kept before any swap: the run replaces the module's name
@@ -420,9 +420,16 @@ class RealOpenAgent(OpenAgent):
         # simulator's 4 mm, and then 1.5 mm, called those empty, 2026-11-02/03)
         b, P = robot, dict(EXEC_PARAMS, empty_grasp_width_m=REAL_EMPTY_GRASP_WIDTH_M, **(params or {}))
         ex = Execution(b, P)
+        # a program that closes the gripper at its very first point holds something already and keeps it (a pen to
+        # draw with): no opening first, no empty-grasp check, no grasp look there (2026-12-09, a gripper without
+        # width feedback reads 0 closed on a pen, and the pen would have dropped)
+        holds_at_start = bool(wps) and wps[0].gripper_after_arrival == "closed" and not start_closed
+        start_closed = start_closed or holds_at_start
         closed, log, aborted = start_closed, [], ""
         if has_gate(b):
-            request_approval(b, self._plan_to_approve(b, wps, start_closed))
+            plan = self._plan_to_approve(b, wps, start_closed)
+            plan["holding_at_start"] = holds_at_start
+            request_approval(b, plan)
         if not closed and wps and not b.fault:
             # the program assumes open fingers; a gripper left closed on nothing (an empty grasp, an interrupted
             # run: 2026-11-12 the fingers came down closed beside a cup) is opened before the first move
