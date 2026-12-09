@@ -111,6 +111,8 @@ draw:
   speed_percent: 100            # global speed while drawing
 # Start pose (the cell's folded rest posture, gripper hanging over the table's back edge); seven joints, J7 last.
 home:
-  joints_deg: [-2.158, -23.384, 2.867, 133.694, 0.195, 75.001, 0.0]
-  joints_rad: [-0.037664, -0.408128, 0.050039, 2.333397, 0.003403, 1.309014, 0.0]
+  # SCENE-SPECIFIC. Atlanta booth 2026-12-09: the base plate stands turned 45 deg to the table, so HOME is J1 -45
+  # (the gripper over the table's back edge). Lab 2026-12-05: [-2.158, -23.384, 2.867, 133.694, 0.195, 75.001, 0.0]
+  joints_deg: [-45.0, -23.304, 0.996, 134.058, -0.46, 74.992, 1.032]
+  joints_rad: [-0.785398, -0.406732, 0.017392, 2.339762, -0.008027, 1.308861, 0.018012]
   gripper: 850                  # open
