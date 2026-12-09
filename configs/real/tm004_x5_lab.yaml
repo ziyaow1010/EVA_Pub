@@ -82,15 +82,17 @@ board_reference: x5_cell/calibration/board_reference.yaml
 robot_note: >-
   A Topstar TM004-850-X5 with a DH-Robotics AG-160-95 two-finger gripper. The gripper is a linkage type: the
   fingertips sink about 1.3 cm toward the table as they close, so open fingertips end 1.3 cm above the tool point.
-  The arm's reported height of the fingertips is known to within about 1 cm: do not plan a fingertip closer than
-  1.5 cm to the table.
+  The arm's reported height of the fingertips is known to within about 1 cm. For tall objects, do not plan a
+  fingertip closer than 1.5 cm to the table. A low, flat object (under 4 cm) is grasped at its middle height: the
+  tool point 0.5 cm above the surface it lies on as the camera sees it. On 2026-12-09 the fixed camera read such a surface about 1 cm
+  high, and a grasp kept 1.5 cm above it closed 1-2 cm over an eraser.
 # the cell's own knowledge entries (booth tasks), loaded with the real cell's (src/spar_real/knowledge)
 knowledge_dirs: [x5_cell/skills]
 # one-pass grasps: the arm stops above the grasp and the wrist camera looks first (spar_real.look): an object moved
 # since the image is followed, a pen's top is centred on, a bowl's rim is found beside its hollow. The wrist camera
 # gets the fixed camera's registration shift (spar_real.cell.register_flange_cameras): without it (2026-12-05) it was
 # 2.5 cm off against the arm in x, and a look lowered a marker grasp onto the rim of its cup and the arm lifted the cup.
-wrist_look: true
+wrist_look: false   # 2026-12-09 booth: flat eraser on the board read as nothing by the look (board taken as table) -> grasp moved 6-7 cm off; side camera is within 5 mm. Turn back on for stacking.
 # the parcel skill on this cell (2026-11-26; spar_real.parcels.PARAMS has the UF850 cell's values)
 parcels:
   grasp_depth_m: 0.02
