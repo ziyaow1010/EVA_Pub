@@ -86,6 +86,14 @@ robot_note: >-
   fingertip closer than 1.5 cm to the table. A low, flat object (under 4 cm) is grasped at its middle height: the
   tool point 0.5 cm above the surface it lies on as the camera sees it. On 2026-12-09 the fixed camera read such a surface about 1 cm
   high, and a grasp kept 1.5 cm above it closed 1-2 cm over an eraser.
+  When the closing axis is not horizontal (a sideways grasp), the open fingertips reach half the opening above and
+  below the tool point along it. Keep the lower finger at least 1.5 cm above the table. To pinch the upper wall of a
+  cup lying on its side, with one finger inside, put the tool point at that wall's height. On 2026-12-09 a tool
+  point 3 cm above the table, closing vertically, put the lower finger into the table.
+  Horizontal approaches (the hand pointing sideways) near the table are mostly out of this arm's reach from its
+  mount. On 2026-12-09 two programs that approached an upright bottle horizontally found no joint solution, and
+  the arm never moved. Grasp an upright bottle top-down by its neck or cap. Below the cap, the neck is narrow
+  enough for the fingers.
 # the cell's own knowledge entries (booth tasks), loaded with the real cell's (src/spar_real/knowledge)
 knowledge_dirs: [x5_cell/skills]
 # one-pass grasps: the arm stops above the grasp and the wrist camera looks first (spar_real.look): an object moved

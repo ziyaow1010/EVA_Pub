@@ -51,6 +51,29 @@ from spar_real.look import MAX_SHIFT_M, centre_on_top, relocate_grasp
 from spar_real.measure import real_measure_point
 from spar_real.onepass import BLEND_RADIUS_M, HOME_JOINT_ACC_RAD_S2, HOME_JOINT_SPEED_RAD_S, grip, joint_home, settle
 
+FLOOR_RAISE_MAX_M = 0.05   # a waypoint at most this far below the workspace floor is raised to it, not rejected
+
+
+def _validate_raising_to_floor(raw, R_nominal, workspace, *args, **kwargs):
+    """`spar.open.program.validate_program`, except that a waypoint below the workspace floor by at most
+    FLOOR_RAISE_MAX_M is raised to the floor instead of rejected. The floor is the TCP's lowest safe height, so the
+    raised waypoint is as safe as any other. A rejection costs a whole model call (13 s on 2026-12-09, a grasp at
+    -0.193 under a -0.179 floor) for the same result."""
+    lo = float(workspace["z"][0])
+    for w in raw or []:
+        try:
+            z = float(w["position_m"][2])
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        if lo - FLOOR_RAISE_MAX_M <= z < lo:
+            w["position_m"] = list(w["position_m"][:2]) + [lo]
+            w["raised_to_floor_from_z"] = z
+    return _validate_program(raw, R_nominal, workspace, *args, **kwargs)
+
+
+_validate_program = open_agent.validate_program
+open_agent.validate_program = _validate_raising_to_floor
+
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
 PLACE_LOOK_ABOVE_M = 0.15  # before a pick, the empty hand looks down from this far above the place it will put it
@@ -462,6 +485,10 @@ class RealOpenAgent(OpenAgent):
         holds_at_start = bool(wps) and wps[0].gripper_after_arrival == "closed" and not start_closed
         start_closed = start_closed or holds_at_start
         closed, log, aborted = start_closed, [], ""
+        if start_closed and hasattr(b.arm, "_gripper_pulse"):
+            # a gripper without width feedback starts each process believed open, so the first "open" was skipped
+            # as already done: 2026-12-09 a held box was carried over the bowl and never let go
+            b.arm._gripper_pulse = float(b.P.gripper_closed_pulse)
         draws = holds_at_start and _real(getattr(self, "cfg", None)).get("draw") is not None and bool(pen_strokes(wps))
         if has_gate(b):
             plan = self._plan_to_approve(b, wps, start_closed)
