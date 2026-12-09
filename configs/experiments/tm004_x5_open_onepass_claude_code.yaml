@@ -23,7 +23,7 @@ open_agent:
   look_before_grasp: true
   max_rounds: 1
   # one program for everything: several objects at five or six waypoints each (the simulator's default is 24)
-  max_waypoints: 60
+  max_waypoints: 500
 perception:
   max_observation_age_s: 300
   mask_erosion_px: 2
