@@ -767,7 +767,8 @@ def _drawable(pen: "Pen", strokes, doc: Optional[Dict], press_m: float) -> int:
         return 4
     P = np.asarray(doc["points"])
     far = max(float(np.min(np.hypot(P[:, 0] - x, P[:, 1] - y))) for x, y in np.vstack(strokes))
-    if far > 0.08:
+    reach = 0.10 if len(P) >= 3 else 0.08              # three touches make a plane (within 0.12 mm, 2026-12-05)
+    if far > reach:
         print(f"part of the drawing is {100 * far:.0f} cm from every touch: touch on its lines first (--touch-first)")
         return 4
     bad = pen.check(strokes, doc["points"], press_m)
