@@ -38,6 +38,8 @@ import numpy as np
 
 import spar.open.agent as open_agent
 import spar.open.knowledge as open_knowledge
+import spar.open.measure as open_measure
+from spar.perception.grounding import min_area_rect_axes
 from spar.agent.core import _px
 from spar.backends.xarm import T_to_pose_mm
 from spar.config import resolve_path
@@ -73,6 +75,30 @@ def _validate_raising_to_floor(raw, R_nominal, workspace, *args, **kwargs):
 
 _validate_program = open_agent.validate_program
 open_agent.validate_program = _validate_raising_to_floor
+
+ROUND_MIN_DEPTH_OF_RADIUS = 0.5  # the visible part of a round thing is at least this deep (in radii) across its narrow side
+
+
+def _round_axis_of_a_body(op, table_z):
+    """`_round_axis`, refused when the visible part is a thin curved body rather than part of a round thing. One
+    view of a can, cup or bowl shows at least its near half, whose narrow extent is about a radius; a curved
+    eggplant (2.8 cm wide) fitted a 17 cm circle on 2026-12-10 and its centre was moved 7 cm off the eggplant."""
+    rnd = _round_axis_orig(op, table_z)
+    if rnd is None:
+        return None
+    pts = op[np.isfinite(op).all(1)]
+    pts = pts[pts[:, 2] > table_z + 0.008][:, :2]
+    rect = min_area_rect_axes(pts) if len(pts) >= 10 else None
+    if rect is not None:
+        pr = (pts - pts.mean(0)) @ rect[0]
+        narrow = float(np.percentile(pr, 98) - np.percentile(pr, 2))
+        if narrow < ROUND_MIN_DEPTH_OF_RADIUS * rnd["radius"]:
+            return None
+    return rnd
+
+
+_round_axis_orig = open_measure._round_axis
+open_measure._round_axis = _round_axis_of_a_body
 
 REAL_LIB_DIR = Path(__file__).parent / "knowledge"
 REAL_EMPTY_GRASP_WIDTH_M = 0.0005  # an empty gripper reads 0 or below; a squeezed cup rim read 1 mm
