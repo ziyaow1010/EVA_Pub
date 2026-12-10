@@ -229,6 +229,43 @@ def pen_strokes(wps) -> List[np.ndarray]:
         strokes.append(np.array(cur))
     return strokes
 
+GRIPPER_STATE = Path(__file__).resolve().parents[2] / "outputs" / "real" / "gripper_state.json"
+GRIPPER_STATE_MAX_AGE_S = 3 * 3600
+
+
+def _held_from_last_run() -> Optional[Dict[str, Any]]:
+    """What the previous run left in the gripper: {"instruction", "time"} when it ended with the fingers closed."""
+    import json
+    try:
+        s = json.loads(GRIPPER_STATE.read_text())
+    except (OSError, ValueError):
+        return None
+    if not s.get("closed") or time.time() - float(s.get("time", 0)) > GRIPPER_STATE_MAX_AGE_S:
+        return None
+    return s
+
+
+def _record_gripper(closed: bool, instruction: str) -> None:
+    import json
+    try:
+        GRIPPER_STATE.parent.mkdir(parents=True, exist_ok=True)
+        GRIPPER_STATE.write_text(json.dumps({"closed": bool(closed), "instruction": instruction, "time": time.time()}))
+    except OSError:
+        pass
+
+
+def held_note(held: Dict[str, Any]) -> str:
+    """The gripper has no width feedback, so a model that only sees the table looks for an object that is in the
+    fingers (2026-12-10: a pen picked up by the previous task was searched on the table three times and its empty
+    case refused as out of reach)."""
+    return ("THE GRIPPER IS CLOSED AT THE START. The previous task (\"" + str(held.get("instruction", "")) + "\") ended "
+            "with the fingers closed, so the arm most likely holds what that task picked up: look at the fingers in "
+            "the image. When this task is about that object, it is in the gripper, not on the table: do not search "
+            "for it and do not grasp it again. Keep the gripper closed at the first waypoint (gripper_after_arrival "
+            "'closed'), carry it to where it goes and open there. Only when the fingers are clearly empty, open them "
+            "first.")
+
+
 class RealOpenAgent(OpenAgent):
     blend_radius_m = BLEND_RADIUS_M
 
@@ -238,7 +275,13 @@ class RealOpenAgent(OpenAgent):
         # class's runner, the measurement with its extras, and the library with the real cell's entries
         dirs = tuple(_real(getattr(self, "cfg", None)).get("knowledge_dirs") or ())
         library = lambda: real_library(dirs)  # noqa: E731
-        swaps = [(open_agent, "run_program", self.run_program), (open_agent, "measure_point", real_measure_point),
+        self._held = _held_from_last_run()
+
+        def run_and_record(*a, **k):  # what the gripper holds at the end is told to the next task
+            out = self.run_program(*a, **k)
+            _record_gripper(out[2], instruction)
+            return out
+        swaps = [(open_agent, "run_program", run_and_record), (open_agent, "measure_point", real_measure_point),
                  (open_agent, "load_library", library), (open_knowledge, "load_library", library)]
         saved = [(m, n, getattr(m, n)) for m, n, _ in swaps]
         for m, n, f in swaps:
@@ -257,6 +300,8 @@ class RealOpenAgent(OpenAgent):
         text = super()._system(grid, steps_left).replace("The robot is a 7-joint arm",
                                                          f"The robot is a {_joints(cfg)}-joint arm")
         text += "\n\n" + robot_note(cfg, getattr(self, "robot", None))
+        if getattr(self, "_held", None):
+            text += "\n\n" + held_note(self._held)
         if self.opt.get("stage_by_stage"):  # observe and check after every stage instead of one program for all
             text += "\n\n" + STAGE_NOTE
         if self.opt.get("one_pass"):  # plan once, run once, end
