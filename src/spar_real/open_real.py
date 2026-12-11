@@ -612,7 +612,11 @@ class RealOpenAgent(OpenAgent):
             # a gripper without width feedback starts each process believed open, so the first "open" was skipped
             # as already done: 2026-12-09 a held box was carried over the bowl and never let go
             b.arm._gripper_pulse = float(b.P.gripper_closed_pulse)
-        draws = holds_at_start and _real(getattr(self, "cfg", None)).get("draw") is not None and bool(pen_strokes(wps))
+        # a drawing keeps the pen: a held-pen program that opens the gripper sets the pen down (and may go on to pick
+        # something else), so it runs as an ordinary program (2026-12-11: "put the pen somewhere, then the eggplant in
+        # the blue bowl" went to the drawing tool, which stopped on a missing board height before any motion)
+        draws = holds_at_start and _real(getattr(self, "cfg", None)).get("draw") is not None and bool(pen_strokes(wps)) \
+            and not any(w.gripper_after_arrival == "open" for w in wps)
         if has_gate(b):
             plan = self._plan_to_approve(b, wps, start_closed)
             plan["holding_at_start"] = holds_at_start
