@@ -245,6 +245,16 @@ def _held_from_last_run() -> Optional[Dict[str, Any]]:
     return s
 
 
+def _known_empty_from_last_run() -> bool:
+    """The previous run (within GRIPPER_STATE_MAX_AGE_S) ended with the fingers open, so nothing is held now."""
+    import json
+    try:
+        s = json.loads(GRIPPER_STATE.read_text())
+    except (OSError, ValueError):
+        return False
+    return not s.get("closed") and time.time() - float(s.get("time", 0)) <= GRIPPER_STATE_MAX_AGE_S
+
+
 def _record_gripper(closed: bool, instruction: str) -> None:
     import json
     try:
@@ -276,6 +286,7 @@ class RealOpenAgent(OpenAgent):
         dirs = tuple(_real(getattr(self, "cfg", None)).get("knowledge_dirs") or ())
         library = lambda: real_library(dirs)  # noqa: E731
         self._held = _held_from_last_run()
+        self._known_empty = _known_empty_from_last_run()
 
         def run_and_record(*a, **k):  # what the gripper holds at the end is told to the next task
             out = self.run_program(*a, **k)
@@ -553,7 +564,11 @@ class RealOpenAgent(OpenAgent):
         # a program that closes the gripper at its very first point holds something already and keeps it (a pen to
         # draw with): no opening first, no empty-grasp check, no grasp look there (2026-12-09, a gripper without
         # width feedback reads 0 closed on a pen, and the pen would have dropped)
-        holds_at_start = bool(wps) and wps[0].gripper_after_arrival == "closed" and not start_closed
+        # ... unless the previous run is known to have ended with open fingers: then a program closed at its first
+        # point closes empty fingers, to push (2026-12-11: "push the items apart" went to the drawing tool and nothing
+        # moved)
+        holds_at_start = bool(wps) and wps[0].gripper_after_arrival == "closed" and not start_closed \
+            and not getattr(self, "_known_empty", False)
         start_closed = start_closed or holds_at_start
         closed, log, aborted = start_closed, [], ""
         if start_closed and hasattr(b.arm, "_gripper_pulse"):
