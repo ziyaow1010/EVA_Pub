@@ -304,8 +304,11 @@ def held_note(held: Dict[str, Any]) -> str:
             "with the fingers closed, so the arm most likely holds what that task picked up: look at the fingers in "
             "the image. When this task is about that object, it is in the gripper, not on the table: do not search "
             "for it and do not grasp it again. Keep the gripper closed at the first waypoint (gripper_after_arrival "
-            "'closed'), carry it to where it goes and open there. Only when the fingers are clearly empty, open them "
-            "first.")
+            "'closed'), carry it to where it goes and open there. The side camera often cannot see a held object (small, "
+            "dark, in the fingers' shadow: 2026-12-11 a held eggplant was taken for empty fingers, dropped at the "
+            "start, and the cabbage was grasped instead): when the named object is not plainly lying on the table, "
+            "it is the one in the gripper. Do not take a similar-looking object on the table for it. Open first only "
+            "when the task is about something else.")
 
 
 class RealOpenAgent(OpenAgent):
