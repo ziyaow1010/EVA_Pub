@@ -129,6 +129,8 @@ home:
   joints_deg: [-45.0, -23.304, 0.996, 134.058, -0.46, 74.992, 1.032]
   joints_rad: [-0.785398, -0.406732, 0.017392, 2.339762, -0.008027, 1.308861, 0.018012]
   gripper: 850                  # open
-# SCENE-SPECIFIC (Atlanta booth, side camera 2026-12-11): the white table's outline in base xy, 2.5 cm inside its
-# diagonal +y edge (y = 1.108 x - 0.222 measured), the -y side runs past -0.48; every waypoint stays over it
-table_xy_m: [[0.12, -0.45], [0.65, -0.45], [0.65, 0.30], [0.505, 0.30], [0.20, -0.037], [0.12, -0.037]]
+# SCENE-SPECIFIC (Atlanta booth, side camera 2026-12-11): the white table's outline in base xy. The table stands turned
+# about 48 deg to the robot: +y edge y = 1.108 x - 0.222, far -y edge y = 1.12 x - 1.10 (both measured), 2.5 cm margin
+# inside each; it reaches behind x 0 on the -y side (x < 0.12 only for y < -0.25, clear of the base); wrist reach
+# (robot reach.max_wrist_distance_m) cuts the far corners. Every waypoint stays over it.
+table_xy_m: [[0.0, -0.70], [0.322, -0.70], [0.65, -0.334], [0.65, 0.30], [0.505, 0.30], [0.20, -0.037], [0.12, -0.037], [0.12, -0.25], [0.0, -0.25]]
