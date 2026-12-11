@@ -11,7 +11,7 @@ tcp_definition: the closed fingertips of the AG-160-95, 185 mm from the flange a
 gripper_max_width_m: 0.095      # the AG-160-95's stroke (was 0.11, read from a camera image)
 workspace_bounds_m:             # TCP in the base frame (origin on the shoulder axis)
   x: [0.12, 0.65]               # in front of the base; the table goes on beyond 0.7 (camera, 2026-11-25 19:48); reach.max_wrist_distance_m limits the far corners
-  y: [-0.30, 0.42]               # table edges at -0.325 and +0.29 (camera, 2026-11-25 19:48); up to 0.42 to drop parcels off the right one
+  y: [-0.45, 0.42]               # Atlanta booth: white table reaches about -0.50 on this side (side camera, 2026-12-11), operator: anywhere on the white table; lab table edges were -0.325 and +0.29 (2026-11-25); up to 0.42 to drop parcels off the right one
   z: [-0.179, 0.50]             # the TCP (closed fingertips) stays 5 mm above the table; SCENE-SPECIFIC: Atlanta booth table z -0.184
                                 # (cal_20261209, both cameras), lab table z -0.245 had -0.240; open, they are 13 mm higher
 gripper_occupancy:              # from the gripper's measured boxes (flange frame, 2026-11-25), a cm rough; heights above the TCP moved with it (2026-12-04)

@@ -70,7 +70,39 @@ def _validate_raising_to_floor(raw, R_nominal, workspace, *args, **kwargs):
         if lo - FLOOR_RAISE_MAX_M <= z < lo:
             w["position_m"] = list(w["position_m"][:2]) + [lo]
             w["raised_to_floor_from_z"] = z
-    return _validate_program(raw, R_nominal, workspace, *args, **kwargs)
+    wps, problems = _validate_program(raw, R_nominal, workspace, *args, **kwargs)
+    return wps, problems + off_table_problems(raw)
+
+
+# The table's outline in the base frame (xy, a margin inside its edges): every waypoint stays over it. The workspace
+# box is axis-aligned, the Atlanta booth table's +y edge runs diagonally, and the box reached over the floor there:
+# 2026-12-10 a corn parked at (0.30, 0.08) fell off that edge. Set per scene in configs/real (`table_xy_m`).
+TABLE_XY: Optional[List[List[float]]] = None
+
+
+def _inside(poly, x, y) -> bool:
+    inside, n = False, len(poly)
+    for i in range(n):
+        (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def off_table_problems(raw) -> List[str]:
+    if not TABLE_XY:
+        return []
+    out = []
+    for i, w in enumerate(raw or []):
+        try:
+            x, y = float(w["position_m"][0]), float(w["position_m"][1])
+        except (KeyError, TypeError, ValueError, IndexError):
+            continue
+        if not _inside(TABLE_XY, x, y):
+            out.append(f"waypoint {i} ({w.get('name', '')}): ({x:.3f}, {y:.3f}) is not over the table; the table's "
+                       f"outline (base xy, with a margin) is {TABLE_XY}. Keep every waypoint, and any object set "
+                       f"down, over it")
+    return out
 
 
 _validate_program = open_agent.validate_program
@@ -287,6 +319,8 @@ class RealOpenAgent(OpenAgent):
         library = lambda: real_library(dirs)  # noqa: E731
         self._held = _held_from_last_run()
         self._known_empty = _known_empty_from_last_run()
+        global TABLE_XY
+        TABLE_XY = _real(getattr(self, "cfg", None)).get("table_xy_m")
 
         def run_and_record(*a, **k):  # what the gripper holds at the end is told to the next task
             out = self.run_program(*a, **k)
